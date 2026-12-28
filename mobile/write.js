@@ -3,6 +3,11 @@ import {share} from './storage.js'
 import {filename} from './audio.js'
 
 const pad=$('#lyrics'),audio=$('#player'),status=$('#draftStatus')
+const schemes=['Previous line','Two lines up (ABAB)',"Section's main rhyme"]
+const modes={end:'end',internal:'all',perfect:'strict end',off:'off'}
+function excerpt(){
+ $('#excerpt').textContent=pad.value.split('\n').find(s=>s.trim()&&!s.startsWith('['))||'Start writing to this beat'
+}
 const prefix='sib-draft-',current='sib-current-draft'
 const fields=['songTitle','concept','lyricBpm','firstBar','lineBars','scheme','rhymeMode']
 let draft,tempo=100,track='',before,worker,queued,running=false,revision=0,timer,releaseTimer
@@ -10,6 +15,7 @@ function read(id){
  try{return JSON.parse(localStorage.getItem(prefix+id))}catch{return null}
 }
 function store(){
+ excerpt()
  draft.text=pad.value
  for(const k of fields)draft[k]=$('#'+k).value
  draft.modified=Date.now()
@@ -25,11 +31,11 @@ function store(){
 }
 function use(d={}){
  draft={id:crypto.randomUUID(),text:'',times:{},sections:{},lyricBpm:tempo,...d}
- pad.value=draft.text
+ pad.value=draft.text;excerpt()
  for(const k of fields){
   const field=$('#'+k)
   if(field.tagName==='SELECT')field.selectedIndex=k==='lineBars'?1:0
-  else field.value=k==='firstBar'?'1':''
+  else field.value=['firstBar','lineBars'].includes(k)?'1':''
   if(draft[k]!=null)field.value=draft[k]
  }
  pad.setSelectionRange(pad.value.length,pad.value.length)
@@ -48,8 +54,13 @@ export function attachWriting(name,bpm,id,project){
  if(!draft)use(read(last)||{})
  if(project?.lyrics?.text){
   const l=project.lyrics
-  const times=Object.fromEntries(Object.entries(l.timings||{}).map(([k,v])=>[k,v/(project.sr||48000)]))
-  use({songTitle:name,text:String(l.text),times,sections:l.section_bars||{},firstBar:l.start_bar||1,lineBars:l.bars_per_line||1,concept:l.concept||''})
+  const sr=Number(project.sr)||44100
+  const times=Object.fromEntries(Object.entries(l.timings||{}).filter(([k,v])=>/^\d+$/.test(k)&&Number.isFinite(+v)&&+v>=0).map(([k,v])=>[k,v/sr]))
+  use({songTitle:l.title||name,text:String(l.text),times,sections:l.section_bars||{},firstBar:l.start_bar||1,
+   lineBars:l.bars_per_line||1,concept:l.concept||'',artist:l.artist||'',fontSize:l.font_size||34,
+   scheme:$('#scheme').options[Math.max(0,schemes.indexOf(l.rhyme_scheme))].value,
+   rhymeMode:Object.keys(modes).find(k=>modes[k]===l.rhyme_mode)||'end',
+   meter:Number(project.time_sig)||4,offset:Number(project.beat_offset_s)||0,sr,linked:true})
   store()
  }else if(id!==undefined){
   use(read(id)||{id:id||crypto.randomUUID(),songTitle:name})
@@ -91,7 +102,7 @@ $('#drafts').onclick=()=>{
 }
 function number(id,min,max,base){return Math.min(max,Math.max(min,Number($('#'+id).value)||base))}
 const bpm=()=>number('lyricBpm',30,300,tempo)
-const bars=()=>number('lineBars',.5,4,1)
+const bars=()=>number('lineBars',.25,8,1)
 const start=()=>number('firstBar',1,999,1)
 const cursor=()=>pad.value.slice(0,pad.selectionStart).split('\n').length-1
 function schedule(){
@@ -259,7 +270,7 @@ function cues(){
   }
   const match=raw.match(/^\{(\d+(?:\.\d+)?)\}\s*/)
   const text=raw.slice(match?.[0].length||0)
-  const t=draft.times[i]??((bar-1)*240/bpm())
+  const t=draft.times[i]??Math.max(0,(draft.offset||0)+(bar-1)*(draft.meter||4)*60/bpm())
   if(text)list.push({i,text,t})
   bar+=Number(match?.[1])||bars()
  })
@@ -327,6 +338,35 @@ function stamp(t){
 $('#sendLyrics').onclick=()=>{
  if(!pad.value.trim())return toast('Write a line first.')
  const send=(ext,text)=>{close();share(new File([text],filename(title(draft))+ext,{type:'text/plain'}))}
- sheet('Share lyrics',btn('Lyrics · TXT',()=>send('.txt',pad.value)),
+ sheet('Share lyrics',btn('Send to Windows',()=>$('#toWindows').click(),'main'),btn('Lyrics · TXT',()=>send('.txt',pad.value)),
   btn('Timed lyrics · LRC',()=>send('.lrc',cues().sort((a,b)=>a.t-b.t).map(l=>stamp(l.t)+l.text).join('\n'))))
+}
+
+// Write the desktop Project schema. Tapped cues use samples on Windows, seconds on mobile.
+export function windowsProject(rate){
+ if(!draft)use(read(last)||{})
+ const sr=rate||draft.sr||44100
+ const timings=Object.fromEntries(Object.entries(draft.times).map(([i,t])=>[i,Math.round(t*sr)]))
+ return {app:'SIB Studio Mixer',version:1,name:filename(title(draft)),sr,bpm:bpm(),
+  time_sig:draft.meter||4,beat_offset_s:draft.offset||0,tracks:[],files:{},
+  lyrics:{text:pad.value,title:$('#songTitle').value,artist:draft.artist||'',font_size:draft.fontSize||34,
+   start_bar:start(),bars_per_line:bars(),section_bars:draft.sections,timings,
+   concept:$('#concept').value,rhyme_mode:modes[$('#rhymeMode').value]||'end',
+   rhyme_scheme:schemes[$('#scheme').selectedIndex]}}
+}
+export function openWriting(doc){
+ if(!doc?.lyrics?.text||typeof doc.lyrics.text!=='string')throw Error('This file has no lyrics. Choose a .sibproj with a written verse or hook.')
+ // A sheet can be rehearsed with the beat already playing on this phone.
+ attachWriting(track,doc.bpm,undefined,{...doc,lyrics:{...doc.lyrics,title:doc.lyrics.title||doc.name}})
+}
+$('#getProject').onclick=()=>$('#lyricFile').click()
+$('#lyricFile').onchange=async e=>{
+ const file=e.target.files[0];e.target.value=''
+ if(!file)return
+ try{
+  if(!/\.sibproj$/i.test(file.name))throw Error('Open a .sibproj file from SIB Studio Mixer.')
+  const doc=JSON.parse(await file.text())
+  openWriting(doc)
+  toast('Opened lyrics as a new draft')
+ }catch(err){toast(err instanceof SyntaxError?'Could not read this project.':err.message)}
 }

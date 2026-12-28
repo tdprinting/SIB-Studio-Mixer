@@ -54,10 +54,13 @@
 <audio id="player" preload="auto" playsinline></audio></div>
 <div id="locations" class="chips"></div><div id="songActions"></div>
 <div class="row equal"><button id="save" data-icon="save">Save</button><button id="share" data-icon="share">Share</button></div>
+<button data-tab="write" id="songLyrics" data-icon="pen"><span>Lyrics<small id="excerpt">Start writing to this beat</small></span><span data-icon="right"></span></button>
 <div id="project"></div><div id="edits"></div>
 </div></section>
 <section id="write" class="tab" hidden>
-<div class="row apart"><h1>Write</h1><button class="text" id="drafts" data-icon="folder">Drafts</button></div>
+<div class="row apart"><h1>Lyrics</h1><button class="text" id="drafts" data-icon="folder">Drafts</button></div>
+<div class="row equal exchange"><button id="getProject" data-icon="folder">Open SIB lyrics</button><button id="toWindows" data-icon="share">Send to Windows</button></div>
+<input type="file" id="lyricFile" hidden>
 <div class="row apart"><input id="songTitle" aria-label="Song title" maxlength="90" placeholder="Untitled song"><button id="sendLyrics" class="icon" data-icon="share" aria-label="Share lyrics"></button></div>
 <div class="row apart"><small id="draftStatus" role="status"></small><button class="text" id="rehearse" data-icon="mic">Rehearse</button></div>
 <div class="paper">
@@ -71,14 +74,14 @@
 <div class="row"><input type="search" id="rhymeWord" placeholder="Find a rhyme" aria-label="Rhyme for a word"><select id="scheme" aria-label="Rhyme scheme"><option>Previous line</option><option>ABAB</option><option>Section</option></select></div>
 <div id="matches"></div></div>
 <div id="ideas" hidden><label>What’s the song about?<input id="concept" placeholder="Late nights, loyalty, coming home…" maxlength="240"></label><div id="starters"></div></div>
-<div id="check" hidden><label>Highlight rhymes<select id="rhymeMode"><option value="end">Line endings</option><option value="internal">Internal rhymes</option><option value="perfect">Perfect rhymes</option></select></label>
+<div id="check" hidden><label>Highlight rhymes<select id="rhymeMode"><option value="end">Line endings</option><option value="internal">Internal rhymes</option><option value="perfect">Perfect rhymes</option><option value="off">Off</option></select></label>
 <p>Tap a line to edit it. Start a line with {2} to stretch it over two bars.</p><div id="checklist"></div><div id="report"></div></div>
 <details id="timing"><summary>Tempo &amp; line timing</summary><div class="fields">
 <label>Tempo · BPM<input id="lyricBpm" type="number" inputmode="decimal" min="30" max="300" value="100"></label>
 <label>First bar<input id="firstBar" type="number" inputmode="numeric" min="1" max="999" value="1"></label>
-<label>Bars per line<select id="lineBars"><option>0.5</option><option selected>1</option><option>2</option><option>4</option></select></label></div>
+<label>Bars per line<input id="lineBars" type="number" inputmode="decimal" min="0.25" max="8" step="0.25" value="1"></label></div>
 <p>Rehearse with the current track. Tap Sync as each line begins to set its timing.</p></details>
-<p>Drafts stay on this device. Save the beat in Session to link your current draft. Share a copy to Files for backup.</p>
+<p>Drafts save on this device. Open a Windows .sibproj here without its audio, or use Library for a project with audio. Save in Session to link your draft to a beat.</p>
 </section>
 <section id="library" class="tab" hidden><h1>Library</h1><button class="main" id="browse" data-icon="folder">Open files or ZIP</button>
 <p>Open a .sibbeat.json, an audio mix, or a .sibproj with its Audio files. You can also ZIP the whole project folder.</p>
@@ -96,7 +99,7 @@
 <button id="miniPlay" class="icon" aria-label="Play" data-icon="play"></button>
 <button id="miniShare" class="icon" aria-label="Share current beat" data-icon="share"></button>
 </aside>
-<nav aria-label="Studio"><div class="indicator" aria-hidden="true"></div><button data-tab="make" data-icon="wave">Create</button><button data-tab="session" data-icon="sliders">Session</button><button data-tab="write" data-icon="pen">Write</button><button data-tab="library" data-icon="stack">Library</button><button data-tab="settings" data-icon="download">Offline</button></nav>
+<nav aria-label="Studio"><div class="indicator" aria-hidden="true"></div><button data-tab="make" data-icon="wave">Create</button><button data-tab="session" data-icon="sliders">Session</button><button data-tab="write" data-icon="pen">Lyrics</button><button data-tab="library" data-icon="stack">Library</button><button data-tab="settings" data-icon="download">Offline</button></nav>
 <input type="file" id="files" multiple hidden>
 <dialog id="stage"><div class="row apart"><h2>Rehearse</h2><button class="icon" data-icon="close" aria-label="Close rehearsal" id="exitStage"></button></div>
 <div id="cues"></div><div class="row apart"><span id="syncInfo"></span><button id="resetSync" class="text">Reset timing</button></div>

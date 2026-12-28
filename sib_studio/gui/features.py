@@ -131,6 +131,8 @@ class FeatureMixin:
         # Lyrics menu
         lm = mb.addMenu("&Lyrics")
         lm.addAction(self._act("Open lyrics pad", lambda: self._show_tab(self.lyrics)))
+        lm.addAction(self._act("Import lyrics from iPhone or SIB project…", self.lyrics.import_sheet))
+        lm.addAction(self._act("Export lyrics for iPhone…", self.lyrics.export_sheet))
         lm.addAction(self.a_tele)
         lm.addAction(self._act("Rehearse selected lyrics", self._rehearse_lyrics))
         lm.addAction(self.a_stamp)

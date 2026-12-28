@@ -1,4 +1,4 @@
-import {writingVisible,attachWriting,draftId} from './write.js'
+import {writingVisible,attachWriting,draftId,windowsProject,openWriting} from './write.js'
 import {$,all,el,btn,label,select,tabs,icon,repaint,showWave,update,error,toast,sheet,close,pretty} from './ui.js'
 import {preview,unpack,filename,projectDir,sources,resolveMedia,mono} from './audio.js'
 import {library,save,loadAudio,offline,share} from './storage.js'
@@ -240,7 +240,7 @@ function raw(audio,name,description,project=null){
  if(project){
   const target=$('#project')
   project.tracks.forEach(t=>target.append(el('p',t.name+' · '+t.clips.length+' clips'+(t.mute?' · Muted':t.solo?' · Solo':''))))
-  if(project.lyrics?.text)target.append(el('pre',project.lyrics.text))
+
  }
 }
 async function openBeat(plan){
@@ -259,10 +259,12 @@ const openFiles=guard(async selected=>{
   if(!Array.isArray(p.tracks)||!p.files)throw Error('This is not a SIB desktop session.')
   const printed=resolveMedia(files,'SIB preview.wav',folder)
   if(printed)return raw(printed,p.name,'Desktop print · effects included',p)
+  if(!sources(p).length&&p.lyrics?.text){openWriting(p);show('write');return}
   const missing=[...new Set(sources(p).map(({c})=>p.files[c.file_id]?.path).filter(s=>!s||!resolveMedia(files,s,folder)))]
   if(missing.length){
    pendingFiles=files
    sheet('Add project audio',el('p','The .sibproj stores edits separately from the recordings. Select the matching files from Audio, or open a ZIP containing the project and Audio folder.'),el('p',missing.slice(0,8).join(' · ')),
+    ...(p.lyrics?.text?[btn('Open lyrics without audio',()=>{pendingFiles=[];close();openWriting(p);show('write')})]:[]),
     btn('Select matching audio',()=>{close();$('#files').click()},'main'),btn('Cancel',()=>{pendingFiles=[];close()}))
    return
   }
@@ -342,6 +344,7 @@ $('#share').onclick=()=>{
   }
   if(p.vocal_hook)buttons.push(el('p',C.credit))
  }
+ buttons.push(btn('Windows project with lyrics',()=>$('#toWindows').click()))
  sheet('Export',...buttons)
 }
 function attach(file){
@@ -386,3 +389,43 @@ for(const b of all('[data-hit]'))b.onpointerdown=e=>{
  osc.connect(g).connect(context.destination);osc.start();osc.stop(t+.13)
 }
 $('#resetCapture').onclick=()=>{pads=[];attach(null);$('#padInfo').textContent='Tap to start finger drumming'}
+
+$('#toWindows').onclick=()=>{
+ const s=session,doc=windowsProject()
+ const options=[]
+ if(doc.lyrics.text.trim()){
+  options.push(btn('Lyrics project · .sibproj',()=>{
+   send(new File([JSON.stringify(doc)],filename(doc.name)+' - Lyrics.sibproj',{type:'application/octet-stream'}))
+  },'main'))
+ }
+ if(s?.info&&s.part==='full'){
+  options.push(btn('Beat and lyrics · ZIP',guard(async()=>{
+   const bytes=new Uint8Array(await s.audio.arrayBuffer())
+   const view=new DataView(bytes.buffer)
+   const rate=view.getUint32(24,true),channels=view.getUint16(22,true),block=view.getUint16(32,true)
+   let offset=12
+   while(offset+8<=bytes.length&&view.getUint32(offset)!==0x64617461){
+    const n=view.getUint32(offset+4,true);offset+=8+n+n%2
+   }
+   if(offset+8>bytes.length||!block||!rate){close();throw Error('Could not package this WAV.')}
+   const length=Math.floor(Math.min(view.getUint32(offset+4,true),bytes.length-offset-8)/block)
+   const project=windowsProject(44100)
+   project.name=filename(project.lyrics.title||s.name)
+   project.files.beat={name:s.name,path:'Audio/Beat.wav',channels}
+   project.tracks=[{name:s.name,kind:'beat',role:'Beat',clips:[{file_id:'beat',start:0,length:Math.round(length*project.sr/rate),name:s.name}]},
+    {name:'Lead vocal',kind:'vocal',role:'Lead',clips:[]}]
+   const zip=fflate.zipSync({'Song.sibproj':fflate.strToU8(JSON.stringify(project)),
+    'Audio/Beat.wav':bytes,'Beat.sibbeat.json':fflate.strToU8(JSON.stringify(s.info.plan))},{level:0})
+   const file=new File([zip],project.name+' - SIB.zip',{type:'application/zip'})
+   sheet('Ready for Windows',el('p','Extract the ZIP on your PC, then open Song.sibproj. The mix, lyrics and an empty lead vocal track are ready together.'),
+    btn('Share or save ZIP',()=>send(file),'main'))
+  })))
+ }else if(s?.info){
+  options.push(btn('Render full mix for Windows',async()=>{
+   close();await rerender({},'full')
+   if(session!==s&&session.takes===s.takes)$('#toWindows').click()
+  }))
+ }
+ if(!options.length){close();show('write');toast('Write a line first.');return}
+ sheet('Send to Windows',el('p','Open the .sibproj in Windows, or use Lyrics → Import lyrics from iPhone to update a song without changing its tracks.'),...options)
+}

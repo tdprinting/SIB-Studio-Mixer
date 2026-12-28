@@ -15,12 +15,19 @@ Tap **Share → Add to Home Screen** to install. Choose **Generate beat** to pre
 **Render full song** in Session. **Save** keeps an editable copy in the current device library.
 **Share** exports a WAV, MIDI, beat plan or stem pack. Export important work to Files for backup.
 
-Choose **Write** for a blank notebook or **Write lyrics** from Session. Tap a suggested
+Choose **Lyrics** for a blank notebook or **Write lyrics** from Session. Tap a suggested
 rhyme to insert it at the cursor. **Ideas** uses the song concept and **Flow** checks the
 bar lengths and suggests rewrites. **Rehearse** follows the beat or a standalone timer.
-Tap **Sync** at the start of each line. Share plain text or timed LRC from Write.
+Tap **Sync** at the start of each line. Share plain text or timed LRC from Lyrics.
 Drafts autosave locally. Saving a beat links the current draft, including later edits.
-Open Write online once to cache its dictionary before working offline.
+Open Lyrics online once to cache its dictionary before working offline.
+
+### Moving lyrics between Windows and iPhone
+
+- In Windows, use **Lyrics → Export lyrics for iPhone**. Open that file on the phone with **Lyrics → Open SIB lyrics**. A regular Windows .sibproj also works without its Audio folder.
+- Use **Lyrics → Send to Windows** to save or share a native .sibproj. Open it as a new project, or use **Lyrics → Import lyrics from iPhone or SIB project** to bring the words into a current mix. Explicit cues keep their positions in seconds. Untapped lines follow the receiving project's bar grid.
+- For a rendered beat, choose **Beat and lyrics · ZIP**, extract the archive on Windows and open **Song.sibproj**. The package contains the stereo beat, a lead vocal track, the lyric sheet and a separate editable beat plan.
+- Transfers are file-based. Drafts and edits do not sync automatically.
 
 Mobile runs the 1.29 beat engine locally. For travel, open **Offline** and download the instruments
 over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.

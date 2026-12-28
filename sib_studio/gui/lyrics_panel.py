@@ -3,6 +3,7 @@ lay lyrics on the beat grid and drive the teleprompter."""
 from __future__ import annotations
 
 import os
+import json
 from PySide6.QtCore import Qt, Signal, QTimer, QRect, QSize
 from PySide6.QtGui import (QSyntaxHighlighter, QTextCharFormat, QColor, QFont, QPainter, QTextCursor,
                            QTextFormat)
@@ -173,6 +174,9 @@ class LyricsPanel(QWidget):
         more.setText("File ▾")
         more.setPopupMode(QToolButton.InstantPopup)
         fm = QMenu(more)
+        fm.addAction("Import lyrics from iPhone or SIB project…", self.import_sheet)
+        fm.addAction("Export for iPhone (.sibproj)…", self.export_sheet)
+        fm.addSeparator()
         fm.addAction("Import lyrics (.txt / .lrc)…", self._import)
         fm.addAction("Export lyrics (.txt)…", lambda: self._export("txt"))
         fm.addAction("Export synced lyrics (.lrc)…", lambda: self._export("lrc"))
@@ -781,6 +785,58 @@ class LyricsPanel(QWidget):
         if idx != self.edit.active_line:
             self.edit.active_line = idx
             self.edit.gutter.update()
+
+    def import_sheet(self):
+        from ..core.lyric_transfer import import_sheet
+        p = self.state.project
+        if p is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Bring lyrics into this song", "", "SIB project (*.sibproj)")
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                sheet = import_sheet(json.load(f), p.sr)
+        except (OSError, ValueError, TypeError, OverflowError) as exc:
+            QMessageBox.warning(self, "Import lyrics", str(exc))
+            return
+        self._reanalyze()
+        if p.lyrics.get("text", "").strip():
+            if QMessageBox.question(self, "Replace current lyrics?",
+                    "Replace this song’s lyrics and line timings? Tracks, tempo and mix stay unchanged.",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+        p.lyrics.update(sheet)
+        p.dirty = True
+        self.load()
+        self.lyrics_changed.emit()
+        self.state.status.emit("Imported lyrics. Save the project to keep them.")
+
+    def export_sheet(self):
+        from ..core.lyric_transfer import lyric_project
+        p = self.state.project
+        if p is None:
+            return
+        self._reanalyze()
+        if not p.lyrics.get("text", "").strip():
+            QMessageBox.information(self, "Export lyrics", "Write a line before exporting.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export lyrics for iPhone",
+            os.path.join(p.folder, "Lyrics - " + p.name + ".sibproj"), "SIB project (*.sibproj)")
+        if not path:
+            return
+        if not path.lower().endswith(".sibproj"):
+            path += ".sibproj"
+        if os.path.exists(path):
+            QMessageBox.warning(self, "Export lyrics", "Choose a new filename to keep existing projects intact.")
+            return
+        p.lyrics["rhyme_scheme"] = self.scheme.currentText()
+        try:
+            p._write_snapshot(path, lyric_project(p))
+        except OSError as exc:
+            QMessageBox.warning(self, "Export lyrics", str(exc))
+            return
+        self.state.status.emit(f"Saved iPhone lyrics to {path}")
 
     def _import(self):
         path, _ = QFileDialog.getOpenFileName(self, "Import lyrics", "", "Lyrics (*.txt *.lrc)")

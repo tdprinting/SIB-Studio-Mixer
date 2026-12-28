@@ -14,7 +14,7 @@ def analyze(payload):
         ideas["target"] = target
         ideas["rhymes"] = W._rhymes_cached(target.lower())
     groups = {}
-    for (i, a, b), group in L.rhyme_groups(text, "all" if q["mode"] == "internal" else "end",
+    for (i, a, b), group in L.rhyme_groups(text, {"internal":"all", "off":"off"}.get(q["mode"], "end"),
                                            q["mode"] == "perfect").items():
         groups.setdefault(i, []).append([a, b, group])
     issues = {}
