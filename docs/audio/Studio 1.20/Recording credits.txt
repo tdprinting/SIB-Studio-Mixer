@@ -1,0 +1,9 @@
+SIB Studio Mixer 1.20 · Cross Town, Night Shift and Slow Fade
+
+The vocal mixes of Cross Town and Slow Fade, including the Slow Fade comparison:
+VocalSet (Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo, 2018), https://zenodo.org/records/1442513, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/, edited and repitched.
+The vocal bank includes singers f5, f3, f2 and f8. Syllables, breaths, scales and arpeggios were excerpted, filtered, tuned, leveled, layered and sliced to perform the generated notes.
+
+Cross Town and Slow Fade use the Stage 73 electric piano based on jRhodes3d by Jeffrey Learman, https://github.com/sfzinstruments/jlearman.jRhodes3d.
+Night Shift and the version of Cross Town without vocals are instrumentals.
+For the recording sources and licenses of the instruments and drums, see sib_studio/data/Session-credits.txt.

@@ -1,0 +1,93 @@
+SIB Studio Mixer   /   Recorded instruments and drums
+
+Airy female vocal
+  VocalSet: A Singing Voice Dataset (2018) by Julia Wilkins, Prem
+  Seetharaman, Alison Wahl and Bryan Pardo, Northwestern University.
+  https://zenodo.org/records/1442513
+  CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+  SIB excerpted, filtered, tuned, leveled, faded and FLAC-encoded three
+  sustained vowel recordings by the mezzo-soprano labeled f5. Source WAVs
+  mirrored at https://github.com/mblackman/vocalset-vowel-voicebanks
+  The phrase bank uses additional performances from VocalSet 1.2 by
+  singers f5, f2, f3 and f8. We excerpted scales, arpeggios, syllables
+  and breaths, filtered and leveled the audio and analyzed the pitch.
+  Seven extra attacks and releases come from the same f5 WAVs, including
+  transitions from vowels into a closed hum and an isolated sung diphthong.
+  Live phrasing adds 14 short onsets, vowel changes and releases excerpted
+  from the straight-tone exercises by f3, f5 and f8. These are filtered,
+  leveled and tuned to the notes on each singer's part.
+  Playback repitches, layers and slices these performances.
+  Include the credit, license, source link and changes when sharing music
+  containing these samples. Suggested credit for your release
+
+  Vocal samples from VocalSet (Wilkins, Seetharaman, Wahl and Pardo, 2018),
+  https://zenodo.org/records/1442513, CC BY 4.0
+  https://creativecommons.org/licenses/by/4.0/, edited and repitched.
+
+Stage 73 electric piano
+  Based on jRhodes3d by Jeffrey Learman, a 1977 Rhodes Mark I Stage 73.
+  https://github.com/sfzinstruments/jlearman.jRhodes3d
+  The samples are distributed under CC BY 4.0.
+  https://creativecommons.org/licenses/by/4.0/
+  SIB selected two velocity layers, trimmed, filtered, tuned, leveled,
+  faded and re-encoded them. The author designates musical use as CC0.
+  The original notice is in session-v1.zip as jRhodes3d-LICENSE.txt.
+
+All other recordings below are released under CC0 1.0 Universal.
+The archives session-v1.zip and session-players.zip include CC0.txt and
+complete path lists with upstream revisions in sources.json.
+See https://creativecommons.org/publicdomain/zero/1.0/
+
+itsclipping
+  Ganjo, an SX six-string guitar banjo
+  https://github.com/sfzinstruments/ganjo
+
+Jeff Learman
+  Martin HD-28 Vintage Series steel-string guitar, Discord SFZ GM program 026
+  https://github.com/sfzinstruments/Discord-SFZ-GM-Bank
+
+Versilian Studios
+  VCSL, including the Steinway B and Knight pianos, marimba, tenor sax,
+  vibraphone, harp, balafon, kalimba, hand claps, percussion, TX81Z FM Piano
+  and Clavisynth, Renaissance organ, dan tranh, wine glasses, ocarina,
+  Hohner Special 20 harmonica and strumstick
+  https://github.com/sgossner/VCSL
+  VSCO 2 Community Edition, violin and cello sections, muted trumpet, flute,
+  solo violin, clarinet, open trumpet and French horn
+  https://github.com/sgossner/VSCO-2-CE
+
+FreePats, Roberto
+  Spanish classical guitar, 2019-06-18 SFZ + FLAC release
+  https://freepats.zenvoid.org/Guitar/acoustic-guitar.html
+
+Versilian Studios and Karoryfer Samples
+  Virtuosity Drums, performed by Austin McMahon
+  https://github.com/sfzinstruments/virtuosity_drums
+
+Karoryfer Samples and Brian Wood
+  Hollowbody twang uses the Gretsch Anniversary recorded by Brian Wood
+  for Black And Green Guitars. SIB selected picked notes, hammer-ons,
+  staccatos and string releases, then trimmed, filtered, leveled, faded and
+  encoded them as FLAC. Tuning edits apply only to the pitched notes.
+  https://github.com/sfzinstruments/karoryfer.black-and-green-guitars
+
+Karoryfer Samples and D. Smolken
+  Big Rusty Drums, Swirly Drums and Unruly Drums
+  https://github.com/sfzinstruments/karoryfer.big-rusty-drums
+  https://github.com/sfzinstruments/karoryfer.swirly-drums
+  https://github.com/sfzinstruments/karoryfer.unruly-drums
+  Shinyguitar (microphone and electric pickup) and Emilyguitar
+  Additional guitar soft attacks, pickup variations, releases, finger and
+  muted-string recordings in the player bank are from these same two sources.
+  https://github.com/sfzinstruments/karoryfer.shinyguitar
+  https://github.com/sfzinstruments/karoryfer.emilyguitar
+  Rubner double bass and Sneakybass
+  https://github.com/sfzinstruments/dsmolken.double-bass
+  https://github.com/sfzinstruments/karoryfer.sneakybass
+  Pastabass, fingered flatwound Bass VI played by spacecoyote
+  https://github.com/sfzinstruments/karoryfer.pastabass
+
+SIB uses selected individual performances. Edits include attack trimming,
+low-frequency filtering, per-sample gain, bass tuning, mono drum and bass
+downmixes, fades and 44.1 kHz FLAC encoding. SIB assembled the genre kits.
+No third-party sample player is required.

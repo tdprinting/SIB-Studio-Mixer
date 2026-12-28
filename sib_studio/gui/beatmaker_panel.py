@@ -1,0 +1,3303 @@
+"""Beat Maker workstation: describe or reference a beat, edit parts and sections, and export."""
+from __future__ import annotations
+
+import os
+import random
+import time
+
+import numpy as np
+from PySide6.QtCore import Qt, QTimer, Signal, QRectF, QPointF
+from PySide6.QtGui import QPainter, QColor, QPen, QFont, QStandardItemModel
+from PySide6.QtWidgets import (
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QLabel, QLineEdit,
+    QPushButton, QComboBox, QSpinBox, QCheckBox, QFileDialog, QMessageBox, QMenu,
+    QScrollArea, QProgressBar, QToolButton, QSlider, QSizePolicy, QButtonGroup, QBoxLayout,
+)
+
+from . import theme, glass
+from .beat_playback import BeatPlayback
+from .beat_pianoroll import BeatPianoRollWidget, BeatPianoRollDialog
+from .workers import run_task
+from ..core import audio_io
+from ..core.beatgen import engine as E, sounds as S, drums as D, theory as T, mixing as M, producer
+from ..core.beatgen.brain import BeatBrain
+
+try:
+    import sounddevice as sd  # type: ignore
+except Exception:  # pragma: no cover
+    sd = None
+
+IDEAS = [
+    "late-night rap instrumental with Tape Keys, nylon guitar and a deep 808",
+    "psychedelic trap with Prism Pluck, Drift Pad and a sung refrain",
+    "dark trap instrumental with a beat switch, glass, Tape Keys and 808",
+    "hazy trap instrumental with chopped chords, glass, Tape Keys and a deep 808",
+    "after hours R&B beat, Stage 73, clean guitar and strings",
+    "country ballad with fiddle, fingerpicked steel-string guitar and a sung refrain",
+    "back porch country instrumental with acoustic guitar, harmonica and upright bass",
+    "country rock backing beat with twang guitar, piano and electric bass",
+    "modern country radio instrumental with clean guitar and pedal steel",
+    "honky-tonk country shuffle with fiddle, steel-string guitar, piano and upright bass",
+    "country ballad instrumental with pedal steel, fingerpicked acoustic guitar and piano",
+    "country song with a singer, fiddle, acoustic guitar and pedal steel",
+    "dark trap with bells and hard 808s",
+    "emotional melodic piano trap, rainy night",
+    "rage hypertrap supersaw banger at 148 bpm",
+    "uk drill with sliding 808s and strings",
+    "fast detroit piano beat at 190 bpm",
+    "dreamy pluggnb cloud beat with rhodes",
+    "chill lo-fi with rhodes and vinyl",
+    "west coast g-funk whine, lowrider vibes",
+    "90s boom bap with jazzy piano",
+    "romantic r&b slow jam with guitar",
+    "latin trap reggaeton dembow with nylon guitar",
+    "happy afrobeats with marimba",
+    "aggressive phonk cowbell",
+    "epic cinematic trap with choir",
+    "bouncy jersey club pluck",
+]
+
+
+def _card(title=None):
+    f = QFrame()
+    f.setObjectName("glassCard")
+    lay = QVBoxLayout(f)
+    lay.setContentsMargins(12, 10, 12, 10)
+    lay.setSpacing(7)
+    if title:
+        t = QLabel(f"<b>{title}</b>")
+        lay.addWidget(t)
+    return f, lay
+
+
+def _play_oneshot(audio, sr=44100):
+    if sd is not None and audio is not None and len(audio):
+        try:
+            sd.stop()
+            sd.play(np.clip(audio, -1.0, 1.0), sr)
+        except Exception:
+            pass
+
+
+# ============================================================================ Step Sequencer
+class StepCellButton(QPushButton):
+    """Custom-painted drum step pad with velocity bar & roll subdivision badge (1x / 2x / 3t / 4x)."""
+    edited = Signal()
+
+    def __init__(self, voice: str, step_idx: int, parent=None):
+        super().__init__("", parent)
+        self.voice = voice
+        self.step_idx = step_idx
+        self.vel: int = 112 if voice in ("kick", "snare", "clap") else 86
+        self.div: int = 1
+        self.setCheckable(True)
+        self.setFixedHeight(22)
+        # The pad paints its own contents. Don't reserve the theme's normal
+        # push-button text margins on all sixteen steps.
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setMinimumWidth(16)
+        self.setCursor(Qt.PointingHandCursor)
+        self.clicked.connect(self._on_left_click)
+
+    def _voice_color(self) -> QColor:
+        return QColor({
+            "kick": theme.RED,
+            "snare": theme.BLUE,
+            "clap": theme.BLUE,
+            "hat": theme.TEAL,
+            "openhat": theme.TEAL,
+            "rim": theme.AMBER,
+            "perc": theme.AMBER,
+        }.get(self.voice, theme.BLUE))
+
+    def _on_left_click(self):
+        if not self.isChecked():
+            self.div = 1
+        self.edited.emit()
+        self.update()
+
+    def wheelEvent(self, e):
+        dy = e.angleDelta().y()
+        if dy:
+            if not self.isChecked():
+                self.setChecked(True)
+            self.vel = int(max(28, min(127, self.vel + (8 if dy > 0 else -8))))
+            self.setToolTip(f"Step {self.step_idx + 1} · Velocity {self.vel} · Roll {self._div_label()}")
+            self.edited.emit()
+            self.update()
+            e.accept()
+            return
+        super().wheelEvent(e)
+
+    def contextMenuEvent(self, e):
+        m = QMenu(self)
+        for dv, lbl in ((1, "1× Single hit"), (2, "2× 16th double"), (3, "3t Triplet roll"), (4, "4× 32nd trap roll")):
+            act = m.addAction(lbl)
+            act.setCheckable(True)
+            act.setChecked(self.div == dv and self.isChecked())
+            act.triggered.connect(lambda _=False, d=dv: self._set_div(d))
+        m.addSeparator()
+        for v_preset, v_lbl in ((120, "Velocity: Accent (120)"), (92, "Velocity: Normal (92)"), (55, "Velocity: Ghost (55)")):
+            m.addAction(v_lbl, lambda _=False, vv=v_preset: self._set_vel(vv))
+        m.exec(e.globalPos())
+
+    def _set_div(self, div: int):
+        self.setChecked(True)
+        self.div = int(div)
+        self.edited.emit()
+        self.update()
+
+    def _set_vel(self, vel: int):
+        self.setChecked(True)
+        self.vel = int(vel)
+        self.edited.emit()
+        self.update()
+
+    def _div_label(self) -> str:
+        return {1: "1×", 2: "2×", 3: "3t", 4: "4×"}.get(self.div, "1×")
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        bg_off = QColor(theme.PANEL2 if (self.step_idx // 4) % 2 == 0 else theme.PANEL)
+        p.setBrush(bg_off)
+        p.setPen(QPen(QColor(theme.BLUE if self.hasFocus() else
+                             theme.LINE_HI if self.underMouse() else theme.LINE), 1.0))
+        p.drawRoundedRect(r, 3.0, 3.0)
+
+        if self.isChecked():
+            col = self._voice_color()
+            v_frac = float(np.clip(self.vel / 127.0, 0.22, 1.0))
+            fill_h = max(4.0, (r.height() - 2.0) * v_frac)
+            fill_r = QRectF(r.left() + 1.0, r.bottom() - 1.0 - fill_h, r.width() - 2.0, fill_h)
+            c_fill = QColor(col)
+            c_fill.setAlpha(int(130 + 120 * v_frac))
+            p.setBrush(c_fill)
+            p.setPen(QPen(col.lighter(125), 1.0))
+            p.drawRoundedRect(fill_r, 2.2, 2.2)
+
+            if self.div > 1:
+                p.setFont(QFont("Segoe UI", 6, QFont.Bold))
+                p.setPen(QColor("#ffffff"))
+                p.drawText(r, Qt.AlignCenter, self._div_label())
+        p.end()
+
+
+class DrumStepSequencer(QFrame):
+    """Edit the full four- or eight-bar drum phrase, one bar at a time."""
+    audition = Signal(int, str, int)
+
+    def __init__(self, on_apply_bars, parent=None):
+        super().__init__(parent)
+        self._on_apply_bars = on_apply_bars
+        self.cur_bar: int = 0
+        self.performed = ()
+        self.prefix = None
+        self.grid_bars: list[dict[str, list[dict]]] = D.events_to_grid_bars([], bars=4)
+        self.setObjectName("glassCard")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(5)
+
+        hdr1 = QHBoxLayout()
+        hdr1.setSpacing(4)
+        self.title = QLabel()
+        self.hooks_only = QCheckBox("Hooks only")
+        self.hooks_only.setToolTip(
+            "Change these steps in each hook. Turn off to repeat the entire pattern in every section with drums.")
+        self.hooks_only.toggled.connect(self._label_apply)
+        self.hooks_only.hide()
+        self.apply_btn = QPushButton("Apply pattern")
+        self.apply_btn.setObjectName("primary")
+        self.apply_btn.clicked.connect(self._emit_apply)
+        hdr1.addWidget(self.title, 1)
+        hdr1.addWidget(self.hooks_only)
+        lay.addLayout(hdr1)
+
+        hdr2 = QHBoxLayout()
+        hdr2.setSpacing(3)
+        self._bar_group = QButtonGroup(self)
+        self._bar_group.setExclusive(True)
+        self.bar_btns: list[QToolButton] = []
+        for b_idx in range(8):
+            bb = QToolButton()
+            bb.setText(f"Bar {b_idx + 1}")
+            bb.setObjectName("tiny")
+            bb.setMinimumSize(24, 26)
+            bb.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            bb.setCheckable(True)
+            if b_idx == 0:
+                bb.setChecked(True)
+            bb.clicked.connect(lambda _=False, bi=b_idx: self.select_bar(bi))
+            self._bar_group.addButton(bb)
+            self.bar_btns.append(bb)
+            hdr2.addWidget(bb)
+        lay.addLayout(hdr2)
+        tip = QLabel("Wheel: velocity  ·  Right-click: roll")
+        tip.setStyleSheet(f"color: {theme.MUTED}; font-size: 8.5pt;")
+        tip.setToolTip("Click to play and add a step. Click again to remove it.")
+        lay.addWidget(tip)
+        self.copy_btn = QToolButton()
+        self.copy_btn.setText("Bar 1 → All")
+        self.copy_btn.clicked.connect(self.copy_bar1_to_all)
+        clear_btn = QToolButton()
+        clear_btn.setText("Clear hats/perc")
+        clear_btn.clicked.connect(self._clear_extras)
+        self._actions = QHBoxLayout()
+        edits = QHBoxLayout()
+        for button in (self.copy_btn, clear_btn):
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            edits.addWidget(button)
+        self._actions.addLayout(edits)
+        self._actions.addWidget(self.apply_btn)
+
+        grid = self._steps = QGridLayout()
+        self._columns = 0
+        grid.setHorizontalSpacing(2)
+        grid.setVerticalSpacing(2)
+        self._beat_hdrs = []
+        for s in range(16):
+            beat_lbl = QLabel(str(s // 4 + 1) if s % 4 == 0 else ("e", "&", "a")[s%4-1])
+            beat_lbl.setAlignment(Qt.AlignCenter)
+            beat_lbl.setStyleSheet(f"color: {theme.BLUE if s % 4 == 0 else theme.MUTED}; font-size: 8pt;")
+            self._beat_hdrs.append(beat_lbl)
+
+        self.buttons: dict[str, list[StepCellButton]] = {}
+        self._voice_labels = []
+        voice_names = {
+            "kick": "Kick", "snare": "Snare", "clap": "Clap",
+            "hat": "Hi-Hat", "openhat": "Open Hat", "rim": "Rim", "perc": "Perc",
+        }
+        for r, v in enumerate(D.VOICES, start=1):
+            labels = (QLabel(voice_names[v]), QLabel(voice_names[v]))
+            for label in labels:
+                label.setStyleSheet("font-size: 8.5pt;")
+            self._voice_labels.append(labels)
+            grid.addWidget(labels[0], r, 0)
+            grid.addWidget(labels[1], r+len(D.VOICES)+1, 0)
+            row_btns = []
+            for s in range(16):
+                b = StepCellButton(v, s, self)
+                b.setAccessibleName(f"{voice_names[v]} step {s+1}")
+                b.edited.connect(lambda button=b: self._edit_step(button))
+                row_btns.append(b)
+            self.buttons[v] = row_btns
+        lay.addLayout(grid)
+        lay.addLayout(self._actions)
+        self._show_bars(4)
+        self.fit_width(520)
+
+    def fit_width(self, width):
+        """Wrap at beat three while keeping the same buttons, focus and edits."""
+        inner = width - 2*(self.layout().contentsMargins().left()+self.frameWidth())
+        grid = self._steps
+        voice = max(label.sizeHint().width() for label, _ in self._voice_labels)
+        stride = max(17, self.buttons["kick"][0].minimumWidth()) + grid.horizontalSpacing()
+        columns = 16 if inner >= voice+16*stride else 8
+        if self._columns != columns:
+            self._columns = columns
+            for _, second in self._voice_labels:
+                second.setVisible(columns == 8)
+            for s, beat in enumerate(self._beat_hdrs):
+                start = (s//columns)*(len(D.VOICES)+1)
+                column = s%columns+1
+                grid.setColumnStretch(s+1, int(s < columns))
+                grid.addWidget(beat, start, column)
+                for r, row in enumerate(self.buttons.values(), start+1):
+                    grid.addWidget(row[s], r, column)
+        actions = self._actions
+        min_width = sum(actions.itemAt(i).minimumSize().width() for i in (0, 1)) + actions.spacing()
+        actions.setDirection(QBoxLayout.LeftToRight if inner >= min_width else QBoxLayout.TopToBottom)
+
+    def _label_apply(self, checked):
+        self.apply_btn.setText("Apply to hooks" if checked else "Apply pattern")
+
+    def _show_bars(self, count):
+        self.title.setText(f"<b>{count}-bar pattern</b>")
+        self.copy_btn.setToolTip(f"Copy Bar 1's drum groove and rolls across Bars 2–{count}")
+        self.cur_bar = min(self.cur_bar, count-1)
+        for index, button in enumerate(self.bar_btns):
+            name = f"Bar {index+1}"
+            button.setText(name if count == 4 else str(index+1))
+            button.setAccessibleName(name)
+            button.setToolTip(f"Edit {name.lower()}")
+            button.setVisible(index < count)
+        self.bar_btns[self.cur_bar].setChecked(True)
+
+    def _edit_step(self, button):
+        self._sync_active_bar_from_ui()
+        button.setToolTip(f"Step {button.step_idx+1} · Velocity {button.vel} · Roll {button._div_label()}")
+        if button.isChecked():
+            self.audition.emit(self.cur_bar, button.voice, button.step_idx)
+
+    def _sync_active_bar_from_ui(self):
+        bar_d = self.grid_bars[self.cur_bar]
+        for v, btns in self.buttons.items():
+            for s, b in enumerate(btns):
+                bar_d[v][s] = dict(on=b.isChecked(), vel=b.vel, div=b.div if b.isChecked() else 1)
+
+    def _load_bar_into_ui(self, bar_idx: int):
+        bar_d = self.grid_bars[bar_idx]
+        for v, btns in self.buttons.items():
+            cells = bar_d.get(v) or []
+            for s, b in enumerate(btns):
+                c = cells[s] if s < len(cells) else dict(on=False, vel=96, div=1)
+                b.blockSignals(True)
+                b.setChecked(bool(c.get("on")))
+                b.vel = int(c.get("vel", 96))
+                b.div = int(c.get("div", 1))
+                b.setToolTip(f"Step {s+1} · Velocity {b.vel} · Roll {b._div_label()}")
+                b.blockSignals(False)
+                b.update()
+
+    def select_bar(self, bar_idx: int):
+        self._sync_active_bar_from_ui()
+        self.cur_bar = max(0, min(len(self.grid_bars)-1, int(bar_idx)))
+        if 0 <= self.cur_bar < len(self.bar_btns):
+            self.bar_btns[self.cur_bar].setChecked(True)
+        self._load_bar_into_ui(self.cur_bar)
+
+    def copy_bar1_to_all(self):
+        self._sync_active_bar_from_ui()
+        src = self.grid_bars[0]
+        for b in range(1, len(self.grid_bars)):
+            self.grid_bars[b] = {v: [dict(c) for c in src[v]] for v in D.VOICES}
+        self._load_bar_into_ui(self.cur_bar)
+
+    def load_events(self, events, grid_bars=None, *, hooks_only=False, prefix=None):
+        self.performed = tuple(events)
+        self.prefix = prefix
+        count = 8 if grid_bars and len(grid_bars) == 8 else 4
+        self._show_bars(count)
+        self.hooks_only.setVisible(hooks_only)
+        self.hooks_only.setChecked(hooks_only)
+        if grid_bars:
+            self.grid_bars = [
+                {v: [dict(c) for c in grid_bars[b % len(grid_bars)][v]] for v in D.VOICES}
+                for b in range(count)
+            ]
+        else:
+            self.grid_bars = D.events_to_grid_bars(events, bars=4)
+        self._load_bar_into_ui(self.cur_bar)
+
+    def current_grid(self):
+        """1-bar boolean dict (preserved for backward compatibility)."""
+        self._sync_active_bar_from_ui()
+        return {v: [bool(c["on"]) for c in self.grid_bars[self.cur_bar][v]] for v in D.VOICES}
+
+    def current_grid_bars(self):
+        self._sync_active_bar_from_ui()
+        return [{v: [dict(c) for c in bar_d[v]] for v in D.VOICES} for bar_d in self.grid_bars]
+
+    def _clear_extras(self):
+        for v in ("hat", "openhat", "rim", "perc"):
+            for b in self.buttons.get(v, []):
+                b.setChecked(False)
+                b.div = 1
+                b.update()
+        self._sync_active_bar_from_ui()
+
+    def _emit_apply(self):
+        self._on_apply_bars(self.current_grid_bars())
+
+
+# ============================================================================ Section Scrubber
+class SectionScrubber(QWidget):
+    """Clickable horizontal song-section progress bar with live playhead needle."""
+    section_clicked = Signal(int, float)    # section_index, start_time_s
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(28)
+        self.setCursor(Qt.PointingHandCursor)
+        self.spans: list[tuple[str, float, float, float]] = []   # (label, t0, t1, energy)
+        self.total_s: float = 1.0
+        self.play_pos_s: float = 0.0
+        self.active_idx: int = -1
+
+    def set_plan(self, plan: dict | None, total_s: float):
+        self.spans = []
+        self.total_s = max(0.1, float(total_s))
+        if not plan:
+            self.update()
+            return
+        sps = 60.0 / plan["bpm"] / 4.0
+        markers = E.section_markers(plan)
+        secs = E.sections(plan)
+        bar = 0
+        for (_, lbl), (_nm, bars, en, _pts) in zip(markers, secs):
+            # Timeline labels are rounded to milliseconds. Section loops and
+            # playback need the same unrounded boundaries as the arrangement.
+            t0 = bar * 16 * sps
+            bar += bars
+            t1 = bar * 16 * sps
+            self.spans.append((lbl, float(t0), float(t1), float(en)))
+        self.update()
+
+    def set_playhead(self, pos_s: float):
+        self.play_pos_s = max(0.0, float(pos_s))
+        self.update()
+
+    def section_at_time(self, t_s: float) -> tuple[int, str]:
+        for i, (lbl, _t0, t1, _en) in enumerate(self.spans):
+            if t_s < t1 - 1.e-9:
+                return i, lbl
+        return (len(self.spans) - 1, self.spans[-1][0]) if self.spans else (-1, "Loop")
+
+    def mousePressEvent(self, e):
+        if not self.spans or e.button() != Qt.LeftButton:
+            return
+        frac = max(0.0, min(1.0, e.position().x() / max(1.0, self.width())))
+        t_click = frac * self.total_s
+        self.active_idx = self.section_at_time(t_click)[0]
+        self.section_clicked.emit(self.active_idx, self.spans[self.active_idx][1])
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        p.fillRect(self.rect(), QColor(theme.SCREEN))
+        p.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
+        for i, (lbl, t0, t1, en) in enumerate(self.spans):
+            x0 = t0 / self.total_s * w
+            x1 = min(w, t1 / self.total_s * w)
+            r = QRectF(x0 + 1.0, 2.0, max(4.0, x1 - x0 - 2.0), h - 4.0)
+            base = QColor(theme.TEAL if en >= 0.95 else (theme.BLUE if en >= 0.65 else theme.PANEL2))
+            base.setAlpha(95 if i == self.active_idx else (68 if en >= 0.95 else 46))
+            p.setBrush(base)
+            p.setPen(QPen(QColor(theme.LIME if i == self.active_idx else theme.GLASS_BORDER), 1.0))
+            p.drawRoundedRect(r, 4.0, 4.0)
+            p.setPen(QColor(theme.TEXT if en >= 0.65 else theme.MUTED))
+            elided = p.fontMetrics().elidedText(lbl, Qt.ElideRight, int(max(0.0, r.width() - 6.0)))
+            if elided:
+                p.drawText(r.adjusted(4, 0, -2, 0), Qt.AlignVCenter | Qt.AlignLeft, elided)
+
+        # Playhead needle
+        px = max(1.0, min(w - 1.0, (self.play_pos_s / self.total_s) * w))
+        p.setPen(QPen(QColor(theme.AMBER), 2.0))
+        p.drawLine(QPointF(px, 1.0), QPointF(px, h - 1.0))
+        p.end()
+
+
+# ============================================================================ BeatMakerPanel
+class BeatMakerPanel(QScrollArea):
+    def __init__(self, state, window=None):
+        super().__init__()
+        if window is None and hasattr(state, "state"):
+            window = state
+            state = state.state
+        self.state = state
+        self.win = window
+        self.brain = BeatBrain()
+        self.plan = None
+        self._song_chords = ()
+        self._action_rows = []
+        self._producer_columns = self._chord_columns = 2
+        self.stems = None
+        self._unit_proc_stems = None
+        self._fx_stem = None
+        self.mix = None
+        self.ref = None              # (features, samples, name)
+        self._take_ref = None        # samples used by the current group of takes
+        self.sr = 44100
+        self._render_gen: int = 0
+        self._changed_part = None
+        self.takes = []
+        self.take_index = -1
+        self._take_cache = {}
+        self.stage = None
+        self._busy_now = False
+        self._locked_editors = []
+        self._audio_loop = False
+
+        # Preview player state
+        self._playing: bool = False
+        self._playback = None
+        self._beat_stream = None
+        self._seek_s: float = 0.0
+        self._play_wall_t0: float = 0.0
+        self._loop_range_s: tuple[float, float] | None = None
+        self._play_timer = QTimer(self)
+        self._play_timer.setInterval(33)
+        self._play_timer.timeout.connect(self._tick_playhead)
+
+        self.setObjectName("beatMakerScroll")
+        self.setWidgetResizable(True)
+        # Reflow at regular dock sizes. Very large system fonts and detached
+        # panels narrower than a single row still need access to every control.
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.setFrameShape(QFrame.NoFrame)
+        self.viewport().setObjectName("beatMakerViewport")
+        body = QWidget()
+        self.setWidget(body)
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(8)
+
+        # ---- 1. Idea + Style / Arrangement
+        c, cl = _card()
+        self.input_card = c
+        presets = self.preset_picker = QComboBox()
+        presets.setAccessibleName("Beat presets by style")
+        presets.addItem("Start from a preset…")
+        presets.addItem("Reset preset settings")
+        presets.setItemData(1, "Follow the idea for style, mood, tempo, chords and groove. "
+                            "Keep the idea, key, length, kit and current take.", Qt.ToolTipRole)
+        self._preset_controls = ()
+        self._replacing_idea = False
+        groups = {}
+        for spec in E.BEAT_PRESETS:
+            style = spec.get("style")
+            group = ("Rap" if spec.get("name","").startswith("Rap ·") else
+                     "Trap & drill" if style in ("trap","melodic_trap","drill","rage","uk_drill") else
+                     "Rap" if style in ("westcoast","boombap","detroit") else
+                     "Guitar & country" if style=="country" else "R&B & more")
+            groups.setdefault(group,[]).append(spec)
+        for group in ("Trap & drill","Rap","Guitar & country","R&B & more"):
+            presets.addItem(group)
+            item=presets.model().item(presets.count()-1)
+            item.setFlags(Qt.NoItemFlags)
+            for spec in groups.get(group,()):
+                presets.addItem(spec["name"],spec)
+                presets.setItemData(presets.count()-1,spec["idea"],Qt.ToolTipRole)
+        presets.activated.connect(self._select_preset)
+        presets.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        presets.setMinimumContentsLength(13)
+        self.idea = QLineEdit()
+        self.idea.setAccessibleName("Beat idea")
+        self.idea.setClearButtonEnabled(True)
+        self.idea.setPlaceholderText("Try late-night rap, psychedelic trap or a country instrumental")
+        self.idea.selectionChanged.connect(self._idea_selection)
+        self.idea.textEdited.connect(self._edit_idea)
+        self.idea.textChanged.connect(self.idea.setToolTip)
+        self.idea.returnPressed.connect(self.generate)
+        dice = QToolButton()
+        dice.setText("Surprise")
+        dice.setToolTip("Surprise me: fill in a random beat idea")
+        dice.clicked.connect(lambda: (presets.setCurrentIndex(0), self.surprise()))
+        load_plan_top = QToolButton()
+        load_plan_top.setText("Open…")
+        load_plan_top.setToolTip("Reopen a saved Beat Maker plan (.sibbeat.json) to edit stems, chords or notes")
+        load_plan_top.clicked.connect(self.load_plan_file)
+        self.sketch_btn = QToolButton()
+        self.sketch_btn.setText("Hum / Tap / Clip")
+        self.sketch_btn.setToolTip("Import a guitar or other instrument, hum a hook, beatbox or tap drums.")
+        self.sketch_btn.clicked.connect(self.open_sketch)
+        cl.addLayout(self._action_row((presets, load_plan_top), (self.sketch_btn, dice)))
+        cl.addWidget(self.idea)
+
+        g = QGridLayout()
+        g.setHorizontalSpacing(6)
+        self.style = QComboBox()
+        self.style.addItem("Style: from idea", None)
+        for sid, st in D.STYLES.items():
+            self.style.addItem(st["name"], sid)
+        self.mood = QComboBox()
+        self.mood.addItem("Mood: from idea", None)
+        for m in T.MOODS:
+            self.mood.addItem(m.capitalize(), m)
+        self.bpm = QSpinBox()
+        self.bpm.setRange(0, 220)
+        self.bpm.setSpecialValueText("BPM: auto")
+        self.bpm.setSuffix(" BPM")
+        self.key = QComboBox()
+        self.key.addItem("Key: auto", None)
+        self.key.addItem("Key: same as song", "song")
+        for sc in T.SCALES:
+            for pc in range(12):
+                self.key.addItem(T.key_name(pc, sc), (pc, sc))
+        self.length = QComboBox()
+        self.length.addItem("Auto · from idea", None)
+        self.length.setAccessibleName("Beat length and arrangement")
+        self.length.setToolTip("Auto arranges country, atmospheric rap or trap, and instrument clips as songs. "
+                               "Type ‘full song’, ‘4 bar loop’ or ‘8 bar loop’ to choose the length.")
+        for key, (label, _spec) in E.SONG_FORMS.items():
+            self.length.addItem(label, key)
+        self.pocket = QCheckBox("Vocal space")
+        self.pocket.setChecked(True)
+        self.pocket.setToolTip("Carves a Mid/Side center pocket around 1-4 kHz so your vocal cuts through wide pads")
+        self.sound_mode = QComboBox()
+        self.kit = QComboBox()
+        if S.session.installed():
+            self.sound_mode.addItem("Studio band", "session")
+            self.sound_mode.addItem("All sampled", "acoustic")
+        self.sound_mode.addItem("Classic", "classic")
+        self.sound_mode.setAccessibleName("Instrument selection")
+        self.sound_mode.setToolTip("Studio band combines recordings with style-specific 808s or synths. "
+                                "All sampled uses recorded instruments on every part. Classic uses the original engine.")
+        self.kit.addItem("Kit by genre", None)
+        self.kit.setAccessibleName("Drum kit")
+        self.kit.setToolTip("Choose a kit for new beats. Leave on Kit by genre for automatic or reference drums.")
+        for sid, label in S.catalog("drums"):
+            if sid != "kit:ref":
+                self.kit.addItem(label, sid)
+        for i, w in enumerate((self.style, self.mood, self.bpm, self.key, self.length, self.pocket,
+                               self.sound_mode, self.kit)):
+            if isinstance(w, QComboBox):
+                w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+                w.setMinimumContentsLength(6)
+                w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            g.addWidget(w, i // 2, i % 2)
+        g.setColumnStretch(0, 1)
+        g.setColumnStretch(1, 1)
+        cl.addLayout(g)
+
+        # Collapsible Producer Controls
+        self.adv_btn = QToolButton()
+        self.adv_btn.setText("▸ Producer controls")
+        self.adv_btn.setCheckable(True)
+        self.adv_btn.setStyleSheet("QToolButton { border: none; text-align: left; }")
+        self.adv_btn.toggled.connect(self._toggle_adv)
+        cl.addWidget(self.adv_btn)
+
+        self.adv_box = QWidget()
+        self.adv_box.setVisible(False)
+        ag = QGridLayout(self.adv_box)
+        ag.setContentsMargins(2, 4, 2, 2)
+        ag.setHorizontalSpacing(8)
+        ag.setVerticalSpacing(5)
+
+        self.prog_combo = QComboBox()
+        self.prog_combo.setToolTip("With Auto, type a chart into the idea, for example "
+                                   "“chords: Am7 | Fmaj7 | Cadd9 | Gsus4”. Use 1, 2, 4 or 8 bars in one key.")
+        for k, (lbl, _deg) in T.NAMED_PROGRESSIONS.items():
+            self.prog_combo.addItem(lbl, k)
+        self.rhythm_combo = QComboBox()
+        for k, lbl in T.CHORD_RHYTHMS.items():
+            self.rhythm_combo.addItem(lbl, k)
+        for combo in (self.prog_combo, self.rhythm_combo):
+            combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        ag.addWidget(QLabel("Chords"), 0, 0)
+        ag.addWidget(self.prog_combo, 0, 1)
+        ag.addWidget(QLabel("Rhythm"), 0, 2)
+        ag.addWidget(self.rhythm_combo, 0, 3)
+
+        def _slider(lo, hi, val, tip):
+            s = QSlider(Qt.Horizontal)
+            s.setRange(lo, hi)
+            s.setValue(val)
+            s.setToolTip(tip)
+            return s
+
+        self.energy_slider = _slider(40, 130, 100, "Beat energy & drum/melody density (40% chill – 130% intense)")
+        self.swing_slider = _slider(-1, 40, -1, "Groove swing (Auto = style default, 0 = straight, 33 ≈ 2:1). "
+                                  "Country shuffle swings the eighth notes; other grooves swing sixteenths.")
+        self.drive_slider = _slider(-1, 100, -1, "808 punch & harmonic drive (-1 = style default, 100 = rage/phonk grit)")
+        self.glide_slider = _slider(-1, 100, -1, "808 slide / glide frequency (-1 = style default, 100 = heavy UK drill slides)")
+        self.humanize_slider = _slider(0, 100, 20, "Shape timing, touch and note lengths. At zero, play as written.")
+
+        self.energy_lbl = QLabel("100%")
+        self.swing_lbl = QLabel("Auto")
+        self.drive_lbl = QLabel("Auto")
+        self.glide_lbl = QLabel("Auto")
+        self.humanize_lbl = QLabel("20%")
+
+        self.energy_slider.valueChanged.connect(lambda v: self.energy_lbl.setText(f"{v}%"))
+        self.swing_slider.valueChanged.connect(lambda v: self.swing_lbl.setText("Auto" if v < 0 else f"{v}%"))
+        self.drive_slider.valueChanged.connect(lambda v: self.drive_lbl.setText("Auto" if v < 0 else f"{v}%"))
+        self.glide_slider.valueChanged.connect(lambda v: self.glide_lbl.setText("Auto" if v < 0 else f"{v}%"))
+        self.humanize_slider.valueChanged.connect(lambda v: self.humanize_lbl.setText(f"{v}%"))
+
+        def _srow(slider, vlbl):
+            w = QWidget()
+            hl = QHBoxLayout(w)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.addWidget(slider, 1)
+            vlbl.setFixedWidth(36)
+            hl.addWidget(vlbl)
+            return w
+
+        ag.addWidget(QLabel("Energy"), 1, 0)
+        ag.addWidget(_srow(self.energy_slider, self.energy_lbl), 1, 1)
+        ag.addWidget(QLabel("Swing"), 1, 2)
+        ag.addWidget(_srow(self.swing_slider, self.swing_lbl), 1, 3)
+        ag.addWidget(QLabel("808 Punch"), 2, 0)
+        ag.addWidget(_srow(self.drive_slider, self.drive_lbl), 2, 1)
+        ag.addWidget(QLabel("808 Glide"), 2, 2)
+        ag.addWidget(_srow(self.glide_slider, self.glide_lbl), 2, 3)
+        ag.addWidget(QLabel("Humanize"), 3, 0)
+        ag.addWidget(_srow(self.humanize_slider, self.humanize_lbl), 3, 1)
+        self.density_combo = QComboBox()
+        self.environment_combo = QComboBox()
+        self.flow_combo = QComboBox()
+        for box, choices in ((self.density_combo, E.balance.DENSITY),
+                             (self.flow_combo, E.song_flow.CHOICES),
+                             (self.environment_combo, E.ambience.SCENES)):
+            for key, label in choices.items():
+                box.addItem(label, key)
+            box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.density_combo.setCurrentIndex(self.density_combo.findData("balanced"))
+        self.density_combo.setToolTip("Spacious leaves more room for vocals. Full keeps more fills. Original uses the earlier mix.")
+        self.environment_combo.setToolTip("Auto follows your idea and occasionally adds a subtle environment to a song. Change it later in Sounds.")
+        ag.addWidget(QLabel("Density"), 4, 0)
+        ag.addWidget(self.density_combo, 4, 1)
+        ag.addWidget(QLabel("Ambience"), 4, 2)
+        ag.addWidget(self.environment_combo, 4, 3)
+        self.flow_combo.setToolTip("For original trap, melodic trap, boom bap and West Coast beats. Auto varies the groove across takes. Classic keeps the earlier phrasing.")
+        ag.addWidget(QLabel("Rap flow"), 3, 2)
+        ag.addWidget(self.flow_combo, 3, 3)
+        ag.setColumnStretch(1, 1)
+        ag.setColumnStretch(3, 1)
+        self._producer_cells = [ag.itemAtPosition(i, j).widget() for i in range(5) for j in range(4)]
+        cl.addWidget(self.adv_box)
+        lay.addWidget(c)
+
+        # ---- 2. Reference beat (optional)
+        ref_btn = QToolButton()
+        ref_btn.setText("Reference beat")
+        ref_btn.setCheckable(True)
+        tools = self._action_row((self.adv_btn,), (ref_btn,))
+        cl.insertLayout(cl.count()-1, tools)
+        c, cl = _card()
+        self.reference_card = c
+        c.hide()
+        ref_btn.toggled.connect(c.setVisible)
+        b1 = QPushButton("Load…")
+        b1.clicked.connect(self.load_reference)
+        b2 = QPushButton("From song")
+        b2.clicked.connect(self.use_song_beat)
+        b_free = QPushButton("Free beats")
+        b_free.clicked.connect(self._open_free_beats)
+        self.ref_clear = QPushButton("Clear")
+        self.ref_clear.clicked.connect(self.clear_reference)
+        self.ref_clear.setVisible(False)
+        cl.addLayout(self._action_row((b1, b2), (b_free, self.ref_clear)))
+        self.ref_lbl = QLabel("")
+        self.ref_lbl.setWordWrap(True)
+        self.ref_lbl.setVisible(False)
+        cl.addWidget(self.ref_lbl)
+        row = QVBoxLayout()
+        self.use_kit = QCheckBox("Use its drum sounds")
+        self.use_kit.setChecked(True)
+        self.use_tempo = QCheckBox("Keep its tempo && key")
+        self.use_tempo.setChecked(True)
+        self.teach = QCheckBox("Teach the Beat Brain")
+        self.teach.setChecked(True)
+        self.teach.setToolTip("Remember this beat's groove and chords so future beats lean that way")
+        for w in (self.use_kit, self.use_tempo, self.teach):
+            row.addWidget(w)
+            w.setVisible(False)
+        cl.addLayout(row)
+        self._ref_opts = (self.use_kit, self.use_tempo, self.teach)
+        lay.addWidget(c)
+
+        # ---- generate
+        self.go = QPushButton("Generate beat")
+        self.auto_pick = QCheckBox("Auto Producer")
+        self.auto_pick.setChecked(True)
+        self.auto_pick.setToolTip("Compare 12 drafts and pick three takes in the same key and tempo. "
+                                  "Beat Brain remembers your last 8 beats in this style locally. "
+                                  "Turn off for a single draft.")
+        self.go.setObjectName("primary")
+        self.go.setMinimumHeight(38)
+        self.go.clicked.connect(self.generate)
+        glass.glow(self.go, theme.BLUE, 22)
+        self._sweep = glass.BusySweep(self.go)
+        self.compare_btn = QPushButton("Compare…")
+        self.compare_btn.setToolTip("Hear Hook, Space and Bounce at matched loudness before rendering a full beat.")
+        self.compare_btn.clicked.connect(self.compare_takes)
+        self.auto_pick.toggled.connect(self.compare_btn.setVisible)
+        self.auto_pick.toggled.connect(self._fit_dock)
+        lay.addLayout(self._action_row((self.go,), (self.compare_btn, self.auto_pick), card=False))
+        self.prog = QProgressBar()
+        self.prog.setRange(0, 100)
+        self.prog.setTextVisible(True)
+        self.prog.setVisible(False)
+        lay.addWidget(self.prog)
+
+        # ---- 3. Result Workstation
+        self.result, rl = _card()
+        self.result.setVisible(False)
+        self.take_row = QWidget()
+        take_lay = QHBoxLayout(self.take_row)
+        take_lay.setContentsMargins(0, 0, 0, 0)
+        self.take_buttons = []
+        for i, (name, tip) in enumerate((
+            ("Hook", "A memorable opening phrase with a different ending on its return."),
+            ("Space", "Leave gaps in the lead and backing parts for your own vocal."),
+            ("Bounce", "Accentuate the offbeat kicks and play shorter bass notes."),
+        )):
+            btn = QPushButton(name)
+            btn.setToolTip(tip)
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda _, idx=i: self.select_take(idx))
+            self.take_buttons.append(btn)
+            take_lay.addWidget(btn)
+        rl.addWidget(self.take_row)
+        self.title = QLabel("")
+        self.title.setObjectName("big")
+        self.desc = QLabel("")
+        self.desc.setObjectName("muted")
+        self.desc.setWordWrap(True)
+        self.title.setWordWrap(True)
+        rl.addWidget(self.title)
+        self.preview_btn = QToolButton()
+        self.preview_btn.setText("Beat view")
+        self.preview_btn.setCheckable(True)
+        self.preview_btn.toggled.connect(self._toggle_stage)
+        self.preview_btn.setVisible(self.win is not None)
+        self.revoice_btn = QPushButton("Sounds")
+        self.revoice_btn.setToolTip("Choose instruments, shape the backing band or add a vocal hook to this take.")
+        voicings = QMenu(self.revoice_btn)
+        recorded = S.session.installed()
+        voicings.addAction("Studio band", lambda: self.revoice("session")).setVisible(recorded)
+        voicings.addAction("All sampled", lambda: self.revoice("acoustic")).setVisible(recorded)
+        self.restore_sounds = voicings.addAction("Restore original sounds", lambda: self.revoice("restore"))
+        self.restore_sounds.setVisible(recorded)
+        self.clip_action = voicings.addAction("Play recorded instrument")
+        self.clip_action.setCheckable(True)
+        self.clip_action.setVisible(False)
+        self.clip_action.setToolTip("Switch between your recorded sound and the Melody instrument. The notes stay the same.")
+        self.clip_action.triggered.connect(self.set_clip_playback)
+        self.clean_clip_action = voicings.addAction("Clean up recording")
+        self.clean_clip_action.setCheckable(True)
+        self.clean_clip_action.setVisible(False)
+        self.clean_clip_action.setToolTip("Compare the untreated recording with noise reduction and more even note levels.")
+        self.clean_clip_action.triggered.connect(self.set_clip_cleanup)
+        self.texture_action = voicings.addAction("Studio texture")
+        self.texture_action.setCheckable(True)
+        self.texture_action.setToolTip("Hear the same notes with or without the new drum, bass and instrument processing.")
+        self.texture_action.triggered.connect(self.set_texture)
+        self.density_menu = voicings.addMenu("Density")
+        self.ambience_menu = voicings.addMenu("Ambience")
+        self.density_actions, self.scene_actions, self.level_actions = {}, {}, {}
+        for key, label in E.balance.DENSITY.items():
+            action = self.density_menu.addAction(label)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _, name=key: self.set_density(name))
+            self.density_actions[key] = action
+        for key, label in E.ambience.SCENES.items():
+            if key == "auto":
+                continue
+            action = self.ambience_menu.addAction(label)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _, name=key: self.set_ambience(scene=name))
+            self.scene_actions[key] = action
+        self.ambience_menu.addSeparator()
+        for key, label in E.ambience.LEVELS.items():
+            action = self.ambience_menu.addAction(label)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _, name=key: self.set_ambience(level=name))
+            self.level_actions[key] = action
+        self.ambience_menu.addSeparator()
+        self.vary_ambience = self.ambience_menu.addAction("New variation", lambda: self.set_ambience(shuffle=True))
+        self.studio_balance = voicings.addAction("Studio balance")
+        self.studio_balance.setCheckable(True)
+        self.studio_balance.setToolTip(
+            "Even out instrument levels, leave space for the singer and simplify rap drums. "
+            "Select Full density to keep the busier pattern.")
+        self.studio_balance.triggered.connect(self.set_studio_balance)
+        self.connect_phrases = voicings.addAction("Connect phrases")
+        self.connect_phrases.setCheckable(True)
+        self.connect_phrases.setToolTip(
+            "Carry the hook into the verse with softer drum accents, instrumental answers and sustained strings.")
+        self.connect_phrases.triggered.connect(self.set_continuity)
+        self.songcraft_actions = {}
+        tips = {
+            "hook_dynamics": "Introduce the hook early, vary the replies and bring the theme back at the close. Rap verses quote the hook in short gaps. Country verses get their own chord movement.",
+            "open_hook": "Keep the opening cue and short answers so you can sing or rap. Turn off to hear the full guide melody again.",
+            "studio_depth": "Double acoustic guitars and shape fiddle, harmonica and pedal steel phrases. Rap and trap use timed echoes, wider hooks and a more defined 808.",
+            "verse_lead": "Carry the tune through country verses with sung or instrumental phrases and space for fills. Turn off for a backing beat.",
+            "trade_leads": "Share the Melody fader with the original Counter player while the singer takes Counter. MIDI gives each player a separate track.",
+        }
+        for key, label in E.songcraft.OPTIONS.items():
+            action = voicings.addAction(label)
+            action.setCheckable(True)
+            action.setToolTip(tips[key])
+            action.triggered.connect(lambda enabled, option=key: self.set_songcraft(option, enabled))
+            self.songcraft_actions[key] = action
+        self.sub_menu = voicings.addMenu("808 sound")
+        self.sub_menu.setToolTipsVisible(True)
+        self.sub_actions = {}
+        for key, (name, tip) in E.sub_bass.VOICES.items():
+            action = self.sub_menu.addAction(name)
+            action.setCheckable(True)
+            action.setToolTip(tip)
+            action.triggered.connect(lambda _, tone=key: self.set_sub(tone=tone))
+            self.sub_actions[key] = action
+        self.sub_menu.addSeparator()
+        self.low_808 = self.sub_menu.addAction("Low register")
+        self.low_808.setCheckable(True)
+        self.low_808.setToolTip("Play the high D, D♯ and E roots one octave lower. The piano roll and MIDI follow.")
+        self.low_808.triggered.connect(lambda enabled: self.set_sub(lower=enabled))
+        self.hat_menu = voicings.addMenu("Hi-hats")
+        self.hat_menu.setToolTipsVisible(True)
+        self.hat_actions = {}
+        for key, (name, tip) in E.hi_hats.STYLES.items():
+            action = self.hat_menu.addAction(name)
+            action.setCheckable(True)
+            action.setToolTip(tip)
+            action.triggered.connect(lambda _, mode=key: self.set_hats(mode))
+            self.hat_actions[key] = action
+        self.hat_menu.addSeparator()
+        self.roll_pitch_menu = self.hat_menu.addMenu("Roll pitch")
+        self.roll_pitch_menu.setToolTipsVisible(True)
+        self.roll_pitch_actions = {}
+        for key, (name, tip) in E.hi_hats.PITCHES.items():
+            action = self.roll_pitch_menu.addAction(name)
+            action.setCheckable(True)
+            action.setToolTip(tip)
+            action.triggered.connect(lambda _, mode=key: self.set_roll_pitch(mode))
+            self.roll_pitch_actions[key] = action
+        self.backbeat_menu = voicings.addMenu("Backbeat")
+        self.backbeat_menu.setToolTipsVisible(True)
+        self.backbeat_actions = {}
+        for key, (name, tip) in E.backbeat.STYLES.items():
+            action = self.backbeat_menu.addAction(name)
+            action.setCheckable(True)
+            action.setToolTip(tip)
+            action.triggered.connect(lambda _, mode=key: self.set_backbeat(mode))
+            self.backbeat_actions[key] = action
+        self.band_menu = voicings.addMenu("Backing band")
+        self.band_menu.setToolTipsVisible(True)
+        self.band_actions = {}
+        hints = {
+            "replies": "Let the guitar or keys answer the singer. On instrumentals, Counter answers the lead.",
+            "voicing": "Spread held chord notes around the melody while keeping the same chord tones.",
+            "turns": "Vary the kick at phrase endings. Auto bass plays a pickup. Space and low-energy takes keep their rests.",
+        }
+        for key, label in E.interplay.OPTIONS.items():
+            action = self.band_menu.addAction(label)
+            action.setCheckable(True)
+            action.setToolTip(hints[key])
+            action.triggered.connect(lambda checked, option=key: self.set_band(option, checked))
+            self.band_actions[key] = action
+        self.band_menu.addSeparator()
+        self.band_on = self.band_menu.addAction("Turn all on", lambda: self.set_band("all", True))
+        self.band_off = self.band_menu.addAction("Turn all off", lambda: self.set_band("all", False))
+        self._sync_band({})
+        self.effect_menu = voicings.addMenu("Instrument effect")
+        self.vocal_hook_menu = voicings.addMenu("Vocal hook")
+        self.vocal_hook_menu.menuAction().setVisible(recorded)
+        self.vocal_hook_actions = {}
+        for key,label in E.voices.MODES.items():
+            action = self.vocal_hook_menu.addAction(label.replace("&", "&&"))
+            action.setCheckable(True)
+            action.triggered.connect(lambda _=False,mode=key: self.set_vocal_hook(mode))
+            self.vocal_hook_actions[key] = action
+        self.voice_layer_divider = self.vocal_hook_menu.addSeparator()
+        self.voice_layers = {}
+        for key,label in E.refrain.LAYERS.items():
+            item = self.vocal_hook_menu.addAction(label)
+            item.setCheckable(True)
+            item.triggered.connect(lambda checked,layer=key: self.set_voice_layer(layer,checked))
+            self.voice_layers[key] = item
+        self.phrasing_divider = self.vocal_hook_menu.addSeparator()
+        self.voice_options = {}
+        for key,label in E.voices.vocal_phrasing.OPTIONS.items():
+            action = self.vocal_hook_menu.addAction(label)
+            action.setCheckable(True)
+            action.triggered.connect(lambda checked, option=key: self.set_voice_option(option, checked))
+            self.voice_options[key] = action
+        self._sync_voice_layers({})
+        self.guitar_menu = voicings.addMenu("Guitar")
+        self.guitar_modes = {}
+        for key, label in E.guitar.MODES.items():
+            option = self.guitar_menu.addAction(label)
+            option.setCheckable(True)
+            option.triggered.connect(lambda _=False, mode=key: self.set_guitar("mode",mode))
+            self.guitar_modes[key] = option
+        self.guitar_split = self.guitar_menu.addSeparator()
+        self.guitar_options = {}
+        for key, label in (("solo","Guitar solo"),("bends","Bends"),("slides","Slides")):
+            option = self.guitar_menu.addAction(label)
+            option.setCheckable(True)
+            option.triggered.connect(lambda enabled, field=key: self.set_guitar(field,enabled))
+            self.guitar_options[key] = option
+        self.solo_split = self.guitar_menu.addSeparator()
+        self.play_solo = self.guitar_menu.addAction("Play from solo")
+        self.play_solo.triggered.connect(self.cue_solo)
+        self.new_solo = self.guitar_menu.addAction("Try another solo")
+        self.new_solo.setToolTip("Write a new guitar break over the same changes. Keep the hook and groove.")
+        self.new_solo.triggered.connect(lambda: self.vary_solo())
+        self.restore_solo = self.guitar_menu.addAction("Restore first solo")
+        self.restore_solo.triggered.connect(lambda: self.vary_solo(restore=True))
+        self.effect_actions = {}
+        for key, label in E.motion.NAMES.items():
+            option = self.effect_menu.addAction(label)
+            option.setCheckable(True)
+            option.triggered.connect(lambda _=False, mode=key: self.set_effect(mode))
+            self.effect_actions[key] = option
+        self.revoice_btn.setMenu(voicings)
+        self.revoice_btn.setVisible(recorded)
+        self.feel_btn = QPushButton("Feel")
+        feel_menu = QMenu(self.feel_btn)
+        for feel, label in (("laid back", "Laid back"), ("flowing", "Flowing"),
+                            ("driving", "Driving"), ("straight", "As written")):
+            feel_menu.addAction(label, lambda _=False, value=feel: self.set_feel(value))
+        self.feel_btn.setMenu(feel_menu)
+        self.expand_btn = QPushButton("Build song")
+        forms = self.build_menu = QMenu(self.expand_btn)
+        self.structure_menu = QMenu(self.expand_btn)
+        self.intro_menu = self.structure_menu.addMenu("Intro")
+        self.intro_actions = {}
+        for bars, label in E.arrangement.INTRO_LENGTHS.items():
+            action = self.intro_menu.addAction(label)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _=False, length=bars: self.set_intro(length))
+            self.intro_actions[bars] = action
+        self.intro_divider = self.structure_menu.addSeparator()
+        self.structure_actions = {}
+        for key,(label,_) in E.arrangement.STRUCTURES.items():
+            action = self.structure_menu.addAction(label)
+            action.triggered.connect(lambda _=False, name=key: self.set_structure(name))
+            action.setCheckable(True)
+            self.structure_actions[key] = action
+        self.expand_btn.setToolTip("Arrange this take with verse variations, a returning hook and a new ending.")
+        for form in ("auto_song", "song", "verse_first", "bridge_switch", "short"):
+            forms.addAction(E.SONG_FORMS[form][0].split(" (")[0], lambda _=False, f=form: self.expand(f))
+        self.expand_btn.setMenu(forms)
+        rl.addLayout(self._action_row((self.preview_btn, self.revoice_btn), (self.feel_btn, self.expand_btn)))
+        rl.addWidget(self.desc)
+        self.form_lbl = QLabel("")
+        self.form_lbl.setWordWrap(True)
+        rl.addWidget(self.form_lbl)
+
+        # Transport & Section-Jump Scrubber
+        self.play_btn = QPushButton(glass.glyph_icon("play"), "Play")
+        metrics = self.play_btn.fontMetrics()
+        self.play_btn.setMinimumWidth(self.play_btn.sizeHint().width()
+                                      + max(0, metrics.horizontalAdvance("Pause") - metrics.horizontalAdvance("Play")))
+        self.play_btn.clicked.connect(self.toggle_play)
+        stop = QPushButton(glass.glyph_icon("stop"), "")
+        stop.setAccessibleName("Stop")
+        stop.setFixedWidth(34)
+        stop.setToolTip("Stop and return to start")
+        stop.clicked.connect(lambda: self.stop(reset_pos=True))
+        self.loop_btn = QToolButton()
+        self.loop_btn.setText("Loop")
+        self.loop_btn.setCheckable(True)
+        self.loop_btn.setToolTip("Loop the selected section continuously while tweaking stems & drums")
+        self.loop_btn.toggled.connect(self._loop_changed)
+        self.pos_lbl = QLabel("Bar 1.1 · 0:00")
+        self.pos_lbl.setWordWrap(True)
+        self.like = QPushButton("Like")
+        self.like.setObjectName("tiny")
+        self.like.setToolTip("I like it: the Beat Brain leans this way next time")
+        self.like.clicked.connect(lambda: self.rate(True))
+        self.dislike = QPushButton("Dislike")
+        self.dislike.setToolTip("Not for me: the Beat Brain moves away from this")
+        self.dislike.clicked.connect(lambda: self.rate(False))
+        self._play_row = (self.play_btn, stop, self.loop_btn, self.pos_lbl, self.like, self.dislike)
+        self.pos_lbl.setObjectName("muted")
+        rl.addWidget(self.pos_lbl)
+        rl.addLayout(self._action_row((self.play_btn, stop, self.loop_btn), (self.like, self.dislike)))
+
+        self.scrubber = SectionScrubber(self)
+        self.scrubber.setToolTip("Click any section (e.g. Hook 1, Verse 1) to jump straight there!")
+        self.scrubber.section_clicked.connect(self.jump_to_section)
+        rl.addWidget(self.scrubber)
+
+        edit = QToolButton()
+        edit.setText("Edit chords and mix")
+        edit.setCheckable(True)
+        edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        rl.addWidget(edit)
+        self.editor = QWidget()
+        self.editor.hide()
+        edit.toggled.connect(self.editor.setVisible)
+        edit_lay = QVBoxLayout(self.editor)
+        edit_lay.setContentsMargins(0, 0, 0, 0)
+        rl.addWidget(self.editor)
+        ch_header = QHBoxLayout()
+        ch_header.addWidget(QLabel("Source chords"), 1)
+        self.copy_chart = QToolButton()
+        self.copy_chart.setText("Copy song chart")
+        self.copy_chart.setToolTip("Copy the key, tempo, section times and chords for every bar.")
+        self.copy_chart.clicked.connect(self._copy_chart)
+        ch_header.addWidget(self.copy_chart)
+        edit_lay.addLayout(ch_header)
+        # Show two columns when both chord names fit.
+        ch_grid = self._chord_grid = QGridLayout()
+        ch_grid.setContentsMargins(0, 0, 0, 0)
+        ch_grid.setHorizontalSpacing(5)
+        ch_grid.setVerticalSpacing(4)
+        self.chord_cards: list[tuple[QLabel, QToolButton]] = []
+        for b_i in range(8):
+            cf = QFrame()
+            cf.setStyleSheet("QFrame { border: 1px solid rgba(255,255,255,0.09); border-radius: 5px; }")
+            chl = QHBoxLayout(cf)
+            chl.setContentsMargins(5, 2, 5, 2)
+            chl.setSpacing(3)
+            dn_c = QToolButton(); dn_c.setText("‹"); dn_c.setObjectName("tiny"); dn_c.setFixedSize(18, 20)
+            dn_c.setToolTip(f"Lower Bar {b_i + 1} chord degree")
+            dn_c.setAccessibleName(dn_c.toolTip())
+            dn_c.clicked.connect(lambda _=False, idx=b_i: self._step_chord(idx, -1))
+            clbl = QLabel(f"Bar {b_i + 1}")
+            clbl.setAlignment(Qt.AlignCenter)
+            clbl.setStyleSheet("border: none; font-weight: 600; font-size: 8.5pt;")
+            up_c = QToolButton(); up_c.setText("›"); up_c.setObjectName("tiny"); up_c.setFixedSize(18, 20)
+            up_c.setToolTip(f"Raise Bar {b_i + 1} chord degree")
+            up_c.setAccessibleName(up_c.toolTip())
+            up_c.clicked.connect(lambda _=False, idx=b_i: self._step_chord(idx, 1))
+            q_btn = QToolButton(); q_btn.setText("▾"); q_btn.setObjectName("tiny"); q_btn.setFixedSize(18, 20)
+            q_btn.setToolTip("Choose a chord for this bar. Add9 keeps the third and fifth; "
+                             "6/9 pairs a sixth with a ninth. Sus2 and Sus4 replace the third.")
+            q_btn.setAccessibleName(f"Bar {b_i+1} chord quality")
+            q_btn.setPopupMode(QToolButton.InstantPopup)
+            qm = QMenu(q_btn)
+            for qk in T.CHORD_QUALITIES:
+                qm.addAction(T.QUALITY_LABELS[qk],
+                             lambda _=False, idx=b_i, q=qk: self._set_chord_quality(idx, q))
+            q_btn.setMenu(qm)
+            chl.addWidget(dn_c)
+            chl.addWidget(clbl, 1)
+            chl.addWidget(up_c)
+            chl.addWidget(q_btn)
+            ch_grid.addWidget(cf, b_i // 2, b_i % 2)
+            self.chord_cards.append((clbl, q_btn))
+        ch_grid.setColumnStretch(0, 1)
+        ch_grid.setColumnStretch(1, 1)
+        edit_lay.addLayout(ch_grid)
+
+        # Stem Mixer Grid (Sound + Audition + Level + Reroll + Octave + Mute + Solo)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(5)
+        self.part_rows = {}
+        self.part_labels = {}
+        self.part_sliders = {}
+        self.part_solos = {}
+        self.part_levels = {}
+        for r, part in enumerate(E.PARTS):
+            lbl = QLabel({"bass": "Bass", "counter": "Counter"}.get(part, E.PART_LABEL[part]))
+            self.part_labels[part] = lbl
+            combo = QComboBox()
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(4)
+            combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            combo.activated.connect(lambda _i, p=part: self._sound_changed(p))
+            aud = QToolButton()
+            aud.setIcon(glass.glyph_icon("play", px=13))
+            aud.setObjectName("tiny")
+            aud.setFixedSize(26, 24)
+            aud.setToolTip(f"Hear one bar of {E.PART_LABEL[part].lower()} from the playhead. Skips silent bars.")
+            aud.setAccessibleName(aud.toolTip())
+            aud.clicked.connect(lambda _=False, p=part: self.audition_part_sound(p))
+            vol, level = self._level_control(part, E.PART_LABEL[part])
+            again = QToolButton()
+            again.setText("Reroll")
+            again.setToolTip(f"New {E.PART_LABEL[part].lower()} (keeps everything else)")
+            again.clicked.connect(lambda _=False, p=part: self.reroll(p))
+
+            oct_box = None
+            if part in ("bass", "chords", "melody", "counter"):
+                oct_box = QWidget()
+                oh = QHBoxLayout(oct_box)
+                oh.setContentsMargins(0, 0, 0, 0)
+                oh.setSpacing(2)
+                dn = QToolButton(); dn.setText("-8v"); dn.setObjectName("tiny"); dn.setFixedSize(28, 22)
+                dn.setToolTip(f"Drop {E.PART_LABEL[part].lower()} down 1 octave")
+                dn.clicked.connect(lambda _=False, p=part: self.shift_octave(p, -1))
+                up = QToolButton(); up.setText("+8v"); up.setObjectName("tiny"); up.setFixedSize(28, 22)
+                up.setToolTip(f"Lift {E.PART_LABEL[part].lower()} up 1 octave")
+                up.clicked.connect(lambda _=False, p=part: self.shift_octave(p, 1))
+                oh.addWidget(dn)
+                oh.addWidget(up)
+
+            mute = QCheckBox("on")
+            mute.setChecked(True)
+            mute.setToolTip("Include this stem in the mix")
+            mute.setAccessibleName(f"Include {E.PART_LABEL[part]} in the mix")
+            mute.toggled.connect(lambda *_: self._remix())
+
+            solo = QToolButton()
+            solo.setText("S")
+            solo.setObjectName("tiny")
+            solo.setCheckable(True)
+            solo.setFixedSize(24, 22)
+            solo.setToolTip(f"Solo {E.PART_LABEL[part]}")
+            solo.setAccessibleName(solo.toolTip())
+            solo.toggled.connect(lambda *_: self._remix())
+
+            grid.addWidget(lbl, 2*r, 0)
+            grid.addWidget(combo, 2*r, 1, 1, 3)
+            grid.addWidget(aud, 2*r, 4)
+            grid.addWidget(level, 2*r, 5)
+            grid.addWidget(vol, 2*r+1, 0, 1, 2)
+            grid.addWidget(again, 2*r+1, 2)
+            if oct_box is not None:
+                grid.addWidget(oct_box, 2*r+1, 3)
+            grid.addWidget(mute, 2*r+1, 4)
+            grid.addWidget(solo, 2*r+1, 5)
+            self.part_rows[part] = (combo, again, mute)
+            self.part_solos[part] = solo
+        grid.setColumnStretch(1, 1)
+        edit_lay.addLayout(grid)
+
+        self.fx_row = QWidget()
+        self.fx_row.setToolTip("Level of the transition and ambience stem. Instrument effects stay with their parts.")
+        fx = QHBoxLayout(self.fx_row)
+        fx.setContentsMargins(0, 0, 0, 0)
+        fx.setSpacing(5)
+        fx.addWidget(QLabel("FX & ambience"))
+        vol, level = self._level_control("fx", "Transitions and ambience")
+        fx.addWidget(vol, 1)
+        fx.addWidget(level)
+        self.fx_play = QToolButton()
+        self.fx_play.setIcon(glass.glyph_icon("play", px=13))
+        self.fx_play.setObjectName("tiny")
+        self.fx_play.setFixedSize(26, 24)
+        self.fx_play.setToolTip("Hear the next bar of transitions or ambience.")
+        self.fx_play.setAccessibleName(self.fx_play.toolTip())
+        self.fx_play.clicked.connect(lambda: self.audition_part_sound("fx"))
+        fx.addWidget(self.fx_play)
+        self.fx_on = QCheckBox("on")
+        self.fx_on.setChecked(True)
+        self.fx_on.setAccessibleName("Include transitions and ambience in the mix")
+        self.fx_on.toggled.connect(lambda *_: self._remix())
+        fx.addWidget(self.fx_on)
+        edit_lay.addWidget(self.fx_row)
+        self.fx_row.hide()
+
+        groove = QHBoxLayout()
+        self.bass_mode = QComboBox()
+        self.fill_mode = QComboBox()
+        for box, field, choices in ((self.bass_mode,"bass",E.rhythm.BASS_MODES),
+                                    (self.fill_mode,"fills",E.rhythm.FILL_MODES)):
+            for mode, name in choices.items():
+                box.addItem(name,mode)
+            box.activated.connect(lambda _, key=field, widget=box: self._change_groove(key, widget.currentData()))
+            box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            box.setMinimumContentsLength(6)
+            box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            groove.addWidget(box,1)
+        self.rhythm_pair = QToolButton()
+        self.rhythm_pair.setText("Solo pair")
+        self.rhythm_pair.setToolTip("Solo drums and bass together. Click again for the full mix.")
+        self.rhythm_pair.setCheckable(True)
+        self.rhythm_pair.clicked.connect(self._solo_pair)
+        groove.addWidget(self.rhythm_pair)
+        rl.addLayout(groove)
+
+        # Collapsible drum sequencer
+        self.seq_btn = QToolButton()
+        self.seq_btn.setText("▸ Drum sequencer and rolls")
+        self.seq_btn.setCheckable(True)
+        self.seq_btn.setStyleSheet("QToolButton { border: none; text-align: left; }")
+        self.seq_btn.toggled.connect(self._toggle_seq)
+        rl.addWidget(self.seq_btn)
+        self.sequencer = DrumStepSequencer(self._apply_drum_grid_bars)
+        self.sequencer.audition.connect(self._audition_step)
+        self.sequencer.setVisible(False)
+        self.seq_scroll = QScrollArea()
+        self.seq_scroll.setWidgetResizable(True)
+        self.seq_scroll.setMinimumHeight(330)
+        self.seq_scroll.setWidget(self.sequencer)
+        self.seq_scroll.hide()
+        rl.addWidget(self.seq_scroll)
+
+        # Collapsible Piano Roll Editor (+ Pop-out button)
+        pr_toggle_row = QHBoxLayout()
+        self.pr_btn = QToolButton()
+        self.pr_btn.setText("▸ Piano roll")
+        self.pr_btn.setCheckable(True)
+        self.pr_btn.setStyleSheet("QToolButton { border: none; text-align: left; }")
+        self.pr_btn.toggled.connect(self._toggle_pianoroll)
+        pop_pr = QToolButton()
+        pop_pr.setText("Pop out")
+        pop_pr.setToolTip("Open Piano Roll in a full-size floating window")
+        pop_pr.clicked.connect(self.open_pianoroll_dialog)
+        pr_toggle_row.addWidget(self.pr_btn, 1)
+        pr_toggle_row.addWidget(pop_pr)
+        rl.addLayout(pr_toggle_row)
+
+        self.pianoroll = BeatPianoRollWidget(self._apply_pianoroll_edits, self)
+        self.pianoroll.canvas.preview = self._audition_roll
+        self.pianoroll.setVisible(False)
+        self.roll_scroll = QScrollArea()
+        self.roll_scroll.setWidgetResizable(True)
+        self.roll_scroll.setMinimumHeight(365)
+        self.roll_scroll.setWidget(self.pianoroll)
+        self.roll_scroll.hide()
+        rl.addWidget(self.roll_scroll)
+
+        # Collapsible Section Arrangement & Transitions Strip
+        self.arr_btn = QToolButton()
+        self.arr_btn.setText("▸ Arrangement and transitions")
+        self.arr_btn.setCheckable(True)
+        self.arr_btn.setStyleSheet("QToolButton { border: none; text-align: left; }")
+        self.arr_btn.toggled.connect(self._toggle_arr)
+        rl.addWidget(self.arr_btn)
+
+        self.arr_box = QFrame()
+        self.arr_box.setObjectName("glassCard")
+        self.arr_box.setVisible(False)
+        arr_lay = QVBoxLayout(self.arr_box)
+        arr_lay.setContentsMargins(8, 8, 8, 8)
+        arr_lay.setSpacing(5)
+        tr_cfg_row = QHBoxLayout()
+        tr_cfg_row.addWidget(QLabel("Pre-Hook Drop:"))
+        self.drop_combo = QComboBox()
+        self.drop_combo.addItem("Off", 0.0)
+        self.drop_combo.addItem("Half-beat silence (classic)", 0.5)
+        self.drop_combo.addItem("Full 1-beat silence", 1.0)
+        self.drop_combo.addItem("2-beat dramatic drop", 2.0)
+        self.drop_combo.setCurrentIndex(1)
+        self.tape_stop_chk = QCheckBox("Tape stop at bridge exit")
+        self.intro_sweep_chk = QCheckBox("Filtered Intro open-up")
+        self.intro_sweep_chk.setChecked(True)
+        apply_arr = QPushButton("Apply arrangement")
+        apply_arr.setObjectName("primary")
+        apply_arr.clicked.connect(self._apply_arrangement_edits)
+        self.drop_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        tr_cfg_row.addWidget(self.drop_combo, 1)
+        arr_lay.addLayout(tr_cfg_row)
+        arr_lay.addWidget(self.tape_stop_chk)
+        arr_lay.addWidget(self.intro_sweep_chk)
+        arr_lay.addWidget(apply_arr)
+        self.sec_rows_lay = QVBoxLayout()
+        self.sec_rows_lay.setSpacing(3)
+        arr_lay.addLayout(self.sec_rows_lay)
+        self._sec_widgets: list[tuple[str, float, QComboBox, dict[str, QCheckBox]]] = []
+        rl.addWidget(self.arr_box)
+
+        # Output / Export Bar (responsive 3x2 grid so docked tabs never clip)
+        out_grid = QGridLayout()
+        out_grid.setContentsMargins(0, 0, 0, 0)
+        out_grid.setHorizontalSpacing(5)
+        out_grid.setVerticalSpacing(4)
+        self.add_btn = QPushButton("Add to song")
+        self.add_btn.setObjectName("primary")
+        m = QMenu(self.add_btn)
+        m.addAction("As the beat (one track + section markers)", lambda: self.add_to_song(False))
+        self.add_recording = m.addAction("For recording vocals (6 dB headroom)", lambda: self._recording_mix(True))
+        m.addAction("As stems (drums, bass, chords, melody, counter + FX)", lambda: self.add_to_song(True))
+        self.add_btn.setMenu(m)
+        self.save_lib_btn = QPushButton("+ Beat Library")
+        self.save_lib_btn.setToolTip("Save this beat + its editable plan straight into your SIB Beat Library")
+        self.save_lib_btn.clicked.connect(self.save_to_library)
+        wav = QPushButton("Save WAV…")
+        wav.clicked.connect(self.save_wav)
+        stems_pack = QPushButton("Export Stems Pack…")
+        stems_pack.setToolTip("Export aligned 24-bit WAV stems + Full Mix + MIDI + .sibbeat plan to a folder")
+        stems_pack.clicked.connect(self.export_stems_folder)
+        mid = QPushButton("Export MIDI…")
+        mid.clicked.connect(self.save_midi)
+        mid.setToolTip("Export multi-track MIDI (including 808 pitch-bend glides) for FL Studio, Ableton, Logic…")
+        save_pl = QPushButton("Save .sibbeat…")
+        save_pl.setToolTip("Save the editable performance, faders, mutes and solos")
+        save_pl.clicked.connect(self.save_plan_file)
+        self._out_row = (self.add_btn, self.save_lib_btn, stems_pack, wav, mid, save_pl)
+        output = QHBoxLayout()
+        output.addWidget(self.add_btn, 1)
+        self.save_lib_btn.setText("Library")
+        output.addWidget(self.save_lib_btn)
+        export = QPushButton("Save")
+        menu = QMenu(export)
+        menu.setToolTipsVisible(True)
+        for original in (wav, save_pl, mid, stems_pack):
+            original.setParent(self.result)
+            original.hide()
+            action = menu.addAction(original.text(), original.click)
+            action.setToolTip(original.toolTip())
+            if original is wav:
+                action.setToolTip("24-bit stereo WAV of the master you hear in Beat Maker.")
+                self.save_recording = menu.addAction("Save recording WAV…", lambda: self._recording_mix(False))
+                self.save_recording.setToolTip(
+                    "24-bit stereo before mastering, with at least 6 dB of headroom. "
+                    "Keeps the current faders, solos, mutes and effects.")
+        export.setMenu(menu)
+        output.addWidget(export)
+        rl.insertLayout(7, output)
+        lay.addWidget(self.result)
+
+        # ---- 4. Beat Brain
+        learn_btn = QToolButton()
+        learn_btn.setText("Beat Brain and instruments")
+        learn_btn.setCheckable(True)
+        lay.addWidget(learn_btn)
+        c, cl = _card()
+        c.hide()
+        learn_btn.toggled.connect(c.setVisible)
+        self.brain_lbl = QLabel("")
+        self.brain_lbl.setWordWrap(True)
+        self.brain_lbl.setObjectName("muted")
+        cl.addWidget(self.brain_lbl)
+        lib = QPushButton("Learn from my Beat Library")
+        lib.setToolTip("Listen to every beat in your library and learn their grooves and chords")
+        lib.clicked.connect(self.learn_library)
+        forget = QPushButton("Forget everything")
+        forget.clicked.connect(self.forget)
+        cl.addLayout(self._action_row((lib,), (forget,)))
+        lay.addWidget(c)
+        if not S.have_soundfont():
+            status = ("Recorded instruments and genre kits are ready." if S.session.installed()
+                      else "The recording library is missing. Using SIB synths.")
+            warn = QLabel(f"{status} For more sounds, put MuseScore_General.sf2 or .sf3 in {S.instruments_dir()}.")
+            warn.setWordWrap(True)
+            warn.setObjectName("muted")
+            cl.addWidget(warn)
+        lay.addStretch(1)
+        self._fill_sounds()
+        self._update_brain()
+
+    # ------------------------------------------------------------------ toggles & helpers
+    def _action_row(self, first, second, *, card=True):
+        """Keep related actions together when the inspector is docked."""
+        row = QHBoxLayout()
+        row.setSpacing(5)
+        for group in (first, second):
+            line = QHBoxLayout()
+            line.setSpacing(5)
+            for button in group:
+                line.addWidget(button)
+            row.addLayout(line)
+        self._action_rows.append((row, card))
+        return row
+
+    def _fit_dock(self):
+        if not hasattr(self, "_chord_grid"):
+            return
+        # Use the viewport, since the body itself can still be as wide as
+        # the previous arrangement.
+        body = self.viewport().width() - self.widget().layout().contentsMargins().left()*2
+        card = body - self.result.layout().contentsMargins().left()*2 - self.result.frameWidth()*2
+        if hasattr(self, "seq_scroll"):
+            frame = 2*self.seq_scroll.frameWidth()
+            self.sequencer.fit_width(card-frame)
+            required = self.sequencer.layout().sizeHint()
+            extra = self.seq_scroll.horizontalScrollBar().sizeHint().height() if (
+                self.sequencer.minimumSizeHint().width() > card-frame) else 0
+            self.seq_scroll.setFixedHeight(required.height()+frame+extra+2*self.sequencer.frameWidth())
+        for row, inset in self._action_rows:
+            needed = sum(row.itemAt(i).minimumSize().width() for i in (0, 1)) + row.spacing()
+            row.setDirection(QBoxLayout.TopToBottom if needed > (card if inset else body)
+                             else QBoxLayout.LeftToRight)
+
+        fields = 2 if card >= 426 else 1
+        if fields != self._producer_columns:
+            self._producer_columns = fields
+            grid = self.adv_box.layout()
+            grid.setColumnStretch(3, int(fields == 2))
+            for i, cell in enumerate(self._producer_cells):
+                grid.addWidget(cell, *divmod(i, 2*fields))
+
+        # A long altered chord can need an entire row in a narrow dock.
+        grid = self._chord_grid
+        widths = [label.parentWidget().minimumSizeHint().width() if not label.parentWidget().isHidden() else 0
+                  for label, _ in self.chord_cards]
+        needed = max(widths[::2]) + max(widths[1::2]) + grid.horizontalSpacing()
+        columns = 2 if needed <= card else 1
+        if columns != self._chord_columns:
+            self._chord_columns = columns
+            grid.setColumnStretch(1, int(columns == 2))
+            for i, (label, _) in enumerate(self.chord_cards):
+                grid.addWidget(label.parentWidget(), *divmod(i, columns))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_dock()
+
+    def _next_gen(self) -> int:
+        self._render_gen += 1
+        return self._render_gen
+
+    def _toggle_adv(self, on):
+        self.adv_box.setVisible(on)
+        if on and self.isVisible() and not glass.reduced_motion():
+            glass.fade_in(self.adv_box,ms=160)
+        self.adv_btn.setText(("▾ " if on else "▸ ") + "Producer controls")
+
+    def _toggle_seq(self, on):
+        self.seq_scroll.setVisible(on)
+        self.sequencer.setVisible(on)
+        self.seq_btn.setText(("▾ " if on else "▸ ") + "Drum sequencer and rolls")
+        if on:
+            self._fit_dock()
+
+    def _toggle_pianoroll(self, on):
+        self.roll_scroll.setVisible(on)
+        self.pianoroll.setVisible(on)
+        self.pr_btn.setText(("▾ " if on else "▸ ") + "Piano roll")
+
+    def _toggle_arr(self, on):
+        self.arr_box.setVisible(on)
+        self.arr_btn.setText(("▾ " if on else "▸ ") + "Arrangement and transitions")
+
+    def open_pianoroll_dialog(self):
+        if not self.plan:
+            return
+        dlg = BeatPianoRollDialog(E.pattern_for_editing(self.plan), self._apply_pianoroll_edits,
+                                  initial_part=self.pianoroll.canvas.part, parent=self)
+        dlg.editor.canvas.preview = self._audition_roll
+        dlg.exec()
+        dlg.deleteLater()
+
+    def _select_preset(self, index):
+        if index == 1:
+            self._fill_preset({})
+            self._preset_controls = ()
+            self.preset_picker.setCurrentIndex(0)
+            self._status("Preset settings reset. The current take is unchanged.")
+        elif self.preset_picker.itemData(index):
+            self.apply_preset(self.preset_picker.itemData(index))
+
+    def _idea_selection(self):
+        self._replacing_idea = self.idea.hasSelectedText() and self.idea.selectedText() == self.idea.text()
+
+    def _edit_idea(self, text):
+        self.preset_picker.setCurrentIndex(0)
+        # Adding an instrument to the preset keeps its groove. Replacing the
+        # entire brief releases its overrides, including those below the fold.
+        # Sliders and menus the musician has since changed remain theirs.
+        if not text.strip() or self._replacing_idea:
+            for control, chosen, default in self._preset_controls:
+                if isinstance(control, QComboBox):
+                    if control.currentData() == chosen:
+                        control.setCurrentIndex(control.findData(default))
+                elif control.value() == chosen:
+                    control.setValue(default)
+            self._preset_controls = ()
+        self._replacing_idea = False
+
+    def _fill_preset(self, spec):
+        settings = ((self.style, "style", None), (self.mood, "mood", None),
+                    (self.prog_combo, "progression", "auto"), (self.rhythm_combo, "chord_rhythm", "auto"),
+                    (self.flow_combo, "flow", "auto"), (self.bpm, "bpm", 0),
+                    (self.energy_slider, "energy", 100), (self.swing_slider, "swing", -1),
+                    (self.drive_slider, "drive", -1), (self.glide_slider, "glide", -1),
+                    (self.humanize_slider, "humanize", 20))
+        inherited = []
+        for control, key, default in settings:
+            value = spec.get(key, default)
+            if isinstance(control, QComboBox):
+                control.setCurrentIndex(max(0, control.findData(value)))
+                value = control.currentData()
+            else:
+                control.setValue(int(value if value is not None else default))
+                value = control.value()
+            if value != default:
+                inherited.append((control, value, default))
+        self._preset_controls = inherited
+
+    def apply_preset(self, spec: dict):
+        """Fill Beat Maker controls from a one-click producer blueprint."""
+        self.preset_picker.setCurrentIndex(max(0,self.preset_picker.findText(spec.get("name",""))))
+        self.idea.setText(spec.get("idea", ""))
+        self.idea.setCursorPosition(0)
+        self._fill_preset(spec)
+        self._status(f"{spec.get('name', 'Preset')} · Ready to generate")
+
+    def _open_free_beats(self):
+        if self.win and hasattr(self.win, "open_beat_sources"):
+            self.win.open_beat_sources(0)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._fit_dock()
+        if self.stage and self.preview_btn.isChecked():
+            self._toggle_stage(True)
+        if not getattr(self, "_warmed", False):
+            self._warmed = True
+            S.warm_up_soundfont()
+
+    def _fill_sounds(self):
+        kinds = {"drums": "drums", "bass": "bass", "chords": "melodic", "melody": "melodic", "counter": "melodic"}
+        for part, (combo, *_rest) in self.part_rows.items():
+            combo.blockSignals(True)
+            combo.clear()
+            grouped = S.catalog_grouped(kinds[part])
+            model: QStandardItemModel = combo.model()
+            for g_idx, (g_title, items) in enumerate(grouped):
+                if len(grouped) > 1:
+                    if g_idx > 0:
+                        combo.insertSeparator(combo.count())
+                    combo.addItem(f"── {g_title} ──", None)
+                    hdr_item = model.item(combo.count() - 1)
+                    if hdr_item is not None:
+                        hdr_item.setFlags(Qt.NoItemFlags)
+                for sid, lbl in items:
+                    combo.addItem(lbl, sid)
+            combo.blockSignals(False)
+
+    def _set_combo(self, part, sid):
+        combo = self.part_rows[part][0]
+        i = combo.findData(sid)
+        if i < 0:
+            combo.addItem(S.label(sid), sid)
+            i = combo.count() - 1
+        combo.blockSignals(True)
+        combo.setCurrentIndex(i)
+        combo.blockSignals(False)
+
+    def _can_audition(self):
+        engine = getattr(self.win, "engine", None)
+        return not (self._busy_now or engine and (engine.recording or engine.playing
+                    or getattr(engine, "take_audition", None) is not None))
+
+    @staticmethod
+    def _matches_reference(plan, source):
+        """Check the saved analysis without embedding a recording in the plan."""
+        if not source or not source[1]:
+            return False
+        expected = plan.get("kit_source") or plan.get("reference") or {}
+        features = source[0]
+        if expected.get("kit_id"):
+            return expected["kit_id"] == features.get("kit_id")
+        # Legacy projects only stored the analysis.
+        return all(features.get(key) == expected[key] for key in
+                   ("duration", "bpm", "offset", "root", "scale", "grids") if key in expected)
+
+    def _audition_step(self, bar, voice, step):
+        # A pad should never steal the output from a running song or recording.
+        if not self.plan or sd is None or self._playing or not self._can_audition():
+            return
+        source = self._take_ref or self.ref
+        samples = source[1] if source and self.plan["sounds"]["drums"] == "kit:ref" else None
+        try:
+            prefix = self.sequencer.prefix if self.sequencer.hooks_only.isChecked() else None
+            audio = E.audition_step(self.plan, self.sequencer.grid_bars, bar, voice, step,
+                                     self.sr, performed=self.sequencer.performed, samples=samples, prefix=prefix)
+        except Exception as ex:
+            self._status(f"Could not preview this drum hit. {ex}")
+            return
+        _play_oneshot(audio, self.sr)
+
+    def _audition_roll(self, pattern, part, notes, start, length):
+        if sd is None or not self.plan or not self._can_audition():
+            return
+        if self._playing:
+            self.stop()
+        source = self._take_ref or self.ref
+        samples = source[1] if self._matches_reference(pattern, source) else None
+        try:
+            audio = E.audition_notes(pattern, part, notes, self.sr, start=start, length=length,
+                                     samples=samples)
+            if audio is not None:
+                _play_oneshot(audio, self.sr)
+        except Exception as ex:
+            self._status(f"Could not preview these notes. {ex}")
+
+    def audition_part_sound(self, part: str):
+        from ..core.beatgen.compare import solo_bar
+        sid = "fx" if part == "fx" else self.part_rows[part][0].currentData()
+        if not sid or not self._can_audition():
+            return
+        if self._playing:
+            self.stop()
+        if self.plan and (part == "fx" or self.plan["sounds"].get(part) == sid):
+            bus = self._fx_stem if part == "fx" else (self._unit_proc_stems or {}).get(part)
+            clip = solo_bar(bus, self.plan["bpm"], self.sr, self._seek_s)
+            if clip is not None:
+                _play_oneshot(clip, self.sr)
+                return
+        if part == "fx":
+            self._status("There are no transitions or ambience to preview here.")
+            return
+        root = self.plan["root"] if self.plan else 0
+        source = self._take_ref or self.ref
+        samples = source[1] if source and sid == "kit:ref" else None
+        if sid == "kit:ref" and not samples:
+            self._status("Load a reference with isolated drum sounds to preview this kit.")
+            return
+        if part == "bass" and self.plan and sid == "synth:808" and E.sub_bass.supported(self.plan):
+            note = 29+(root-29)%12
+            phrase = E.sub_bass.place(self.plan, [(0., 5., note, 102, None), (6., 2., note+12, 88, note)])
+            audio = E.audition_notes(self.plan, "bass", phrase, self.sr, length=8.)
+        else:
+            audio = S.audition_sound(sid, self.sr, root=60 + root, samples=samples)
+        _play_oneshot(audio, self.sr)
+
+    def _change_groove(self, key, value):
+        if self.plan and (self.plan.get("rhythm") or {}).get(key)!=value:
+            self._run_partial_update("Playing drums and bass…",None,
+                                     lambda p: E.set_rhythm(p,key,value),["drums","bass"])
+
+    def _solo_pair(self, checked):
+        for part, button in self.part_solos.items():
+            button.blockSignals(True)
+            button.setChecked(checked and part in ("drums","bass"))
+            button.blockSignals(False)
+        self._remix()
+
+    def _level_control(self, part, name):
+        vol = self.part_sliders[part] = QSlider(Qt.Horizontal)
+        vol.setRange(0, 150)
+        vol.setValue(100)
+        vol.setMinimumWidth(50)
+        vol.setToolTip(f"{name} level (0–150%)")
+        vol.setAccessibleName(f"{name} level")
+        level = self.part_levels[part] = QLabel("100%")
+        level.setAlignment(Qt.AlignCenter)
+        level.setStyleSheet(f"font-size: 8pt; color: {theme.MUTED};")
+        level.setMinimumWidth(level.fontMetrics().horizontalAdvance("150%"))
+
+        def changed(value):
+            level.setText(f"{value}%")
+            # Keyboard, page and wheel changes don't emit sliderReleased.
+            if not vol.isSliderDown():
+                self._remix()
+        vol.valueChanged.connect(changed)
+        vol.sliderReleased.connect(self._remix)
+        return vol, level
+
+    def _gains(self):
+        return {part: slider.value()/100. for part, slider in self.part_sliders.items()}
+
+    def _mixer(self):
+        muted = [p for p in E.PARTS if not self.part_rows[p][2].isChecked()]
+        if not self.fx_on.isChecked():
+            muted.append("fx")
+        solo = [p for p, button in self.part_solos.items() if button.isChecked()]
+        return {"muted": muted, "solo": solo}
+
+    def _muted_parts(self) -> set[str]:
+        return E.mix_mutes({"mixer":self._mixer()})
+
+    def _sync_mixer(self, plan):
+        """Restore a take without triggering any remixes while setting controls."""
+        state = plan.get("mixer") or {}
+        solo = state.get("solo", ())
+        muted = state.get("muted", ())
+        for part, slider in self.part_sliders.items():
+            value = int(round(plan.get("gains", {}).get(part, 1.)*100))
+            checkbox = self.fx_on if part == "fx" else self.part_rows[part][2]
+            controls = [(slider, value), (checkbox, part not in muted)]
+            if part != "fx":
+                controls.append((self.part_solos[part], part in solo))
+            for control, target in controls:
+                blocked = control.blockSignals(True)
+                if control is slider:
+                    control.setValue(target)
+                else:
+                    control.setChecked(target)
+                control.blockSignals(blocked)
+            self.part_levels[part].setText(f"{slider.value()}%")
+        self.fx_row.setVisible(self._fx_stem is not None)
+        self.rhythm_pair.setChecked(set(solo) == {"drums", "bass"})
+
+    def _refresh_chord_strip(self):
+        if not self.plan:
+            return
+        self._song_chords = E.song_chords(self.plan)
+        self.copy_chart.setEnabled(bool(self._song_chords))
+        self.copy_chart.setToolTip("Copy the key, tempo, section times and chords for every bar."
+                                   if self._song_chords else "This take has no automatic chord chart.")
+        manual = "chords" in self.plan.get("edited_parts", ())
+        prog = self.plan["progression"]
+        quals = self.plan.get("chord_qualities") or ["auto"] * len(prog)
+        for b_i, (clbl, _qbtn) in enumerate(self.chord_cards):
+            visible = b_i < self.plan["loop_bars"]
+            clbl.parentWidget().setVisible(visible)
+            if not visible:
+                continue
+            deg = prog[b_i % len(prog)]
+            qual = quals[b_i % len(quals)]
+            sym = T.chord_symbol(self.plan["root"], self.plan["scale"], deg, quality=qual, style=self.plan["style"])
+            if manual:
+                written = {m % 12 for t, d, m, _ in self.plan["chords"]
+                           if t < 16*(b_i+1) and t+d > 16*b_i}
+                expected = T.voice_chord(self.plan["root"], self.plan["scale"], deg,
+                                         style=self.plan["style"], quality=qual)
+                if written != {n % 12 for n in expected}:
+                    sym = "Written" if written else "Rest"
+            clbl.setText(f"{b_i+1}   {sym}")
+            clbl.setToolTip(f"Source bar {b_i+1}: {sym}. Change this bar only."
+                            if manual else f"Source bar {b_i+1}: {sym}. Editing fixes the progression throughout the song.")
+        self._fit_dock()
+
+    def _copy_chart(self):
+        if self.plan and (chart := E.chord_chart(self.plan)):
+            QApplication.clipboard().setText(chart)
+            self._status(f"Copied the chord chart for {self.plan['title']}.")
+
+    def _rebuild_section_editor(self):
+        while self.sec_rows_lay.count():
+            it = self.sec_rows_lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        self._sec_widgets.clear()
+        if not self.plan:
+            return
+        trans = self.plan.get("transitions") or {}
+        d_idx = self.drop_combo.findData(float(trans.get("hook_drop_beats", 0.5)))
+        if d_idx >= 0:
+            self.drop_combo.setCurrentIndex(d_idx)
+        self.tape_stop_chk.setText("Tape stop at bridge exit" if self.plan.get("direction")=="switch"
+                                   else "Tape stop from bridge to hook")
+        self.tape_stop_chk.setChecked(bool(trans.get("bridge_tape_stop", False)))
+        self.intro_sweep_chk.setChecked(bool(trans.get("intro_sweep", True)))
+
+        for name, bars, energy, parts in E.sections(self.plan):
+            rw = QWidget()
+            rl = QGridLayout(rw)
+            rl.setContentsMargins(2, 1, 2, 1)
+            rl.setSpacing(6)
+            nl = QLabel(f"<b>{name}</b>")
+            nl.setFixedWidth(74)
+            bc = QComboBox()
+            for nb in (2, 4, 8, 12, 16):
+                bc.addItem(f"{nb} bars", nb)
+            bi = bc.findData(int(bars))
+            if bi < 0:
+                bc.addItem(f"{bars} bars", int(bars))
+                bi = bc.count() - 1
+            bc.setCurrentIndex(bi)
+            rl.addWidget(nl, 0, 0)
+            rl.addWidget(bc, 0, 1)
+            chks = {}
+            for p_key in E.PARTS:
+                ck = QCheckBox(self.part_labels[p_key].text())
+                ck.setChecked(p_key in parts or (p_key == "melody" and "melody_soft" in parts))
+                rl.addWidget(ck, 1 + len(chks) // 3, len(chks) % 3)
+                chks[p_key] = ck
+            self.sec_rows_lay.addWidget(rw)
+            self._sec_widgets.append((name, float(energy), bc, chks))
+
+    def _update_brain(self):
+        s = self.brain.summary()
+        if not s["examples"] and not s["ratings"]:
+            self.brain_lbl.setText("Hasn't learned anything yet. Load reference beats, rate beats with Like / Dislike, "
+                                   "or learn from your Beat Library. It all stays on this PC.")
+        else:
+            self.brain_lbl.setText(f"Learned from {s['examples']} beats and {s['ratings']} ratings. "
+                                   f"Knows best: {s['top_styles'] or '…'}. It mixes what it learned into new beats "
+                                   "(more examples, more influence).")
+
+    def _status(self, text):
+        if self.state and hasattr(self.state, "status"):
+            self.state.status.emit(text)
+
+    def _busy(self, on, text="", sweep=False, *, live=False):
+        self._busy_now = on
+        self.go.setEnabled(not on)
+        self.compare_btn.setEnabled(not on)
+        self.input_card.setEnabled(not on)
+        self.reference_card.setEnabled(not on)
+        if on and live:
+            # The previous mix is still audible during a render. Keep Pause,
+            # Stop and seeking usable in both the dock and the full Beat view.
+            transport = (*self._play_row[:4], self.scrubber)
+            if self.stage:
+                transport += (self.stage.play, self.stage.score, self.stage.clock)
+            for card in (self.result, self.stage):
+                if card is None:
+                    continue
+                for child in card.children():
+                    if (isinstance(child, QWidget) and child not in transport
+                            and child.isEnabledTo(card) and not isinstance(child, QLabel)):
+                        child.setEnabled(False)
+                        self._locked_editors.append(child)
+        else:
+            for child in self._locked_editors:
+                child.setEnabled(True)
+            self._locked_editors.clear()
+            self.result.setEnabled(not on)
+            if self.stage:
+                self.stage.setEnabled(not on)
+        if on:
+            self.prog.setValue(0)
+            self.prog.setFormat(text or "Working…")
+            if not self.prog.isVisible():
+                glass.fade_in(self.prog, 160)
+            if sweep:
+                self._sweep.start("Making the beat…")
+        else:
+            self._sweep.stop()
+            self.prog.setVisible(False)
+
+    def _progress(self, text, frac):
+        self.prog.setFormat(text)
+        glass.animate_value(self.prog, int(100 * max(0, min(1, frac))), 260)
+
+    def _err(self, msg):
+        self._busy(False)
+        QMessageBox.warning(self, "Beat Maker", f"Something went wrong:\n{msg}")
+
+    # ------------------------------------------------------------------ reference
+    def load_reference(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Load a beat to sound like", "",
+                                              "Audio (" + " ".join(f"*{e}" for e in audio_io.AUDIO_EXTENSIONS) + ")")
+        if path:
+            self._analyse_ref(lambda: audio_io.load_audio(path, self.sr), os.path.basename(path))
+
+    def use_song_beat(self):
+        from ..core.automatch import beat_mix, active_beats
+        p = self.state.project if self.state else None
+        bt = next(iter(active_beats(p)), None) if p else None
+        if bt is None:
+            QMessageBox.information(self, "Beat Maker", "The song has no beat yet. Load one with 'Load a beat…'.")
+            return
+        def get():
+            _off, arr = beat_mix(p)
+            return S._resample(arr, p.sr, self.sr)
+        self._analyse_ref(get, bt.name)
+
+    def _analyse_ref(self, loader, name):
+        from ..core.beatgen import reference as R
+        gen = self._next_gen()
+        self._busy(True, "Listening to the beat…")
+
+        def job(task):
+            x = loader()
+            if isinstance(x, tuple):
+                x = x[0]
+            return gen, R.analyse(x, self.sr, lambda t, f: task.report(t, f)), name
+
+        def done(res):
+            g_id, (feats, samples), nm = res
+            if g_id != self._render_gen:
+                return
+            self._busy(False)
+            self.ref = (feats, samples, nm)
+            kit = ", ".join(feats["kit"]) or "none clean enough"
+            self.ref_lbl.setText(
+                f"<b>{nm}</b><br>{D.STYLES[feats['style']]['name']} · {feats['bpm']:.0f} BPM · {feats['key_name']}"
+                f" · swing {feats['swing'] * 100:.0f}% · {'808 ✓' if feats['has808'] else 'no 808'} · "
+                f"{feats['tone']} tone<br>Drum sounds cut out: {kit}")
+            self.ref_lbl.setVisible(True)
+            self.ref_clear.setVisible(True)
+            for w in self._ref_opts:
+                w.setVisible(True)
+            self._fit_dock()
+            if self.teach.isChecked():
+                self.brain.learn_reference(feats, nm)
+                self._update_brain()
+            self._status(f"Listened to {nm}: {feats['bpm']:.0f} BPM, {feats['key_name']}")
+        run_task(job, done, self._err, lambda t, f: self._progress(t, f))
+
+    def clear_reference(self):
+        self.ref = None
+        self.ref_lbl.setVisible(False)
+        self.ref_clear.setVisible(False)
+        for w in self._ref_opts:
+            w.setVisible(False)
+        self._fit_dock()
+
+    # ------------------------------------------------------------------ generate & cached render
+    def _options(self):
+        key = self.key.currentData()
+        root = scale = None
+        if key == "song" and self.state and self.state.project:
+            root, scale = self.state.project.key_root, self.state.project.key_scale
+        elif isinstance(key, tuple):
+            root, scale = key
+        ref = None
+        if self.ref:
+            ref = dict(self.ref[0])
+            if not self.use_kit.isChecked():
+                ref.pop("kit", None)
+        sw_val = self.swing_slider.value()
+        dr_val = self.drive_slider.value()
+        gl_val = self.glide_slider.value()
+        return dict(
+            idea=self.idea.text(),
+            palette=self.sound_mode.currentData(),
+            sounds={"drums": self.kit.currentData()} if self.kit.currentData() else None,
+            style=self.style.currentData(),
+            mood=self.mood.currentData(),
+            bpm=self.bpm.value() or None,
+            root=root,
+            scale=scale,
+            length=self.length.currentData(),
+            reference=ref,
+            use_ref_tempo=self.use_tempo.isChecked(),
+            brain=self.brain,
+            vocal_pocket=self.pocket.isChecked(),
+            progression=self.prog_combo.currentData(),
+            chord_rhythm=self.rhythm_combo.currentData(),
+            density=self.density_combo.currentData(),
+            flow=self.flow_combo.currentData(),
+            environment=self.environment_combo.currentData(),
+            energy=None if self.energy_slider.value() == 100 else self.energy_slider.value() / 100.0,
+            swing=None if sw_val < 0 else sw_val / 100.0,
+            bass_drive=None if dr_val < 0 else dr_val / 100.0,
+            glide=None if gl_val < 0 else gl_val / 100.0,
+            humanize=self.humanize_slider.value() / 100.0,
+            part_gains=self._gains(),
+        )
+
+    def _build_session_bundle(self, plan, raw_stems, mutes, progress=None, reuse=None, ev=None):
+        """Compute unit-processed stems + fx_stem + final mastered mix for fast subsequent `_remix()`."""
+        if ev is None:
+            ev, _ = E.arrange(plan)
+        sps = 60.0 / plan["bpm"] / 4.0
+        unit_proc = E.process_stems(plan, raw_stems, ev, self.sr, sps, apply_user_gains=False,
+                                    progress=progress, reuse=reuse)
+        return self._finish_bundle(plan, raw_stems, unit_proc, mutes, progress)
+
+    def _finish_bundle(self, plan, raw_stems, unit_proc, mutes, progress):
+        sps = 15. / plan["bpm"]
+        if progress:
+            progress("Finishing transitions and mastering…", .92)
+        n = max(len(a) for a in unit_proc.values())
+        secs = E.sections(plan)
+        fx_stem = M.transition_track(plan, secs, sps, n, self.sr)
+        mix = E.master_from_processed(plan, unit_proc, fx_stem, self.sr, sps, mutes=mutes)
+        return raw_stems, unit_proc, fx_stem, mix
+
+    def surprise(self):
+        self._preset_controls = ()
+        self.kit.setCurrentIndex(0)
+        self.idea.setText(random.choice(IDEAS))
+        for combo in (self.style, self.mood, self.prog_combo, self.rhythm_combo, self.key, self.flow_combo):
+            combo.setCurrentIndex(0)
+        self.bpm.setValue(0)
+        for slider in (self.swing_slider, self.drive_slider, self.glide_slider):
+            slider.setValue(-1)
+        self.energy_slider.setValue(100)
+        self.humanize_slider.setValue(20)
+
+    def _toggle_stage(self, on):
+        if self.stage is None:
+            return
+        visible = on and self.plan is not None and self.isVisible()
+        self.win.timeline.setVisible(not visible)
+        self.win.arrangement_header.setVisible(not visible)
+        self.stage.setVisible(visible)
+        self.take_row.setVisible(bool(self.takes) and not visible)
+        self.pos_lbl.setVisible(not visible)
+        self.title.setVisible(not visible)
+        if visible:
+            self.win.welcome.dismiss()
+            self.stage.tick(self._seek_s)
+        elif self._playing:
+            self.toggle_play()
+
+    def hideEvent(self, event):
+        if self.stage is not None:
+            self._toggle_stage(False)
+        elif self._playing:
+            self.stop()
+        super().hideEvent(event)
+
+    def select_take(self, idx):
+        if not self.takes or self._busy_now or idx == self.take_index:
+            return
+        self.takes[self.take_index] = self.plan
+        if self.plan["length"] in ("loop", "loop8") and len(self.mix) <= 16 * self.sr:
+            self._take_cache[self.take_index] = (self.stems, self._unit_proc_stems, self._fx_stem, self.mix,
+                                                 self._muted_parts())
+        cached = self._take_cache.pop(idx, None)
+        if cached and cached[-1] == E.mix_mutes(self.takes[idx]):
+            self.stop(reset_pos=True)
+            self._show((self._next_gen(), self.takes[idx], cached[:4], self.takes, idx))
+            return
+        self.load_plan_dict(self.takes[idx], idx)
+
+    def expand(self, form):
+        if self.plan and not self._busy_now:
+            self.stop(reset_pos=True)
+            self.loop_btn.setChecked(False)
+            self._run_partial_update("Arranging verses, hooks and ending…", None, lambda p: producer.expand(p, form), None)
+
+    def set_structure(self, name):
+        if not self.plan or self._busy_now:
+            return
+        current = (self.plan.get("design") or {}).get("structure")
+        for key,action in self.structure_actions.items():
+            action.setChecked(key==current)
+        if name==current or self.plan.get("custom_sections"):
+            return
+        self.stop(reset_pos=True)
+        self.loop_btn.setChecked(False)
+        self._run_partial_update("Rearranging the song…", None,
+                                 lambda p: producer.restructure(p,name), None)
+
+    def set_intro(self, bars):
+        if not self.plan or self._busy_now or not producer.can_set_intro(self.plan):
+            return
+        current = self.plan["design"].get("intro_length")
+        for key, action in self.intro_actions.items():
+            action.setChecked(key == current)
+        if bars == current:
+            return
+        self.stop(reset_pos=True)
+        self.loop_btn.setChecked(False)
+        self._run_partial_update("Changing the intro…", None,
+                                 lambda p: producer.set_intro(p, bars), None)
+
+    def _sync_structure(self, plan):
+        looping = plan["length"] in ("loop","loop8")
+        current = (plan.get("design") or {}).get("structure")
+        automatic = (plan["length"]=="auto_song" and current in self.structure_actions
+                     and not plan.get("custom_sections") and not plan.get("reference"))
+        opening = producer.can_set_intro(plan)
+        self.expand_btn.setVisible(looping or automatic or opening)
+        self.expand_btn.setMenu(self.structure_menu if automatic else self.intro_menu if opening else self.build_menu)
+        self.expand_btn.setText("Structure" if automatic else "Intro" if opening else "Build song")
+        self.intro_menu.menuAction().setVisible(opening)
+        self.intro_divider.setVisible(opening)
+        if opening:
+            current_intro = plan["design"].get("intro_length")
+            default = E.arrangement.auto_form(plan)[0][1]
+            for bars, action in self.intro_actions.items():
+                action.setChecked(bars == current_intro)
+                duration = (default if bars is None else bars)*240/plan["bpm"]
+                label = E.arrangement.INTRO_LENGTHS[bars]
+                action.setText(f"{label}  ·  {duration:.1f} s" if duration else label)
+        if automatic:
+            for key,action in self.structure_actions.items():
+                action.setChecked(key==current)
+                label = E.arrangement.STRUCTURES[key][0]
+                variant = producer.restructure(plan,key)
+                bars = sum(n for _,n,*_ in E.sections(variant))
+                seconds = round(240*bars/plan["bpm"])
+                action.setText(f"{label}  ·  {seconds//60}:{seconds%60:02d}")
+            self.expand_btn.setToolTip("Change the structure and keep the same instruments, notes and mix.")
+        elif opening:
+            self.expand_btn.setToolTip("Shorten, extend or skip the intro without replacing the beat.")
+        else:
+            self.expand_btn.setToolTip("Arrange this take with verses, a returning hook and a new ending.")
+
+    def revoice(self, palette):
+        if self.plan and not self._busy_now:
+            self._run_partial_update("Changing instruments…", None,
+                                     lambda p: producer.change_instruments(p, palette), None)
+
+    def set_guitar(self, key, value):
+        if not self.plan or self._busy_now or not self.plan.get("guitar"):
+            return
+        if key=="solo":
+            value="on" if value else "off"
+        if value==self.plan["guitar"][key]:
+            if key=="mode":
+                self.guitar_modes[value].setChecked(True)
+            return
+        parts = (["chords"] if key=="mode" else
+                 [p for p in ("melody","counter") if E.guitar.active(self.plan,p)])
+        self._run_partial_update("Playing guitar…",None,
+                                 lambda p:E.guitar.change(p,key,value),parts)
+
+    def cue_solo(self):
+        passage = self.plan and E.solo_passage(self.plan)
+        if passage and not self._busy_now:
+            self.jump_to_section(passage[1], passage[2])
+
+    def vary_solo(self, *, restore=False):
+        if self._busy_now or not self.plan or not (part := E.solo_part(self.plan)):
+            return
+        self._run_partial_update("Restoring first solo…" if restore else "Playing another solo…",
+                                 part, lambda p: E.vary_solo(p, restore=restore), [part])
+
+    def set_vocal_hook(self, mode):
+        if not self.plan or self._busy_now or "counter" in self.plan.get("edited_parts",()):
+            return
+        current = self.plan["vocal_hook"]["mode"] if E.voices.active(self.plan) else "off"
+        for key,action in self.vocal_hook_actions.items():
+            action.setChecked(key==current)
+        if mode==current and (mode=="off" or E.refrain.available(self.plan)):
+            return
+        self._run_partial_update("Writing a new answer…", "counter",
+                                 lambda p: E.voices.change(p,mode), ["counter"])
+
+    def _sync_voice_layers(self, plan):
+        keys = E.refrain.available(plan)
+        muted = set(plan.get("vocal_hook", {}).get("muted", ()))
+        self.voice_layer_divider.setVisible(len(keys)>1)
+        for key,item in self.voice_layers.items():
+            item.setVisible(len(keys)>1 and key in keys)
+            item.setChecked(key not in muted)
+        for key,action in self.voice_options.items():
+            action.setVisible(E.voices.vocal_phrasing.supports(plan, key))
+            action.setChecked(bool(plan.get("vocal_hook", {}).get(key)))
+        self.phrasing_divider.setVisible(any(a.isVisible() for a in self.voice_options.values()))
+
+    def set_voice_option(self, key, enabled):
+        if not self.plan:
+            return
+        self._sync_voice_layers(self.plan)
+        if self._busy_now or not E.voices.vocal_phrasing.supports(self.plan, key):
+            return
+        self._run_partial_update("Shaping the vocal…", "counter",
+                                 lambda p:E.voices.vocal_phrasing.switch(p,key,enabled), ["counter"])
+
+    def set_voice_layer(self, key, enabled):
+        if not self.plan:
+            return
+        self._sync_voice_layers(self.plan)
+        if self._busy_now or key not in E.refrain.available(self.plan):
+            return
+        self._run_partial_update("Mixing vocal layers…", "counter",
+                                 lambda p:E.refrain.toggle(p,key,enabled), ["counter"])
+
+    def set_effect(self, mode):
+        if not self.plan or self._busy_now or not self.plan.get("effect"):
+            return
+        if mode==self.plan["effect"]["mode"]:
+            self.effect_actions[mode].setChecked(True)
+            return
+        # Only the affected unit buses need to be rebuilt. The dry
+        # performance is unchanged, including hand-edited notes.
+        self._run_partial_update("Changing instrument effect…", None,
+                                 lambda p: E.motion.change(p,mode), [])
+
+    def set_clip_playback(self, enabled):
+        if self.plan and self.plan.get("instrument_clip"):
+            self._run_partial_update("Switching melody sound…", "melody",
+                lambda p: dict(p, instrument_clip=dict(p["instrument_clip"], enabled=enabled)), ["melody"])
+
+    def set_clip_cleanup(self, enabled):
+        if self.plan and self.plan.get("instrument_clip"):
+            self._run_partial_update("Updating recording cleanup…", "melody",
+                lambda p: dict(p, instrument_clip=dict(p["instrument_clip"], cleanup=int(enabled))), ["melody"])
+
+    def set_density(self, name):
+        if self.plan and self.plan.get("density", "original") != name:
+            self._run_partial_update("Balancing the band…", None, lambda p: dict(p, density=name), [])
+        elif self.plan:
+            self._sync_balance(self.plan)
+
+    def set_ambience(self, **settings):
+        if self.plan:
+            self._run_partial_update("Mixing the environment…", None,
+                                     lambda p: E.ambience.change(p, **settings), [])
+
+    def _sync_balance(self, plan):
+        cfg = plan.get("ambience") or {}
+        scene = cfg.get("scene", "off")
+        density = plan.get("density", "original")
+        self.density_menu.setTitle("Density · " + E.balance.DENSITY.get(density, "Original"))
+        self.ambience_menu.setTitle("Ambience · " + E.ambience.SCENES.get(scene, "Off"))
+        for key, action in self.density_actions.items():
+            action.setChecked(key == density)
+        for key, action in self.scene_actions.items():
+            action.setChecked(key == scene)
+        for key, action in self.level_actions.items():
+            action.setEnabled(scene != "off")
+            action.setChecked(scene != "off" and key == cfg.get("level", "normal"))
+        self.vary_ambience.setEnabled(scene != "off")
+
+    def set_texture(self, enabled):
+        if self.plan and not self._busy_now and self.plan.get("treatment"):
+            self._run_partial_update("Changing studio texture…", None,
+                                     lambda p: E.set_texture(p,enabled), None)
+
+    def _sync_band(self, plan):
+        supported = E.interplay.supported(plan)
+        hats = E.hi_hats.available(plan)
+        self.hat_menu.menuAction().setVisible(hats)
+        if hats:
+            mode = E.hi_hats.style(plan)
+            self.hat_menu.setEnabled(plan.get("density") != "original")
+            self.hat_menu.setTitle("Hi-hats · " + E.hi_hats.STYLES[mode][0])
+            for key, action in self.hat_actions.items():
+                action.setChecked(key == mode)
+            pitch = E.hi_hats.tuning(plan)
+            self.roll_pitch_menu.setEnabled(E.hi_hats.can_tune(plan))
+            self.roll_pitch_menu.setTitle("Roll pitch · " + E.hi_hats.PITCHES[pitch][0])
+            self.roll_pitch_menu.menuAction().setToolTip(
+                "Changes complete rolls only. Choose Triplet rolls or Fast rolls to add some.")
+            for key, action in self.roll_pitch_actions.items():
+                action.setChecked(key == pitch)
+        self.backbeat_menu.menuAction().setVisible(E.backbeat.available(plan))
+        if self.backbeat_menu.menuAction().isVisible():
+            mode = E.backbeat.style(plan)
+            self.backbeat_menu.setEnabled(plan.get("density") != "original")
+            self.backbeat_menu.setTitle("Backbeat · " + E.backbeat.STYLES[mode][0])
+            for key, action in self.backbeat_actions.items():
+                action.setChecked(key == mode)
+        has_sub = E.sub_bass.supported(plan)
+        self.sub_menu.menuAction().setVisible(has_sub)
+        if has_sub:
+            enabled = E.studio_depth.active(plan) and E.texture.active(plan)
+            patch = E.sub_bass.voice(plan) or "classic"
+            self.sub_menu.setTitle("808 sound · " + E.sub_bass.VOICES[patch][0])
+            for key, action in self.sub_actions.items():
+                action.setEnabled(bool(enabled))
+                action.setChecked(key == patch)
+                action.setToolTip(E.sub_bass.VOICES[key][1] if enabled else
+                                  "Turn on Studio depth and Studio texture to hear these sounds.")
+            self.low_808.setChecked(bool(E.sub_bass.low(plan)))
+            self.low_808.setEnabled(plan.get("density") != "original" and "bass" not in plan.get("edited_parts", ()))
+        self.studio_balance.setVisible(E.production_mix.supported(plan))
+        self.studio_balance.setEnabled(E.balance.active(plan))
+        self.studio_balance.setChecked(E.production_mix.active(plan))
+        self.connect_phrases.setVisible(E.continuity.supported(plan))
+        self.connect_phrases.setChecked(E.continuity.active(plan))
+        for key, action in self.songcraft_actions.items():
+            available = E.songcraft.available(plan, key)
+            if key == "trade_leads" and available:
+                action.setText("Trade melody with " + S.label(plan["vocal_hook"]["sound"]))
+            action.setVisible(available)
+            action.setEnabled(available and plan.get("density") != "original" and
+                              (key != "verse_lead" or any(s[0] == "Verse" for s in E.sections(plan))))
+            action.setChecked(E.songcraft.active(plan, key))
+        self.revoice_btn.setVisible(supported or S.session.installed())
+        self.band_menu.menuAction().setVisible(supported)
+        for key, action in self.band_actions.items():
+            action.setEnabled(E.interplay.available(plan, key))
+            action.setChecked(E.interplay.active(plan, key))
+        available = [a for a in self.band_actions.values() if a.isEnabled()]
+        self.band_on.setEnabled(any(not a.isChecked() for a in available))
+        self.band_off.setEnabled(any(a.isChecked() for a in available))
+        self.band_menu.setEnabled(bool(available))
+
+    def set_hats(self, mode):
+        self._sync_band(self.plan or {})
+        if (self._busy_now or not self.plan or not E.hi_hats.available(self.plan)
+                or self.plan.get("density") == "original" or E.hi_hats.style(self.plan) == mode):
+            return
+        self._run_partial_update("Playing the hi-hats…", "drums",
+                                 lambda p: E.hi_hats.change(p, mode), ["drums"])
+
+    def set_roll_pitch(self, mode):
+        self._sync_band(self.plan or {})
+        if (self._busy_now or not self.plan or not E.hi_hats.can_tune(self.plan)
+                or E.hi_hats.tuning(self.plan) == mode):
+            return
+        self._run_partial_update("Tuning the hi-hat rolls…", "drums",
+                                 lambda p: E.hi_hats.change_pitch(p, mode), ["drums"])
+
+    def set_backbeat(self, mode):
+        self._sync_band(self.plan or {})
+        if (self._busy_now or not self.plan or not E.backbeat.available(self.plan)
+                or self.plan.get("density") == "original" or E.backbeat.style(self.plan) == mode):
+            return
+        self._run_partial_update("Playing the backbeat…", "drums",
+                                 lambda p: E.backbeat.change(p, mode), ["drums"])
+
+    def set_sub(self, *, tone=None, lower=None):
+        self._sync_band(self.plan or {})
+        if self._busy_now or not self.plan or not E.sub_bass.supported(self.plan):
+            return
+        updated = E.sub_bass.change(self.plan, tone=tone, lower=lower)
+        if updated["design"] != self.plan["design"]:
+            self._run_partial_update("Playing the 808…", "bass",
+                                     lambda p: E.sub_bass.change(p, tone=tone, lower=lower), ["bass"])
+
+    def set_songcraft(self, option, enabled):
+        self._sync_band(self.plan or {})
+        if (self._busy_now or not self.plan or not E.songcraft.available(self.plan, option)
+                or self.plan.get("density") == "original"):
+            return
+        self._run_partial_update("Playing the arrangement…", None,
+                                 lambda p: E.songcraft.change(p, option, enabled), [])
+
+    def set_studio_balance(self, enabled):
+        self._sync_band(self.plan or {})
+        if (self._busy_now or not self.plan or not E.production_mix.supported(self.plan)
+                or not E.balance.active(self.plan)):
+            return
+        self._run_partial_update("Balancing instruments and drums…", None,
+                                 lambda p: E.production_mix.change(p, enabled), [])
+
+    def set_continuity(self, enabled):
+        self._sync_band(self.plan or {})
+        if self._busy_now or not self.plan or not E.continuity.supported(self.plan):
+            return
+        # A new vowel can change the recording even for a one-note excerpt.
+        self._run_partial_update("Playing the new phrasing…", None,
+                                 lambda p: E.continuity.change(p, enabled), ["counter"])
+
+    def set_band(self, key, enabled):
+        if not self.plan:
+            return
+        self._sync_band(self.plan)
+        if self._busy_now or not E.interplay.supported(self.plan):
+            return
+        if key != "all" and not E.interplay.available(self.plan, key):
+            return
+        # The score comparison in _run_partial_update picks up the changed
+        # instruments and invalidates the sidechain if a kick moved.
+        self._run_partial_update("Arranging the backing band…", None,
+                                 lambda p: E.interplay.switch(p, key, enabled), [])
+
+    def set_feel(self, feel):
+        if not self.plan or self._busy_now:
+            return
+        parts = [k for k, sound in self.plan["sounds"].items()
+                 if sound.startswith("live:") and k not in self.plan.get("edited_parts", ())]
+        if parts:
+            self._run_partial_update("Playing the new phrasing…", None,
+                                     lambda p: dict(p, player_feel=feel), parts)
+
+    def open_sketch(self):
+        if self._busy_now:
+            return
+        from .beat_sketch import BeatSketchDialog
+        engine = getattr(self.win, "engine", None)
+        if engine and (engine.recording or engine.playing or getattr(engine,"take_audition",None) is not None):
+            self._status("Stop the session transport before recording a beat idea.")
+            return
+        self.stop(reset_pos=True)
+        bpm = self.bpm.value() or E.parse_idea(self.idea.text())["bpm"]
+        dialog = BeatSketchDialog(self, bpm=bpm, engine=engine)
+        try:
+            if dialog.exec() and dialog.sketch:
+                self.bpm.setValue(dialog.sketch.bpm)
+                self._generate(dialog.sketch)
+        finally:
+            dialog.deleteLater()
+
+    def generate(self):
+        self._generate()
+
+    def compare_takes(self):
+        if self._busy_now or not self.auto_pick.isChecked():
+            return
+        engine = getattr(self.win, "engine", None)
+        if (not engine or engine.recording or engine.playing or engine.take_audition is not None
+                or self.win._busy or self.win._audition_preparing()):
+            self._status("Stop the session transport before comparing beats.")
+            return
+        from .beat_comparison import BeatComparison
+        self.stop(reset_pos=False)
+        if not self.idea.text().strip() and self.style.currentData() is None and not self.ref:
+            self.idea.setText(random.choice(IDEAS))
+        opts = self._options()
+        samples = self.ref[1] if self.ref and (opts["reference"] or {}).get("kit") else None
+        dialog = BeatComparison(self, opts, self._muted_parts(), samples)
+        try:
+            if dialog.exec() and dialog.plans:
+                self._generate(selection=(dialog.plans, dialog.selected))
+        finally:
+            dialog.deleteLater()
+
+    def _generate(self, sketch=None, *, selection=None):
+        if self._busy_now:
+            return
+        if sketch is None and not self.idea.text().strip() and self.style.currentData() is None and not self.ref:
+            self.idea.setText(random.choice(IDEAS))
+        opts = self._options()
+        if sketch is not None:
+            opts["sketch"] = sketch
+            if not opts["idea"].strip() and not opts["style"] and not self.ref:
+                opts["style"] = "melodic_trap"
+            if self.bpm.value():
+                opts["bpm"] = sketch.bpm
+        auto = self.auto_pick.isChecked()
+        mixer = self._mixer()
+        mutes = E.mix_mutes({"mixer":mixer})
+        gen = self._next_gen()
+        self._busy(True, "Writing the beat…", sweep=True)
+        self.stop(reset_pos=True)
+
+        def job(task):
+            task.report("Writing chords, melody, counter-melody and drums…", 0.02)
+            if not auto and opts["palette"] == "classic" and S.have_soundfont() and not S.SoundFontBank.loaded():
+                task.report("Loading instruments…" if S.soundfont_ready()
+                            else "Unpacking instruments (first time only, about 5 s)…", 0.04)
+                S.SoundFontBank.get()
+            if selection:
+                choices, index = selection
+            else:
+                choices = producer.shortlist(**opts) if auto else []
+                index = 0 if choices else -1
+            plan = choices[index] if choices else E.make_plan(**opts)
+            if mixer["muted"] or mixer["solo"]:
+                # Start the three variations at the audition settings. Later
+                # edits belong to the individual take, just like its faders.
+                choices = [dict(p, mixer=mixer) for p in choices]
+                plan = choices[index] if choices else dict(plan, mixer=mixer)
+            bundle = self._render_session(plan, task, mutes)
+            return gen, plan, bundle, choices, index
+        run_task(job, self._show, self._err, lambda t, f: self._progress(t, f))
+
+    def _render_session(self, plan, task, mutes, *, previous=None, parts=None, reuse=None, arranged=None,
+                        switching_take=False):
+        samples = None
+        if plan["sounds"].get("drums") == "kit:ref":
+            # Loading a reference for the next song must not silently replace
+            # the current drummer or sampled 808 halfway through an edit.
+            source = self._take_ref if previous is not None or switching_take else self.ref
+            samples = source[1] if source else None
+        # Keep dry tracks for fast edits to short loops. On longer pieces,
+        # avoid holding every drum mic, both old and new takes, and all of
+        # the stereo instruments in memory during a single edit.
+        if plan["length"] not in ("loop", "loop8") or plan.get("custom_sections"):
+            units = E.render_units(plan, self.sr, task.report, samples, reuse=reuse, arranged=arranged)
+            return self._finish_bundle(plan, {}, units, mutes, task.report)
+        if previous and parts == [] and arranged is not None:
+            raw, ev = previous, arranged[0]
+        else:
+            fresh, ev = E.render_raw(plan, self.sr, task.report, samples, parts if previous else None)
+            raw = {**(previous or {}), **fresh}
+        return self._build_session_bundle(plan, raw, mutes, task.report, reuse, ev)
+
+    def _show(self, res):
+        gen, plan, (stems, unit_proc, fx_stem, mix), *takes = res
+        if gen != self._render_gen:
+            return
+        self._busy(False)
+        self.plan, self.stems, self._unit_proc_stems, self._fx_stem, self.mix = plan, stems, unit_proc, fx_stem, mix
+        if plan.get("design") and takes and takes[0]:
+            self.brain.remember_song(plan)
+        self.result.setVisible(True)
+        if not takes or takes[0] is not self.takes:
+            self._take_cache.clear()
+            self._take_ref = (self.ref if (plan.get("reference") or plan["sounds"]["drums"] == "kit:ref")
+                              and self._matches_reference(plan, self.ref) else None)
+        self.takes, self.take_index = takes if takes else ([], -1)
+        self._sync_ui_from_plan(reset_seek=True)
+        if self.stage:
+            self.preview_btn.setChecked(True)
+            self._toggle_stage(True)
+        # The take row collapses when Beat view opens. Let the layout settle
+        # before positioning the result and keep all sound controls in sight.
+        QTimer.singleShot(0, self, self._reveal_result)
+        glass.fade_in(self.result, 190)
+        self.like.setEnabled(True)
+        self.dislike.setEnabled(True)
+        self._status(f"New beat: {plan['title']} ({E.describe(plan)})")
+        if plan.pop("_missing_ref", False):
+            self._status("Original drum samples unavailable. Using SIB Drum Machine. "
+                         "Load the original reference and reopen the plan to restore them.")
+        elif plan.get("instrument_clip"):
+            self._status("Your recording is in the beat. Compare cleanup on and off in Sounds → Clean up recording.")
+        elif (plan.get("sketch") or {}).get("rebuild"):
+            self._status("New performance from your notes and rhythm. Edit the hook in Piano Roll. No source audio was saved.")
+        elif plan.get("sketch"):
+            self._status("Your take is in the beat. Edit notes in Piano Roll and hits in the drum sequencer.")
+        if self.isVisible():
+            self.play()
+
+    def _reveal_result(self):
+        self.widget().layout().activate()
+        self.verticalScrollBar().setValue(self.result.y() - 8)
+        QTimer.singleShot(200, self, self._unclip_sound_controls)
+
+    def _unclip_sound_controls(self):
+        if self.result.isVisible():
+            y = self.revoice_btn.mapTo(self.viewport(), self.revoice_btn.rect().topLeft()).y()
+            if -self.revoice_btn.height() - 16 < y < 4:
+                bar = self.verticalScrollBar()
+                bar.setValue(bar.value() + y - 12)
+
+    def _sync_ui_from_plan(self, reset_seek: bool = False):
+        plan = self.plan
+        if not plan or self.mix is None:
+            return
+        self._sync_mixer(plan)
+        self.title.setText(plan['title'])
+        self.restore_sounds.setEnabled("_original_sounds" in plan)
+        clip = plan.get("instrument_clip") or {}
+        self.clip_action.setVisible(bool(clip))
+        self.clip_action.setChecked(bool(clip.get("enabled")))
+        self.clean_clip_action.setVisible(bool(clip))
+        self.clean_clip_action.setEnabled(bool(clip.get("enabled")))
+        self.clean_clip_action.setChecked(bool(clip.get("cleanup")))
+        self._sync_balance(plan)
+        self.texture_action.setVisible(bool(plan.get("treatment")))
+        self.texture_action.setChecked(bool(E.texture.active(plan)))
+        self._sync_band(plan)
+        mode = (plan.get("effect") or {}).get("mode","off")
+        self.effect_menu.menuAction().setVisible(bool(plan.get("effect")))
+        self.effect_menu.setEnabled(not plan.get("treatment") or bool(E.texture.active(plan)))
+        self.effect_menu.setTitle("Instrument effect · "+E.motion.NAMES.get(mode,"Off"))
+        vocal = plan["vocal_hook"]["mode"] if E.voices.active(plan) else "off"
+        self.vocal_hook_menu.setEnabled("counter" not in plan.get("edited_parts",()))
+        self.vocal_hook_menu.setTitle("Vocal hook · "+E.voices.MODES[vocal].replace("&", "&&"))
+        self._sync_voice_layers(plan)
+        for key,action in self.vocal_hook_actions.items():
+            action.setChecked(key==vocal)
+        cfg = plan.get("guitar") or {}
+        rhythm = bool(E.guitar.active(plan,"chords") and cfg.get("comp"))
+        lead = any(E.guitar.active(plan,p) for p in ("melody","counter"))
+        self.guitar_menu.menuAction().setVisible(rhythm or lead)
+        self.guitar_split.setVisible(rhythm and lead)
+        for key,option in self.guitar_modes.items():
+            option.setVisible(rhythm)
+            option.setChecked(key==cfg.get("mode"))
+        for key,option in self.guitar_options.items():
+            option.setVisible(lead)
+            if key=="solo":
+                scheduled = any(E.guitar.soloist(plan) in mask and role=="Bridge"
+                                for role,_,_,mask in E.sections(plan)) if lead else False
+                option.setChecked(cfg.get("solo")=="on" or scheduled)
+            else:
+                option.setChecked(bool(cfg.get(key)))
+        can_vary = bool(lead and E.solo_part(plan))
+        for action in (self.solo_split, self.play_solo, self.new_solo, self.restore_solo):
+            action.setVisible(can_vary)
+        self.restore_solo.setEnabled(can_vary and "solo_seed" in plan["design"])
+        for key,option in self.effect_actions.items():
+            option.setChecked(mode==key)
+        feel = plan.get("player_feel") or (plan.get("design") or {}).get("feel", "straight")
+        self.feel_btn.setVisible(bool(plan.get("humanize")) and any(
+            sound.startswith("live:") and k not in plan.get("edited_parts", ())
+            for k, sound in plan["sounds"].items()))
+        self.feel_btn.setText("As written" if feel == "straight" else feel.capitalize())
+        self.feel_btn.setToolTip("Performance feel for sampled instruments. Keeps your edited notes and drum groove.")
+        self.take_row.setVisible(bool(self.takes) and not (self.stage and self.stage.isVisible()))
+        for i, button in enumerate(self.take_buttons):
+            button.setChecked(i == self.take_index)
+            button.setEnabled(i != self.take_index)
+        self._sync_structure(plan)
+        if self.stage:
+            self.stage.refresh()
+        ref = ""
+        if self._take_ref:
+            if plan["sounds"]["drums"] == "kit:ref":
+                ref = f" · kit from {self._take_ref[2]}"
+            elif plan.get("reference") and self._matches_reference({"reference": plan["reference"]}, self._take_ref):
+                ref = f" · inspired by {self._take_ref[2]}"
+        summary = ("written chords" if "chords" in plan.get("edited_parts", ())
+                   else "chords " + "-".join(str(d + 1) for d in plan["progression"]))
+        combo = [S.label(plan["sounds"]["drums"]), S.label(plan["sounds"]["melody"])]
+        if E.sub_bass.supported(plan):
+            combo.append(E.sub_bass.label(plan))
+        self.desc.setText(E.describe(plan) + ref + " · " + summary + "\n" + "  /  ".join(combo))
+        form = " → ".join(f"{n} {b}" for n, b, _, _ in E.sections(plan))
+        dur_s = len(self.mix) / self.sr
+        self.form_lbl.setText(f"<span style='color:{theme.MUTED}'>Form:</span> {form} bars · {dur_s:.0f} s")
+        self.scrubber.set_plan(plan, dur_s)
+        if reset_seek:
+            # Default audition start on full songs: jump straight past quiet filtered Intro if desired?
+            # Start at 0:00 on fresh generation so listener hears the intro sweep, or keep current position on edits!
+            self._seek_s = 0.0
+            self.scrubber.active_idx = 0
+        else:
+            self._seek_s = min(self._seek_s, max(0.0, dur_s - 0.2))
+        self._update_loop_range()
+        self._refresh_chord_strip()
+        self._rebuild_section_editor()
+        for part in E.PARTS:
+            self._set_combo(part, plan["sounds"][part])
+        edited = {"drums","bass"}.intersection(plan.get("edited_parts",()))
+        for key,box,tip in (("bass",self.bass_mode,"How often the bass follows the kick and how long it rings"),
+                            ("fills",self.fill_mode,"Change the fill frequency without rewriting your melody")):
+            box.setCurrentIndex(max(0,box.findData((plan.get("rhythm") or {}).get(key,"auto"))))
+            box.setEnabled(not edited)
+            box.setToolTip("Keeping your hand-edited rhythm" if edited else tip)
+        pattern = E.pattern_for_editing(plan)
+        self.sequencer.load_events(pattern["drum_events"], pattern.get("drum_grid_bars"),
+                                   hooks_only=E.can_edit_hooks(plan), prefix=pattern.get("_drum_prefix"))
+        self._fit_dock()
+        self.pianoroll.load_plan(pattern)
+        self._update_pos_badge(self._seek_s)
+
+    # ------------------------------------------------------------------ partial stem edits
+    def _run_partial_update(self, label_txt: str, changed_part: str | None, transform_fn, render_parts: list[str] | None):
+        if not self.plan or not self._unit_proc_stems or self._busy_now:
+            return
+        base_plan = dict(self.plan)
+        base_plan["gains"] = self._gains()
+        cur_stems = dict(self.stems)
+        cached = self._unit_proc_stems
+        mutes = self._muted_parts()
+        gen = self._next_gen()
+        self._changed_part = changed_part
+        self._busy(True, label_txt, live=True)
+
+        def job(task):
+            new_plan = transform_fn(base_plan)
+            todo = list(render_parts) if render_parts is not None else list(E.PARTS)
+            reuse = None
+            arranged = None
+            if render_parts is not None:
+                # An edited chord can redirect a lead or move a response.
+                # Never combine stale audio with the new score.
+                before, old_bars = E.arrange(base_plan)
+                arranged = E.arrange(new_plan)
+                after, new_bars = arranged
+                changed = E.performance_changes(base_plan, new_plan) | E.score_changes(before, after)
+                todo.extend(k for k in E.PARTS if k not in todo and k in changed)
+                if old_bars == new_bars and base_plan["bpm"] == new_plan["bpm"]:
+                    reuse = E.reusable_units(base_plan, new_plan, before, after, todo, cached)
+                else:
+                    todo = list(E.PARTS)
+            bundle = self._render_session(new_plan, task, mutes, previous=cur_stems,
+                                          parts=todo, reuse=reuse, arranged=arranged)
+            return gen, new_plan, bundle
+
+        run_task(job, self._after_part, self._err, lambda t, f: self._progress(t, f))
+
+    def reroll(self, part):
+        deps = [part]
+        if part in ("drums", "chords"):
+            deps.append("bass")
+        if part in ("chords", "melody"):
+            deps.append("counter")
+        self._run_partial_update(
+            f"New {E.PART_LABEL[part].lower()}…", part,
+            lambda pl: E.reroll(pl, part, self.brain), deps,
+        )
+
+    def shift_octave(self, part: str, delta: int):
+        self._run_partial_update(
+            f"Shifting {E.PART_LABEL[part].lower()} {'up' if delta > 0 else 'down'} an octave…",
+            part, lambda pl: E.shift_part_octave(pl, part, delta), [part],
+        )
+
+    def _step_chord(self, bar_idx: int, delta: int):
+        if not self.plan:
+            return
+        cur_deg = self.plan["progression"][bar_idx % len(self.plan["progression"])]
+        self._run_partial_update(
+            f"Updating Bar {bar_idx + 1} chord…", "chords",
+            lambda pl: E.update_chord_bar(pl, bar_idx, degree=(cur_deg + delta) % 7),
+            ["chords", "bass", "counter"],
+        )
+
+    def _set_chord_quality(self, bar_idx: int, quality: str):
+        self._run_partial_update(
+            f"Updating Bar {bar_idx + 1} voicing…", "chords",
+            lambda pl: E.update_chord_bar(pl, bar_idx, quality=quality),
+            ["chords"],
+        )
+
+    def _apply_drum_grid_bars(self, grid_bars):
+        hooks = self.sequencer.hooks_only.isChecked()
+        self._run_partial_update(
+            "Updating the hooks…" if hooks else f"Updating {len(grid_bars)}-bar drum pattern and bass…", "drums",
+            lambda pl: E.apply_drum_grid_bars(pl, grid_bars, hooks_only=hooks), ["drums", "bass"],
+        )
+
+    def _apply_pianoroll_edits(self, updates: dict[str, list[tuple]]):
+        parts = list(updates.keys())
+        if not parts or not self.plan or not self._unit_proc_stems or self._busy_now:
+            if parts:
+                self._status("Wait for the current render, then apply your notes.")
+            return False
+
+        written = {k: list(notes) for k, notes in updates.items()}
+        self._run_partial_update("Rendering Piano Roll note edits…", parts[0],
+                                 lambda p: E.apply_note_edits(p, written), parts)
+        return True
+
+    def _apply_arrangement_edits(self):
+        if not self.plan:
+            return
+        custom_secs = []
+        for name, en, bc, chks in self._sec_widgets:
+            pts = [p for p, ck in chks.items() if ck.isChecked()]
+            if "melody" in pts and "melody_soft" in E.sections(self.plan)[len(custom_secs)][3]:
+                pts[pts.index("melody")] = "melody_soft"
+            custom_secs.append([name, int(bc.currentData()), float(en), pts])
+        trans = dict(
+            hook_drop_beats=float(self.drop_combo.currentData()),
+            bridge_tape_stop=self.tape_stop_chk.isChecked(),
+            intro_sweep=self.intro_sweep_chk.isChecked(),
+        )
+
+        def _upd(pl):
+            p = dict(pl)
+            p["custom_sections"] = custom_secs
+            p["transitions"] = trans
+            return p
+
+        self._run_partial_update("Re-arranging song sections & transitions…", None, _upd, list(E.PARTS))
+
+    def _sound_changed(self, part):
+        if not self.plan:
+            return
+        sid = self.part_rows[part][0].currentData()
+        if not sid:
+            return
+        if sid == "kit:ref" and not self._take_ref:
+            if not self.ref or not self.ref[1]:
+                self._set_combo(part, self.plan["sounds"][part])
+                self._status("Load a reference with isolated drum sounds to use this kit.")
+                return
+            self._take_ref = self.ref
+
+        def _upd(pl):
+            p = dict(pl)
+            p["sounds"] = dict(p["sounds"], **{part: sid})
+            if sid == "kit:ref":
+                features = self._take_ref[0]
+                fields = ("kit_id",) if features.get("kit_id") else ("duration", "bpm", "offset", "root", "scale", "grids")
+                p["kit_source"] = {k: features[k] for k in fields if k in features}
+            if part == "melody" and p.get("instrument_clip"):
+                p["instrument_clip"] = dict(p["instrument_clip"], enabled=False)
+            if part=="counter" and sid!=E.voices.VOICE:
+                p.pop("vocal_hook",None)
+            return p
+
+        self._run_partial_update(f"Changing {E.PART_LABEL[part].lower()} sound…", part, _upd, [part])
+
+    def _after_part(self, res):
+        gen, plan, (stems, unit_proc, fx_stem, mix) = res
+        if gen != self._render_gen:
+            return
+        self._busy(False)
+        if self._playing:
+            self._seek_s = self._current_playhead_s()
+        self.plan, self.stems, self._unit_proc_stems, self._fx_stem, self.mix = plan, stems, unit_proc, fx_stem, mix
+        self._sync_ui_from_plan(reset_seek=False)
+        QTimer.singleShot(0, self, self._unclip_sound_controls)
+        if self._changed_part and self._changed_part in self.part_rows:
+            glass.flash(self.part_rows[self._changed_part][0], theme.BLUE, 22)
+            self._changed_part = None
+        self._replace_playing_mix()
+
+    def _remix(self):
+        """Fast sub-second stem balance / Mute / Solo update using cached processed stems."""
+        if self._busy_now or not self.plan or not self._unit_proc_stems:
+            return
+        plan = dict(self.plan, gains=self._gains(), mixer=self._mixer())
+        self.rhythm_pair.setChecked(set(plan["mixer"]["solo"]) == {"drums", "bass"})
+        self.plan = plan
+        unit_proc = self._unit_proc_stems
+        fx_stem = self._fx_stem
+        mutes = E.mix_mutes(plan)
+        gen = self._next_gen()
+        self._busy(True, "Balancing parts…", live=True)
+
+        def job(_task):
+            sps = 60.0 / plan["bpm"] / 4.0
+            return gen, E.master_from_processed(plan, unit_proc, fx_stem, self.sr, sps, mutes=mutes)
+
+        def done(res):
+            g_id, mix = res
+            if g_id != self._render_gen:
+                return
+            self._busy(False)
+            self.mix = mix
+            if self.stage:
+                self.stage.score.refresh_wave()
+            self._replace_playing_mix()
+        run_task(job, done, self._err)
+
+    # ------------------------------------------------------------------ transport & section audition
+    def _current_playhead_s(self) -> float:
+        if not self._playing:
+            return self._seek_s
+        if self._playback is not None:
+            return self._playback.audible_frame() / self.sr
+        pos = self._seek_s + max(0.0, time.monotonic() - self._play_wall_t0)
+        if self._audio_loop and self._loop_range_s:
+            a, b = self._loop_range_s
+            return a + (pos - a) % (b - a)
+        return pos
+
+    def _loop_changed(self, enabled):
+        pos = self._current_playhead_s()
+        if enabled:
+            self.scrubber.active_idx = self.scrubber.section_at_time(pos)[0]
+        self._update_loop_range()
+        if self._playing:
+            self._replace_playing_mix()
+
+    def _update_loop_range(self):
+        if not self.loop_btn.isChecked() or not self.scrubber.spans:
+            self._loop_range_s = None
+            return
+        idx = max(0, min(len(self.scrubber.spans) - 1, self.scrubber.active_idx))
+        _lbl, t0, t1, _en = self.scrubber.spans[idx]
+        self._loop_range_s = (t0, t1)
+
+    def jump_to_section(self, sec_idx: int, start_s: float):
+        self.scrubber.active_idx = sec_idx
+        self._seek_s = float(start_s)
+        self._update_loop_range()
+        self.play(start_s=self._seek_s)
+
+    def toggle_play(self):
+        if self._playing:
+            self.stop(reset_pos=False)
+        else:
+            self.play(start_s=self._seek_s)
+
+    def _loop_frames(self):
+        if self._loop_range_s:
+            a, b = self._loop_range_s
+            return round(a*self.sr), min(len(self.mix), round(b*self.sr))
+
+    def _replace_playing_mix(self):
+        # A worker may finish after Pause, switching workspaces, or the last
+        # sample. None of these is a request to start the beat again.
+        player = self._playback
+        if not self._playing or player is None or player.ended:
+            return
+        if not self._loop_range_s and player.position >= len(self.mix):
+            self.stop(reset_pos=True)
+            return
+        self._audio_loop = bool(self._loop_range_s)
+        player.replace(self.mix, self._loop_frames())
+
+    def play(self, start_s: float | None = None):
+        if self.mix is None or not len(self.mix) or (self.win and not self.isVisible()):
+            return
+        engine = getattr(self.win, "engine", None)
+        if engine and (engine.recording or engine.playing or getattr(engine, "take_audition", None) is not None):
+            self._status("Stop the session transport before previewing a beat.")
+            return
+        dur_s = len(self.mix) / self.sr
+        if start_s is not None:
+            self._seek_s = max(0.0, min(dur_s-1./self.sr, float(start_s)))
+        if self._seek_s >= dur_s:
+            self._seek_s = 0.0
+        self._audio_loop = bool(self._loop_range_s)
+        loop = self._loop_frames()
+        first = round(self._seek_s*self.sr)
+        if loop and not loop[0] <= first < loop[1]:
+            first = loop[0]
+            self._seek_s = self._loop_range_s[0]
+        self._update_pos_badge(self._seek_s)
+        if sd is None:
+            return
+        try:
+            if self._playback is not None and not self._playback.ended:
+                self._playback.replace(self.mix, loop, seek=first)
+                return
+            self._close_beat_stream()
+            sd.stop()
+            player = BeatPlayback(self.mix, self.sr, first, loop)
+
+            def output(outdata, frames, timing, status):
+                # No Qt, DSP rendering, or device lookup on the audio thread.
+                lag = timing.outputBufferDacTime - timing.currentTime if timing is not None else 0.
+                if not player.write(outdata, max(0., min(.5, lag))):
+                    raise sd.CallbackStop
+
+            self._playback = player
+            if hasattr(engine, "preview_output"):
+                self._beat_stream = engine.preview_output(self.sr, output)
+            else:
+                self._beat_stream = sd.OutputStream(samplerate=self.sr, channels=2, blocksize=512,
+                                                    dtype="float32", latency="low", callback=output)
+            self._beat_stream.start()
+            self._playing = True
+            self._play_wall_t0 = time.monotonic()
+            self.play_btn.setIcon(glass.glyph_icon("pause"))
+            self.play_btn.setText("Pause")
+            self._play_timer.start()
+            self._update_pos_badge(self._seek_s)
+        except Exception as ex:
+            self._playing = False
+            self.stop()
+            self._status(f"Beat playback failed. Check your output device. {ex}")
+
+    def _close_beat_stream(self):
+        stream, player = self._beat_stream, self._playback
+        self._beat_stream = self._playback = None
+        if stream is None:
+            return
+        try:
+            if stream.active and player is not None and not player.ended:
+                player.release()
+                # Give the device one short block to close on zero. An
+                # unplugged device must never leave the UI waiting for it.
+                player.stopped.wait(.035)
+            stream.stop()
+        except Exception:
+            pass
+        try:
+            stream.close()
+        except Exception:
+            pass
+
+    def stop(self, reset_pos: bool = False):
+        self._play_timer.stop()
+        if self._playing and not reset_pos:
+            self._seek_s = self._current_playhead_s()
+        self._playing = False
+        self._close_beat_stream()
+        self.play_btn.setIcon(glass.glyph_icon("play"))
+        self.play_btn.setText("Play")
+        if reset_pos:
+            self._seek_s = 0.0
+        self._update_pos_badge(self._seek_s)
+        if self.stage is not None and self.plan is not None:
+            self.stage.tick(self._seek_s)
+        if sd is not None:
+            try:
+                sd.stop()
+            except Exception:
+                pass
+
+    def _tick_playhead(self):
+        if not self._playing or self.mix is None or not self.plan:
+            self._play_timer.stop()
+            return
+        dur_s = len(self.mix) / self.sr
+        pos_s = self._current_playhead_s()
+        if self._beat_stream is not None and not self._beat_stream.active:
+            finished = self._playback.ended
+            self.stop(reset_pos=finished)
+            if not finished:
+                self._status("Beat playback stopped. Check your output device.")
+            return
+        if pos_s >= dur_s:
+            if self.loop_btn.isChecked():
+                self.play(start_s=0.0)
+            else:
+                self.stop(reset_pos=True)
+            return
+        self._update_pos_badge(pos_s)
+
+    def _update_pos_badge(self, pos_s: float):
+        self.scrubber.set_playhead(pos_s)
+        if not self.plan or self.mix is None:
+            return
+        beat_total = pos_s * (self.plan["bpm"] / 60.0) + 1.e-8
+        bar_num = int(beat_total // 4) + 1
+        beat_num = int(beat_total % 4) + 1
+        _idx, sec_lbl = self.scrubber.section_at_time(pos_s)
+        mm, ss = divmod(int(pos_s), 60)
+        tot_m, tot_s = divmod(int(len(self.mix) / self.sr), 60)
+        chord = f" · {self._song_chords[bar_num-1]}" if 0 < bar_num <= len(self._song_chords) else ""
+        self.pos_lbl.setText(f"Bar {bar_num}.{beat_num}{chord} · {sec_lbl} · {mm}:{ss:02d}/{tot_m}:{tot_s:02d}")
+
+        if self.stage and self.stage.isVisible():
+            self.stage.tick(pos_s)
+
+    # ------------------------------------------------------------------ persistence & output
+    def save_plan_file(self):
+        if not self.plan:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save Beat Maker Plan",
+                                              f"{self.plan['title']}.sibbeat.json", "SIB Beat Plan (*.sibbeat.json *.json)")
+        if path:
+            E.save_plan_json(self.plan, path)
+            self._status(f"Saved editable beat plan: {os.path.basename(path)}")
+
+    def load_plan_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Load Beat Maker Plan", "",
+                                              "SIB Beat Plan (*.sibbeat.json *.json)")
+        if path:
+            try:
+                pl = E.load_plan_json(path)
+                self.load_plan_dict(pl)
+            except Exception as ex:
+                self._err(str(ex))
+
+    def load_plan_dict(self, plan_data: dict, choice=-1):
+        """Restore and render a saved BeatPlan dict (from .sibbeat.json or Beat Library)."""
+        if self._busy_now:
+            return
+        plan = E.deserialize_plan(plan_data)
+        plan["sounds"] = dict(plan["sounds"])
+        source = self._take_ref if choice >= 0 else self.ref
+        for part, sid in list(plan["sounds"].items()):
+            if sid == "kit:ref" and not self._matches_reference(plan, source):
+                plan["_missing_ref"] = True
+                plan["sounds"][part] = "kit:sib"
+            elif not S.available(sid):
+                plan["sounds"][part] = "kit:sib" if part == "drums" else S.portable_sound(sid, part)
+        self.idea.setText(plan.get("idea", ""))
+        self.idea.setCursorPosition(0)
+        self.preset_picker.setCurrentIndex(next((i for i in range(1,self.preset_picker.count())
+            if (self.preset_picker.itemData(i) or {}).get("idea")==self.idea.text()),0))
+        mutes = E.mix_mutes(plan)
+        gen = self._next_gen()
+        self._busy(True, f"Loading '{plan.get('title', 'Beat')}'…", sweep=True)
+        self.stop(reset_pos=True)
+
+        def job(task):
+            bundle = self._render_session(plan, task, mutes, switching_take=choice >= 0)
+            return gen, plan, bundle, self.takes if choice >= 0 else [], choice
+        run_task(job, self._show, self._err, lambda t, f: self._progress(t, f))
+
+    def rate(self, liked):
+        if not self.plan:
+            return
+        self.brain.rate(self.plan, liked)
+        glass.flash(self.like if liked else self.dislike, theme.TEAL if liked else theme.RED, 24)
+        self.like.setEnabled(False)
+        self.dislike.setEnabled(False)
+        self._update_brain()
+        if self.win and hasattr(self.win, "toast") and hasattr(self.win.toast, "show_message"):
+            self.win.toast.show_message("Beat Brain will lean this way" if liked else
+                                        "Beat Brain will steer away from this")
+        self._status("Thanks! The Beat Brain learned from your rating.")
+
+    def save_to_library(self):
+        if not self.plan or self.mix is None:
+            return
+        plan, mix, sr = dict(self.plan), self.mix.copy(), self.sr
+        self._busy(True, "Saving to Beat Library…")
+
+        def job(task):
+            task.report("Saving beat, waveform & editable plan to Beat Library…", 0.5)
+            return E.save_plan_to_library(plan, mix, sr)
+
+        def done(meta):
+            self._busy(False)
+            if self.win and hasattr(self.win, "beat_panel"):
+                try:
+                    self.win.beat_panel.refresh()
+                except Exception:
+                    pass
+            glass.flash(self.save_lib_btn, theme.TEAL, 24)
+            self._status(f"Saved '{meta.get('name', plan['title'])}' to Beat Library (reopenable in Beat Maker!)")
+
+        run_task(job, done, self._err, lambda t, f: self._progress(t, f))
+
+    def add_to_song(self, as_stems):
+        p = self.state.project if self.state else None
+        if not p or self.mix is None or self._busy_now:
+            return
+        self.stop(reset_pos=False)
+        if not as_stems:
+            self._commit([(self.plan["title"], self.mix)], False)
+            return
+        plan = dict(self.plan)
+        plan["gains"] = self._gains()
+        units, fx = self._unit_proc_stems, self._fx_stem
+        mutes = self._muted_parts()
+        self._busy(True, "Preparing stems with mix headroom…")
+
+        def job(_task):
+            proc = E.aligned_stems(plan, units, fx, self.sr, mutes=mutes)
+            labels = {**E.PART_LABEL, "fx": "FX & Transitions"}
+            order = list(E.PARTS) + ["fx"]
+            return [(f"{plan['title']} {labels[k]}", proc[k]) for k in order if k in proc]
+
+        def done(items):
+            self._busy(False)
+            if self.state.project is p:
+                self._commit(items, True)
+        run_task(job, done, self._err, lambda t, f: self._progress(t, f))
+
+    def _recording_mix(self, insert):
+        """Use the same pre-master for an overdub here or in another DAW."""
+        if self._busy_now or not self.plan or not self._unit_proc_stems:
+            return
+        project = self.state.project if self.state else None
+        plan, units, fx = self.plan, self._unit_proc_stems, self._fx_stem
+        title = plan["title"] + " - Recording"
+        sr = self.sr
+        if insert:
+            if not project:
+                return
+            self.stop(reset_pos=False)
+            rate = project.sr
+        else:
+            rate = sr
+            path, _ = QFileDialog.getSaveFileName(self, "Save recording mix", title+".wav", "WAV (*.wav)")
+            if not path:
+                return
+        self._busy(True, "Preparing the recording mix…")
+
+        def job(task):
+            task.report("Checking headroom before mastering…", .4)
+            audio = E.recording_mix(plan, units, fx, sr, output_sr=rate)
+            if insert:
+                return audio
+            E.voices.save_mix(path, audio, rate, plan)
+
+        def done(audio):
+            self._busy(False)
+            if not insert:
+                self._status(f"Saved {os.path.basename(path)} with at least 6 dB of headroom.")
+            elif self.state.project is project and project.sr == rate:
+                self._commit([(title, audio)], False, source_rate=rate)
+        run_task(job, done, self._err, self._progress)
+
+    def _commit(self, items, as_stems, *, source_rate=None):
+        """Put rendered audio on beat tracks (one undo step) and place section markers."""
+        from ..core.project import Clip, Marker
+        p = self.state.project
+        old = [t for t in p.beat_tracks() if t.clips and not t.mute]
+        mute_old = False
+        if old:
+            names = ", ".join(t.name for t in old[:3]) + ("…" if len(old) > 3 else "")
+            ans = QMessageBox.question(
+                self, "Beat Maker",
+                f"This song already has a beat ({names}).\n\nMute the old beat so you only hear the new one?\n"
+                f"(The song's tempo and key will follow the new beat: {self.plan['bpm']:.0f} BPM. "
+                "You can unmute the old tracks any time.)",
+                QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Yes)
+            if ans == QMessageBox.Cancel:
+                return
+            mute_old = ans == QMessageBox.Yes
+        self.state.push_undo("Add generated beat")
+        for t in old if mute_old else []:
+            t.mute = True
+        source_rate = source_rate or self.sr
+        for name, a in items:
+            if source_rate != p.sr:
+                from ..core.beatgen.sounds import _resample
+                a = _resample(a, source_rate, p.sr)
+            fid = p.pool.add_array(np.asarray(a, np.float32), name)
+            empty = next((t for t in p.beat_tracks() if not t.clips), None)
+            tr = empty or p.add_track(name[:40], "beat", index=len(p.beat_tracks()))
+            tr.name = name[:40]
+            tr.clips.append(Clip(fid, 0, len(p.pool.get(fid)), 0, name=name))
+        p.bpm = self.plan["bpm"]
+        p.beat_offset_s = 0.0
+        p.key_root, p.key_scale = self.plan["root"], self.plan["scale"].title()
+        p.a4 = 440.
+        from ..core.automatch import lock_beat
+        lock_beat(p, "Beat Maker")
+        self.preview_btn.setChecked(False)
+        if self.win and hasattr(self.win, "auto"):
+            self.win.auto.sync()
+        secs = E.section_markers(self.plan)
+        placed_markers = 0
+        if len(secs) > 1:
+            if mute_old or not p.markers:
+                p.markers = [mk for mk in p.markers if getattr(mk, "kind", "") != "section"]
+                for t_s, label in secs:
+                    p.markers.append(Marker(int(round(t_s * p.sr)), label, kind="section"))
+                p.markers.sort(key=lambda m: m.pos)
+                placed_markers = len(secs)
+        p.dirty = True
+        self.state.tracks_changed.emit()
+        self.state.modified()
+        if self.win and hasattr(self.win, "_update_key_lbl"):
+            self.win._update_key_lbl()
+            self.win.timeline.rebuild()
+        self._status(f"Added '{self.plan['title']}' to the song ({'stems' if as_stems else 'one track'})"
+                     + (", muted the old beat" if mute_old else "")
+                     + (f", placed {placed_markers} section markers" if placed_markers else "") + ". Undo with Ctrl+Z.")
+        glass.flash(self.add_btn, theme.TEAL, 24)
+
+    def export_stems_folder(self):
+        if not self.plan or not self._unit_proc_stems:
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Choose folder for Stems Pack")
+        if not folder:
+            return
+        plan = dict(self.plan)
+        plan["gains"] = self._gains()
+        stems, mix, sr = self.stems, self.mix, self.sr
+        processed = self._unit_proc_stems, self._fx_stem
+        mutes = self._muted_parts()
+        self._busy(True, "Exporting 24-bit WAV Stems Pack + MIDI…")
+
+        def job(_task):
+            return E.export_stems_pack(plan, stems, mix, sr, folder, mutes=mutes, processed=processed)
+
+        def done(written):
+            self._busy(False)
+            self._status(f"Exported {len(written)} files (stems + mix + MIDI + .sibbeat) to {folder}")
+        run_task(job, done, self._err, lambda t, f: self._progress(t, f))
+
+    def save_wav(self):
+        if self.mix is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save beat", f"{self.plan['title']}.wav", "WAV (*.wav)")
+        if path:
+            import soundfile as sf
+            E.voices.save_mix(path,self.mix,self.sr,self.plan)
+            self._status(f"Saved {os.path.basename(path)}")
+
+    def save_midi(self):
+        if not self.plan:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export MIDI", f"{self.plan['title']}.mid", "MIDI (*.mid)")
+        if path:
+            E.write_midi(self.plan, path)
+            self._status(f"Saved {os.path.basename(path)}: open it in any DAW")
+
+    # ------------------------------------------------------------------ brain
+    def learn_library(self):
+        from ..core import beats as BL
+        from ..core.beatgen import reference as R
+        metas = BL.list_beats()
+        if not metas:
+            QMessageBox.information(self, "Beat Brain", "Your Beat Library is empty. Add beats in the Beats tab first.")
+            return
+        self._busy(True, "Learning from your beats…")
+        brain = self.brain
+
+        def job(task):
+            n = 0
+            for i, meta in enumerate(metas):
+                task.report(f"Listening to {meta.get('name', 'beat')} ({i + 1}/{len(metas)})…", i / len(metas))
+                try:
+                    x = BL.load_preview(meta, 22050, seconds=90)
+                    feats, _ = R.analyse(x, 22050)
+                    brain.learn_reference(feats, meta.get("name", ""))
+                    n += 1
+                except Exception:
+                    continue
+            return n
+
+        def done(n):
+            self._busy(False)
+            self._update_brain()
+            self._status(f"Beat Brain learned from {n} beats in your library")
+        run_task(job, done, self._err, lambda t, f: self._progress(t, f))
+
+    def forget(self):
+        if QMessageBox.question(self, "Beat Brain", "Forget everything the Beat Brain learned? This can't be undone.") \
+                == QMessageBox.Yes:
+            self.brain.forget()
+            self._update_brain()

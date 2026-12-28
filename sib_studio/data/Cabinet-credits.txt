@@ -1,0 +1,9 @@
+Cabinet IR for the Beat Maker Room amp
+Greenback.wav is 3_Wasabi_Warrior_48.wav, unmodified, from Jester's Emerald
+Pack 1.0 by Jester Dyne Productions / Bastian Karschewski (2022).
+Marshall 1960AX cabinet with Celestion Greenback G12M 25W speakers.
+Source: https://www.jester-dyne-productions.com/emerald-ir-pack/
+CC0 1.0 public domain dedication, as stated in the pack's handbook.
+https://creativecommons.org/publicdomain/zero/1.0/
+Source ZIP SHA256 a5b3eeea4816bf94d85182341877b42876dfa0cd6c2c570cf6761933b0c79d70
+WAV SHA256 26724625ecfd357991daa5deec96a965a8f75678757315f0f63b2e329a40971e

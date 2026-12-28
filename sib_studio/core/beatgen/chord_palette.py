@@ -1,0 +1,229 @@
+"""Color a new progression or read an explicit, one-chord-per-bar chart."""
+from __future__ import annotations
+
+from functools import lru_cache
+import random
+import re
+
+from . import theory
+
+
+_CHART = re.compile(r"\b(?:chords?|(?:chord )?progression)\s*[:=]\s*", re.I)
+_LETTER = re.compile(r"([A-Ga-g])([#b]?)([a-zA-Z0-9()/,+#]*)$")
+_SYMBOL = re.compile(r"[a-g][#b♯♭]?(?:(?:maj(?:or)?|min(?:or)?|mmaj|m|dim|aug|sus|add|madd)?"
+                     r"(?:\d+(?:/\d+)?(?:b5)?)?(?:\([^()]*\))*)"
+                     r"(?=$|[\s,|–—→;.!?\-])", re.I)
+_SEPARATOR = re.compile(r"[ \t,|–—→\-]+")
+_NOTES = {"c": 0, "d": 2, "e": 4, "f": 5, "g": 7, "a": 9, "b": 11}
+_COLORS = (
+    ("triad", r"triads?|simple chords|no (?:chord )?extensions?"),
+    ("6/9", r"6/9|six[ -]nine chords?"),
+    ("add9", r"add[ -]?9|added ninths?"),
+    ("sus4", r"sus[ -]?4|suspended (?:fourths?|chords?)"),
+    ("sus2", r"sus[ -]?2|suspended seconds?"),
+    ("6th", r"(?:sixth|6th) chords?"),
+    ("7th", r"(?:seventh|7th) chords?|sevenths|7ths"),
+    ("9th", r"(?:ninth|9th) chords?|ninths|9ths"),
+    ("power", r"power chords?"),
+    ("rich", r"(?:rich|lush|dreamy|soulful|jazzy|extended|colorful|colourful) "
+             r"(?:(?:piano|guitar|keyboard) )?(?:chords?|voicings?|harmony)"),
+)
+_NEGATIVE = re.compile(r"\b(?:no|without|skip|avoid|remove|don't use|do not use) (?:the |any )?$")
+
+
+def split(text, *, validate=True):
+    """Read a labelled chart. Preserve the surrounding directions and tempo."""
+    match = _CHART.search(text or "")
+    if not match:
+        return text, ()
+    pos = match.end()
+    symbols = []
+    while True:
+        sep = _SEPARATOR.match(text, pos)
+        start = sep.end() if sep else pos
+        item = _SYMBOL.match(text, start)
+        if (item and item[0].lower() == "a" and sep and "," in sep[0]
+                and re.match(r"\s+[a-z]{2,}", text[item.end():], re.I)
+                and not _SYMBOL.match(text, item.end()+1)):
+            break  # "chords: G D Em C, a clean guitar"
+        if not item:
+            # A bar line followed by an unknown symbol is an incomplete
+            # chart. Never silently drop a problem bar or a bass inversion.
+            if validate and start < len(text) and (
+                    re.match(r"[a-g][#b♭♯]?(?:[0-9/]|(?:m|maj|min)\d)", text[start:], re.I)
+                    or symbols and sep and re.search(r"[|–—→\-]", sep[0])
+                    and text[start] not in ";.!?\n,"):
+                raise ValueError("Check the chord after the separator. Use names such as F#m7, Dadd9 or Asus4.")
+            break
+        symbols.append(item[0])
+        pos = item.end()
+    if not symbols:
+        return text, ()
+    if validate and len(symbols) not in (1, 2, 4, 8):
+        raise ValueError("Give 1, 2, 4 or 8 chords, one per bar. For example: chords: Am | F | C | G")
+    return text[:match.start()]+" "+text[pos:], tuple(symbols*2 if len(symbols) == 1 else symbols)
+
+
+def _suffix(value):
+    value = re.sub(r"^M(?=[79]|$)", "maj", value).lower().replace("(", "").replace(")", "")
+    if value in ("maj", "major"):
+        return ""
+    return re.sub(r"^min(?:or)?", "m", value)
+
+
+@lru_cache(maxsize=35)
+def _labels(scale, degree):
+    """Invert the chord card labels, including modal alterations and extensions."""
+    name = theory.scale_names(0, scale)[degree]
+    labels = {}
+    for quality in theory.CHORD_QUALITIES[1:]:
+        symbol = theory.chord_symbol(0, scale, degree, quality).split(" · ")[1]
+        labels.setdefault(_suffix(symbol[len(name):]), quality)
+    return labels
+
+
+def resolve(symbols, root=None, scale=None, *, preferred="minor"):
+    """Accept a chart only if the band can play every supplied pitch in one key."""
+    steps = []
+    for symbol in symbols:
+        match = _LETTER.fullmatch(symbol.replace("♭", "b").replace("♯", "#"))
+        if not match:
+            raise ValueError(f"Check the chord {symbol}. Use a chord name such as F#m7, Dadd9 or Asus4.")
+        pc = _NOTES[match[1].lower()] + {"": 0, "#": 1, "b": -1}[match[2]]
+        steps.append((pc % 12, _suffix(match[3])))
+    # For ambiguous loops prefer the requested mode, then a tonic in the
+    # opening or closing bar. Match the whole chart before choosing a key.
+    roots = [root] if root is not None else list(dict.fromkeys([steps[0][0], steps[-1][0], *range(12)]))
+    modes = [scale] if scale else list(dict.fromkeys([preferred, "major", "minor", *theory.SCALES]))
+    matches = []
+    for key in roots:
+        for mode in modes:
+            if mode not in theory.SCALES:
+                continue
+            pitches = theory.scale_notes(key, mode)
+            if any(pc not in pitches for pc, _ in steps):
+                continue
+            degrees = [pitches.index(pc) for pc, _ in steps]
+            qualities = [_labels(mode, d).get(s) for d, (_, s) in zip(degrees, steps)]
+            if all(qualities):
+                fit = (mode in ("major", "minor", preferred), degrees[0] == 0, degrees[-1] == 0,
+                       mode == preferred, 0 in degrees)
+                matches.append((fit, (key, mode, degrees, qualities)))
+    if not matches:
+        raise ValueError("These chords need to fit one available scale. Check the chord names and key, "
+                         "or set Key to Auto. Example: chords: Am7 | Fmaj7 | Cadd9 | Gsus4")
+    return max(matches, key=lambda x: x[0])[1]
+
+
+def requests(text):
+    """A negative request also rules out the same extension on an automatic take."""
+    text = " ".join((text or "").lower().split())
+    blocked = set()
+    wanted = None
+    # Consume the whole expression: the ninth in "no added ninths" is
+    # part of the same request, not a second instruction to play ninths.
+    for match in _REQUEST.finditer(text):
+        quality = _COLORS[int(match.lastgroup[1:])][0]
+        if _NEGATIVE.search(text[:match.start()]):
+            blocked.update({"7th","9th","add9","6th","6/9"} if quality == "rich" else
+                           {"9th","add9","6/9"} if quality == "9th" else (quality,))
+        elif wanted is None or wanted == "rich":
+            wanted = quality
+    return wanted, blocked
+
+
+_REQUEST = re.compile(r"\b(?:"+"|".join(f"(?P<q{i}>{p})" for i, (_, p) in enumerate(_COLORS))+r")\b")
+
+
+def arrange(style, scale, progression, original, seed, wanted=None, blocked=(), *, automatic=True):
+    """Place color tones where they connect to the next chord.
+
+    The result is stored in chord_qualities. Replaying the take never
+    reinterprets its description or consults the current automatic choices.
+    """
+    result = list(original)
+    rng = random.Random(seed ^ 0xC043)
+    candidates = []
+    for i, degree in enumerate(progression):
+        root = theory.degree_pitch(0, scale, degree)
+        second, third, fourth, fifth, sixth = [theory.degree_pitch(0, scale, degree+j)-root
+                                               for j in range(1, 6)]
+        allowed = {"triad", "7th", "power"}
+        if fifth == 7:
+            if second == 2:
+                allowed.update(("9th", "add9", "sus2"))
+            if fourth == 5:
+                allowed.add("sus4")
+            if sixth == 9:
+                allowed.add("6th")
+                if second == 2:
+                    allowed.add("6/9")
+        if blocked:
+            allowed.difference_update(blocked)
+            if theory._quality(degree, style, 3, result[i]) in blocked:
+                result[i] = "7th" if style == "rnb" and "7th" in allowed else "triad"
+        if wanted and wanted != "rich":
+            # Chord cards can request a deliberate alteration. A general
+            # 'add9 chords' brief should never imply a flat ninth.
+            result[i] = wanted if wanted in allowed else "7th" if wanted == "9th" and "7th" in allowed else "triad"
+            continue
+        if not automatic and wanted != "rich":
+            continue
+        following = progression[(i+1) % len(progression)]
+        target = {(n-root) % 12 for n in theory.voice_chord(0, scale, following, quality="triad")}
+        # Keep a Phrygian tonic grounded. The characteristic half step
+        # belongs in the bass movement to the next chord.
+        if second == 1:
+            continue
+        # Let the fourth fall into the third when a bass note repeats.
+        # An open ninth can instead become a common tone on a new bass.
+        if following == degree and i+1 < len(progression) and "sus4" in allowed:
+            candidates.append((i, "sus4", 3.2))
+        if "add9" in allowed and (third == 4 or wanted == "rich" and style != "country"):
+            candidates.append((i, "add9", (2.6 if 2 in target else 1.) + .6*(style == "country")))
+        if "6th" in allowed and style in ("country", "rnb") and 9 in target:
+            candidates.append((i, "6th", 1.8))
+        if "6/9" in allowed and third == 4 and (style == "rnb" or wanted == "rich"):
+            candidates.append((i, "6/9", 1.5+.95*(9 in target)+.7*(2 in target)))
+    if not candidates or not wanted and rng.random() < .36:
+        return result
+    # One connection per phrase on most takes. Leave the opening call
+    # recognizable, and save another color for the response.
+    used = set()
+    limit = max(1, len(result)//(2 if wanted else 4))
+    ranked = sorted(candidates, key=lambda n: n[2]+rng.random()*2.4-.8*(n[0] == 0), reverse=True)
+    for i, quality, _ in ranked:
+        if any(abs(j-i) <= 1 for j in used):
+            continue
+        result[i] = quality
+        if quality == "sus4" and original[i+1] in ("sus2", "auto", "power"):
+            result[i+1] = "7th" if style == "rnb" and "7th" not in blocked else "triad"
+        used.add(i)
+        if len(used) == limit:
+            break
+    return result
+
+
+def substitution(plan, degree, original):
+    """Keep a general voicing request through a bridge or verse key change."""
+    design = plan.get("design") or {}
+    wanted = design.get("chord_request")
+    blocked = design.get("omit_colors")
+    if not (wanted or blocked):
+        return original
+    return arrange(plan["style"], plan["scale"], [degree], [original],
+                   plan["arrangement_seed"]+degree, wanted, blocked or (), automatic=False)[0]
+
+
+def guide_tones(plan, degree, quality, previous):
+    """Pitches to retain when reducing the chart to two bows or a partial strum."""
+    # Follow the actual preceding bar. A substitution, a masked part or a
+    # cut before the chorus can interrupt a written two-bar suspension.
+    degrees = {"sus4": (3,), "add9": (1,), "6th": (5,), "6/9": (5, 1)}.get(quality, ())
+    if previous == (degree, "sus4") and quality not in ("sus4", "sus2", "power"):
+        degrees = (2, *degrees)
+    elif plan.get("fixed_harmony") or plan["design"].get("chord_request") == quality:
+        # A named extension belongs in the performance even if the bass
+        # and melody players are both muted. The bass can carry the root.
+        degrees = {"7th": (6,), "9th": (6, 1), "sus2": (1,)}.get(quality, degrees)
+    return tuple(theory.degree_pitch(plan["root"], plan["scale"], degree+i) % 12 for i in degrees)

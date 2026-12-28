@@ -1,0 +1,3721 @@
+{
+  "idea": "90s boom bap with piano and double bass in D minor 92 bpm",
+  "style": "boombap",
+  "mood": "emotional",
+  "bpm": 92.0,
+  "root": 2,
+  "scale": "minor",
+  "swing": 0.28,
+  "seed": 268283762,
+  "length": "loop",
+  "progression": [
+    0,
+    5,
+    2,
+    6
+  ],
+  "chord_qualities": [
+    "auto",
+    "auto",
+    "auto",
+    "auto"
+  ],
+  "loop_bars": 4,
+  "drum_events": [
+    [
+      0.0,
+      "hat",
+      92
+    ],
+    [
+      0,
+      "kick",
+      118
+    ],
+    [
+      2.0347706785740827,
+      "hat",
+      70
+    ],
+    [
+      4.007854047448346,
+      "hat",
+      86
+    ],
+    [
+      4.017718879090211,
+      "snare",
+      109
+    ],
+    [
+      6.002338687457767,
+      "openhat",
+      85
+    ],
+    [
+      7,
+      "kick",
+      102
+    ],
+    [
+      7.993079251873809,
+      "hat",
+      93
+    ],
+    [
+      10,
+      "kick",
+      104
+    ],
+    [
+      10.028345575740984,
+      "hat",
+      68
+    ],
+    [
+      11.993846684120388,
+      "hat",
+      86
+    ],
+    [
+      12.01657170155864,
+      "snare",
+      115
+    ],
+    [
+      14.033116559570008,
+      "hat",
+      69
+    ],
+    [
+      15.992960362234452,
+      "hat",
+      90
+    ],
+    [
+      16,
+      "kick",
+      117
+    ],
+    [
+      18.031376212032594,
+      "hat",
+      70
+    ],
+    [
+      20.007845744849593,
+      "hat",
+      85
+    ],
+    [
+      20.017791806142753,
+      "snare",
+      110
+    ],
+    [
+      22.002026944641443,
+      "openhat",
+      85
+    ],
+    [
+      23,
+      "kick",
+      105
+    ],
+    [
+      23.991587277588202,
+      "hat",
+      93
+    ],
+    [
+      26,
+      "kick",
+      103
+    ],
+    [
+      26.031211981048003,
+      "hat",
+      71
+    ],
+    [
+      28.004220964600567,
+      "hat",
+      85
+    ],
+    [
+      28.016274675344906,
+      "snare",
+      116
+    ],
+    [
+      30.03368356847627,
+      "hat",
+      70
+    ],
+    [
+      32,
+      "kick",
+      116
+    ],
+    [
+      32.00293480938886,
+      "hat",
+      92
+    ],
+    [
+      34.034935312174845,
+      "hat",
+      70
+    ],
+    [
+      35.99763992620735,
+      "hat",
+      86
+    ],
+    [
+      36.01574777318785,
+      "snare",
+      110
+    ],
+    [
+      37.99655210865103,
+      "openhat",
+      87
+    ],
+    [
+      39,
+      "kick",
+      105
+    ],
+    [
+      39.998600504834606,
+      "hat",
+      93
+    ],
+    [
+      40.996305258722316,
+      "snare",
+      40
+    ],
+    [
+      42.03469187821142,
+      "hat",
+      71
+    ],
+    [
+      43,
+      "kick",
+      103
+    ],
+    [
+      44.008607061603854,
+      "hat",
+      86
+    ],
+    [
+      44.016299947577004,
+      "snare",
+      116
+    ],
+    [
+      46.0341028814531,
+      "hat",
+      68
+    ],
+    [
+      48,
+      "kick",
+      119
+    ],
+    [
+      48.00538047081385,
+      "hat",
+      90
+    ],
+    [
+      50.035316573319655,
+      "hat",
+      71
+    ],
+    [
+      51.99365721950582,
+      "hat",
+      84
+    ],
+    [
+      52.019052914721044,
+      "snare",
+      111
+    ],
+    [
+      53.99343822053031,
+      "openhat",
+      87
+    ],
+    [
+      55,
+      "kick",
+      102
+    ],
+    [
+      56.006469208584996,
+      "hat",
+      92
+    ],
+    [
+      58,
+      "kick",
+      102
+    ],
+    [
+      58.034365863666366,
+      "hat",
+      68
+    ],
+    [
+      59.991026997785134,
+      "hat",
+      83
+    ],
+    [
+      60.01708705771352,
+      "snare",
+      113
+    ],
+    [
+      62,
+      "snare",
+      55
+    ],
+    [
+      62.033854316068776,
+      "hat",
+      70
+    ],
+    [
+      63,
+      "snare",
+      74
+    ]
+  ],
+  "drum_events_verse": [
+    [
+      0.0,
+      "hat",
+      93
+    ],
+    [
+      0,
+      "kick",
+      119
+    ],
+    [
+      2.0367633972467662,
+      "hat",
+      71
+    ],
+    [
+      4.001403018014582,
+      "hat",
+      86
+    ],
+    [
+      4.016313509996796,
+      "snare",
+      111
+    ],
+    [
+      6.029420315333612,
+      "hat",
+      70
+    ],
+    [
+      7,
+      "kick",
+      105
+    ],
+    [
+      8.00403532747182,
+      "hat",
+      93
+    ],
+    [
+      10,
+      "kick",
+      103
+    ],
+    [
+      10.034839306209959,
+      "hat",
+      71
+    ],
+    [
+      11.996613694340274,
+      "hat",
+      83
+    ],
+    [
+      12.017539098510493,
+      "snare",
+      113
+    ],
+    [
+      14.029870295950563,
+      "hat",
+      71
+    ],
+    [
+      14.99959780885946,
+      "snare",
+      40
+    ],
+    [
+      15.991903912745368,
+      "hat",
+      92
+    ],
+    [
+      16,
+      "kick",
+      117
+    ],
+    [
+      18.033916739399867,
+      "hat",
+      71
+    ],
+    [
+      19.99304913460754,
+      "hat",
+      83
+    ],
+    [
+      20.01833812640572,
+      "snare",
+      111
+    ],
+    [
+      22.030951034191194,
+      "hat",
+      69
+    ],
+    [
+      23,
+      "kick",
+      104
+    ],
+    [
+      24.006075114314566,
+      "hat",
+      92
+    ],
+    [
+      25.008404334242343,
+      "snare",
+      41
+    ],
+    [
+      26,
+      "kick",
+      105
+    ],
+    [
+      26.034048157531185,
+      "hat",
+      71
+    ],
+    [
+      27.99168056629608,
+      "hat",
+      84
+    ],
+    [
+      28.013662552846053,
+      "snare",
+      116
+    ],
+    [
+      30.03481160401755,
+      "hat",
+      69
+    ],
+    [
+      32,
+      "kick",
+      118
+    ],
+    [
+      32.00459876410048,
+      "hat",
+      91
+    ],
+    [
+      34.02954170660027,
+      "hat",
+      70
+    ],
+    [
+      35.99501937080128,
+      "hat",
+      83
+    ],
+    [
+      36.01690259977355,
+      "snare",
+      109
+    ],
+    [
+      38.03085686469274,
+      "hat",
+      69
+    ],
+    [
+      39,
+      "kick",
+      105
+    ],
+    [
+      39.00408168173496,
+      "snare",
+      40
+    ],
+    [
+      39.998940141455776,
+      "hat",
+      93
+    ],
+    [
+      42.03560341679006,
+      "hat",
+      70
+    ],
+    [
+      43,
+      "kick",
+      105
+    ],
+    [
+      44.008716438149,
+      "hat",
+      83
+    ],
+    [
+      44.01703037254723,
+      "snare",
+      113
+    ],
+    [
+      46.03609466635607,
+      "hat",
+      70
+    ],
+    [
+      48,
+      "kick",
+      119
+    ],
+    [
+      48.008313890555584,
+      "hat",
+      91
+    ],
+    [
+      50.0313903447036,
+      "hat",
+      69
+    ],
+    [
+      51.99430301799453,
+      "hat",
+      86
+    ],
+    [
+      52.01451439050016,
+      "snare",
+      110
+    ],
+    [
+      54.03486446494513,
+      "hat",
+      71
+    ],
+    [
+      55,
+      "kick",
+      105
+    ],
+    [
+      55.99534420540273,
+      "hat",
+      93
+    ],
+    [
+      58,
+      "kick",
+      103
+    ],
+    [
+      58.027489007508116,
+      "hat",
+      70
+    ],
+    [
+      59.993236344688924,
+      "hat",
+      84
+    ],
+    [
+      60.01449939283324,
+      "snare",
+      113
+    ],
+    [
+      62.03383931595545,
+      "hat",
+      69
+    ],
+    [
+      62.995752651709736,
+      "snare",
+      43
+    ]
+  ],
+  "kick_by_bar": [
+    [
+      0,
+      7,
+      10
+    ],
+    [
+      0,
+      7,
+      10
+    ],
+    [
+      0,
+      7,
+      11
+    ],
+    [
+      0,
+      7,
+      10
+    ]
+  ],
+  "kick_by_bar_verse": [
+    [
+      0,
+      7,
+      10
+    ],
+    [
+      0,
+      7,
+      10
+    ],
+    [
+      0,
+      7,
+      11
+    ],
+    [
+      0,
+      7,
+      10
+    ]
+  ],
+  "drum_grid_bars": [
+    {
+      "kick": [
+        {
+          "on": true,
+          "vel": 118,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 102,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 104,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        }
+      ],
+      "snare": [
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 109,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 115,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        }
+      ],
+      "clap": [
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        }
+      ],
+      "hat": [
+        {
+          "on": true,
+          "vel": 92,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 70,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 93,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 68,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 69,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        }
+      ],
+      "openhat": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 85,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ],
+      "rim": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ],
+      "perc": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ]
+    },
+    {
+      "kick": [
+        {
+          "on": true,
+          "vel": 117,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 105,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 103,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        }
+      ],
+      "snare": [
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 110,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 116,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        }
+      ],
+      "clap": [
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        }
+      ],
+      "hat": [
+        {
+          "on": true,
+          "vel": 90,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 70,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 85,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 93,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 71,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 85,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 70,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        }
+      ],
+      "openhat": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 85,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ],
+      "rim": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ],
+      "perc": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ]
+    },
+    {
+      "kick": [
+        {
+          "on": true,
+          "vel": 116,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 105,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 103,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        }
+      ],
+      "snare": [
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 110,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 40,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 116,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        }
+      ],
+      "clap": [
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        }
+      ],
+      "hat": [
+        {
+          "on": true,
+          "vel": 92,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 70,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 93,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 71,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 68,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        }
+      ],
+      "openhat": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 87,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ],
+      "rim": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ],
+      "perc": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ]
+    },
+    {
+      "kick": [
+        {
+          "on": true,
+          "vel": 119,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 102,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 102,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        }
+      ],
+      "snare": [
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 111,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 113,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 112,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 55,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 74,
+          "div": 1
+        }
+      ],
+      "clap": [
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 108,
+          "div": 1
+        }
+      ],
+      "hat": [
+        {
+          "on": true,
+          "vel": 90,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 71,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 92,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 68,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 83,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 70,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 86,
+          "div": 1
+        }
+      ],
+      "openhat": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": true,
+          "vel": 87,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ],
+      "rim": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ],
+      "perc": [
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        },
+        {
+          "on": false,
+          "vel": 84,
+          "div": 1
+        }
+      ]
+    }
+  ],
+  "bass": [
+    [
+      0,
+      5.32,
+      38,
+      110,
+      null
+    ],
+    [
+      7,
+      2.28,
+      38,
+      96,
+      null
+    ],
+    [
+      10,
+      4.56,
+      38,
+      96,
+      null
+    ],
+    [
+      16,
+      5.32,
+      34,
+      110,
+      null
+    ],
+    [
+      23,
+      2.28,
+      34,
+      96,
+      null
+    ],
+    [
+      26,
+      4.56,
+      34,
+      96,
+      null
+    ],
+    [
+      32,
+      5.32,
+      29,
+      110,
+      null
+    ],
+    [
+      39,
+      3.04,
+      29,
+      96,
+      null
+    ],
+    [
+      43,
+      3.8,
+      29,
+      96,
+      null
+    ],
+    [
+      48,
+      5.32,
+      36,
+      110,
+      null
+    ],
+    [
+      55,
+      2.28,
+      36,
+      96,
+      null
+    ],
+    [
+      58,
+      4.56,
+      43,
+      96,
+      null
+    ]
+  ],
+  "bass_verse": [
+    [
+      0,
+      5.32,
+      38,
+      110,
+      null
+    ],
+    [
+      7,
+      2.28,
+      38,
+      96,
+      null
+    ],
+    [
+      10,
+      4.56,
+      38,
+      96,
+      null
+    ],
+    [
+      16,
+      5.32,
+      34,
+      110,
+      null
+    ],
+    [
+      23,
+      2.28,
+      34,
+      96,
+      null
+    ],
+    [
+      26,
+      4.56,
+      38,
+      96,
+      null
+    ],
+    [
+      32,
+      5.32,
+      29,
+      110,
+      null
+    ],
+    [
+      39,
+      3.04,
+      36,
+      96,
+      null
+    ],
+    [
+      43,
+      3.8,
+      29,
+      96,
+      null
+    ],
+    [
+      48,
+      5.32,
+      36,
+      110,
+      null
+    ],
+    [
+      55,
+      2.28,
+      36,
+      96,
+      null
+    ],
+    [
+      58,
+      4.56,
+      36,
+      96,
+      null
+    ]
+  ],
+  "chords": [
+    [
+      0.0,
+      2.0,
+      62,
+      91
+    ],
+    [
+      0.0515,
+      1.9485,
+      65,
+      85
+    ],
+    [
+      0.103,
+      1.897,
+      69,
+      85
+    ],
+    [
+      0.1546,
+      1.8454,
+      72,
+      89
+    ],
+    [
+      6.0,
+      2.0,
+      72,
+      73
+    ],
+    [
+      6.0515,
+      1.9485,
+      69,
+      67
+    ],
+    [
+      6.103,
+      1.897,
+      65,
+      67
+    ],
+    [
+      6.1546,
+      1.8454,
+      62,
+      71
+    ],
+    [
+      8.0,
+      2.0,
+      62,
+      76
+    ],
+    [
+      8.0515,
+      1.9485,
+      65,
+      70
+    ],
+    [
+      8.103,
+      1.897,
+      69,
+      70
+    ],
+    [
+      8.1546,
+      1.8454,
+      72,
+      73
+    ],
+    [
+      14.0,
+      2.0,
+      72,
+      73
+    ],
+    [
+      14.0515,
+      1.9485,
+      69,
+      67
+    ],
+    [
+      14.103,
+      1.897,
+      65,
+      67
+    ],
+    [
+      14.1546,
+      1.8454,
+      62,
+      71
+    ],
+    [
+      16.0,
+      2.0,
+      62,
+      91
+    ],
+    [
+      16.0515,
+      1.9485,
+      65,
+      85
+    ],
+    [
+      16.103,
+      1.897,
+      69,
+      85
+    ],
+    [
+      16.1546,
+      1.8454,
+      70,
+      89
+    ],
+    [
+      19.0,
+      2.0,
+      70,
+      73
+    ],
+    [
+      19.0283,
+      1.9717,
+      69,
+      67
+    ],
+    [
+      19.0567,
+      1.9433,
+      65,
+      67
+    ],
+    [
+      19.085,
+      1.915,
+      62,
+      71
+    ],
+    [
+      22.0,
+      2.0,
+      70,
+      73
+    ],
+    [
+      22.0515,
+      1.9485,
+      69,
+      67
+    ],
+    [
+      22.103,
+      1.897,
+      65,
+      67
+    ],
+    [
+      22.1546,
+      1.8454,
+      62,
+      71
+    ],
+    [
+      26.0,
+      2.0,
+      70,
+      73
+    ],
+    [
+      26.0515,
+      1.9485,
+      69,
+      67
+    ],
+    [
+      26.103,
+      1.897,
+      65,
+      67
+    ],
+    [
+      26.1546,
+      1.8454,
+      62,
+      71
+    ],
+    [
+      32.0,
+      2.0,
+      64,
+      91
+    ],
+    [
+      32.0515,
+      1.9485,
+      65,
+      85
+    ],
+    [
+      32.103,
+      1.897,
+      69,
+      85
+    ],
+    [
+      32.1546,
+      1.8454,
+      72,
+      89
+    ],
+    [
+      38.0,
+      2.0,
+      72,
+      73
+    ],
+    [
+      38.0515,
+      1.9485,
+      69,
+      67
+    ],
+    [
+      38.103,
+      1.897,
+      65,
+      67
+    ],
+    [
+      38.1546,
+      1.8454,
+      64,
+      71
+    ],
+    [
+      40.0,
+      2.0,
+      64,
+      76
+    ],
+    [
+      40.0515,
+      1.9485,
+      65,
+      70
+    ],
+    [
+      40.103,
+      1.897,
+      69,
+      70
+    ],
+    [
+      40.1546,
+      1.8454,
+      72,
+      73
+    ],
+    [
+      46.0,
+      2.0,
+      72,
+      73
+    ],
+    [
+      46.0515,
+      1.9485,
+      69,
+      67
+    ],
+    [
+      46.103,
+      1.897,
+      65,
+      67
+    ],
+    [
+      46.1546,
+      1.8454,
+      64,
+      71
+    ],
+    [
+      48.0,
+      2.0,
+      64,
+      91
+    ],
+    [
+      48.0515,
+      1.9485,
+      67,
+      85
+    ],
+    [
+      48.103,
+      1.897,
+      70,
+      85
+    ],
+    [
+      48.1546,
+      1.8454,
+      72,
+      89
+    ],
+    [
+      51.0,
+      2.0,
+      72,
+      73
+    ],
+    [
+      51.0283,
+      1.9717,
+      70,
+      67
+    ],
+    [
+      51.0567,
+      1.9433,
+      67,
+      67
+    ],
+    [
+      51.085,
+      1.915,
+      64,
+      71
+    ],
+    [
+      54.0,
+      2.0,
+      72,
+      73
+    ],
+    [
+      54.0515,
+      1.9485,
+      70,
+      67
+    ],
+    [
+      54.103,
+      1.897,
+      67,
+      67
+    ],
+    [
+      54.1546,
+      1.8454,
+      64,
+      71
+    ],
+    [
+      58.0,
+      2.0,
+      72,
+      73
+    ],
+    [
+      58.0515,
+      1.9485,
+      70,
+      67
+    ],
+    [
+      58.103,
+      1.897,
+      67,
+      67
+    ],
+    [
+      58.1546,
+      1.8454,
+      64,
+      71
+    ]
+  ],
+  "melody": [
+    [
+      0,
+      2,
+      77,
+      96
+    ],
+    [
+      2,
+      1,
+      81,
+      86
+    ],
+    [
+      3,
+      3,
+      81,
+      76
+    ],
+    [
+      6,
+      2,
+      79,
+      86
+    ],
+    [
+      12,
+      4,
+      74,
+      96
+    ],
+    [
+      16,
+      3,
+      77,
+      96
+    ],
+    [
+      19,
+      3,
+      74,
+      76
+    ],
+    [
+      22,
+      1,
+      74,
+      86
+    ],
+    [
+      23,
+      2,
+      74,
+      76
+    ],
+    [
+      32,
+      2,
+      77,
+      96
+    ],
+    [
+      34,
+      1,
+      81,
+      86
+    ],
+    [
+      35,
+      3,
+      81,
+      76
+    ],
+    [
+      38,
+      2,
+      79,
+      86
+    ],
+    [
+      44,
+      4,
+      76,
+      96
+    ],
+    [
+      48,
+      3,
+      76,
+      96
+    ],
+    [
+      51,
+      3,
+      74,
+      76
+    ],
+    [
+      54,
+      1,
+      79,
+      86
+    ],
+    [
+      55,
+      2,
+      84,
+      76
+    ]
+  ],
+  "counter": [
+    [
+      8,
+      2,
+      77,
+      78
+    ],
+    [
+      10,
+      2,
+      81,
+      78
+    ],
+    [
+      26,
+      2,
+      86,
+      78
+    ],
+    [
+      28,
+      2,
+      77,
+      78
+    ],
+    [
+      30,
+      2,
+      81,
+      78
+    ],
+    [
+      40,
+      2,
+      81,
+      78
+    ],
+    [
+      42,
+      2,
+      84,
+      78
+    ],
+    [
+      58,
+      2,
+      88,
+      78
+    ],
+    [
+      60,
+      2,
+      79,
+      78
+    ],
+    [
+      62,
+      2,
+      82,
+      78
+    ]
+  ],
+  "sounds": {
+    "drums": "kit:boombap",
+    "bass": "live:upright",
+    "melody": "live:grand",
+    "chords": "live:clean",
+    "counter": "live:flute"
+  },
+  "gains": {
+    "drums": 1.0,
+    "bass": 1.0,
+    "chords": 1.0,
+    "melody": 1.0,
+    "counter": 1.0
+  },
+  "reference": null,
+  "palette": "session",
+  "lofi": false,
+  "distort808": false,
+  "vocal_pocket": true,
+  "energy": 1.0,
+  "humanize": 0.2,
+  "glide": 0.3,
+  "bass_drive": 0.35,
+  "chord_rhythm": "stabs",
+  "transitions": {
+    "hook_drop_beats": 0.5,
+    "bridge_tape_stop": false,
+    "intro_sweep": true
+  },
+  "custom_sections": null,
+  "kit_variant": 1,
+  "melody_rhythms": [
+    "x.xx..x.....x...",
+    "x..x..xx........",
+    "x.xx..x.....x...",
+    "x..x..xx........"
+  ],
+  "melody_steps": [
+    2,
+    0,
+    -1,
+    -3,
+    2,
+    -2,
+    0,
+    0,
+    2,
+    2,
+    0,
+    -1,
+    -2,
+    0,
+    -1,
+    3,
+    3
+  ],
+  "title": "Brownstone",
+  "take": "Hook"
+}

@@ -1,0 +1,1137 @@
+"""Develop a take into a song, using the same score for playback, the editor and MIDI."""
+from __future__ import annotations
+
+from collections import Counter
+import random
+from dataclasses import dataclass, replace
+from . import singing, chord_palette
+
+from . import phrases, theory as T, production, rhythm, genres, rap, guitar, fretboard, voices, interplay, drums
+
+from . import reinterpret, country, balance, flow, songcraft, after_hours, beat_switch, motif, sub_bass, hi_hats
+
+BAND = {"chords", "drums", "bass"}
+DANCE = ("latin_trap", "afro", "jersey", "detroit", "phonk")
+
+# Build from the actual band's sections. Each order includes two vocal verses,
+# three statements of the hook and a dedicated instrumental break.
+STRUCTURES = {
+    "tease": ("Four-bar hook first", "h A H B X H"),
+    "head": ("Full hook first", "F A X H B H"),
+    "rise": ("Build into the hook", "A L F B L H X H"),
+    "middle": ("Early instrumental break", "A F X B H L H"),
+    "late": ("Solo before the final hook", "A F B H X H"),
+    "short": ("Short second verse", "F A H X b L H"),
+    "lift": ("Lift before the last hook", "A F B X H L H"),
+    "answer": ("Hook and short reply", "F A L h B X H"),
+}
+
+INTRO_LENGTHS = {None: "As arranged", 0: "No intro", 1: "One-bar pickup",
+                 2: "2 bars", 4: "4 bars", 8: "8 bars"}
+
+
+def with_intro(plan, sections):
+    """Apply a saved opening to the automatic form without touching later sections."""
+    length = (plan.get("design") or {}).get("intro_length")
+    if (length is None or length not in INTRO_LENGTHS or plan.get("reference")
+            or plan.get("custom_sections") or not sections or sections[0][0] != "Intro"):
+        return sections
+    if length == 0:
+        return sections[1:]
+    role, _, level, parts = sections[0]
+    if length <= 4 and (plan.get("rap") or {}).get("intro") == "staged":
+        # The staged drum entrance is in bar five.
+        parts = parts - {"drums"}
+    return [(role, length, level, parts), *sections[1:]]
+
+
+def choose_structure(plan):
+    """Choose once, so rerolling a part cannot reorder a saved song."""
+    if plan.get("reference") or plan.get("direction")=="switch":
+        return None
+    if plan["style"]=="country":
+        choices=("rise","late","middle","head","lift","tease","rise","short")
+    elif (plan.get("direction") == "night" and plan["style"] == "rnb"
+          and plan["design"].get("night_pocket") and plan.get("density") != "original"
+          and not plan.get("rap")):
+        # At 76 BPM a full verse and lift can keep the hook waiting almost
+        # a minute. Favor a four-bar statement or a complete first chorus.
+        choices = ("head", "tease", "answer", "short", "rise", "late",
+                   "head", "tease", "middle", "lift", "answer", "short")
+    elif rap.steady(plan) or (plan.get("rap") or {}).get("lane") in ("bars","soul","bay"):
+        choices=tuple(STRUCTURES)
+    else:
+        return None
+    return random.Random(plan["seed"] ^ 0x730B).choice(choices)
+
+
+def _structure(plan, sections, lift):
+    name = (plan.get("design") or {}).get("structure")
+    if name not in STRUCTURES or plan.get("reference"):
+        return sections
+    a,b = [s for s in sections if s[0]=="Verse"]
+    hook,chorus,_ = [s for s in sections if s[0]=="Hook"]
+    bridge = next(s for s in sections if s[0]=="Bridge")
+    # Either give the second verse the full first verse count or bring the
+    # answer in a four-bar phrase earlier. Preserve room for a requested break.
+    if plan["design"].get("short_reply"):
+        b = ("Verse",max(8,b[1]-4),*b[2:])
+    parts = {"A":a, "B":b, "b":("Verse",8,*b[2:]), "X":bridge, "L":lift,
+             "F":hook, "H":chorus, "h":("Hook",4,.90,hook[3])}
+    return [sections[0],*(parts[k] for k in STRUCTURES[name][1].split()),sections[-1]]
+
+
+def auto_form(plan):
+    """Count bars in fours so that a slow jam has shorter sections than a fast rap beat."""
+    bpm = plan["bpm"]
+    verse = 8 if bpm < 93 else 12 if bpm < 128 else 16
+    singing = plan["style"] in ("rnb", "melodic_trap", "pop", "pluggnb", "lofi")
+    intro = ("Intro", 4, .34, {"chords", "melody"})
+    a = ("Verse", verse, .71, set(BAND))
+    if (plan.get("treatment") or {}).get("route") in ("haze","switch","trap","pressure","night","coast"):
+        a[3].add("melody_soft")
+    b = ("Verse", verse, .79, BAND | {"melody_soft"})
+    lift = ("Pre-Hook", 4, .68, {"chords", "drums", "melody_soft"})
+    hook = ("Hook", 8, 1., BAND | {"melody"})
+    chorus = ("Hook", 8, 1., BAND | {"melody", "counter"})
+    bridge = ("Bridge", 8 if bpm >= 105 else 4, .52, {"chords", "bass", "counter"})
+    outro = ("Outro", 4, .34, {"chords", "melody"})
+    d = plan.get("design")
+    if plan.get("rap"):
+        base = rap.form(plan,intro,a,b,hook,chorus,bridge,lift,outro)
+        return _structure(plan,base,lift)
+    if plan.get("playing") and plan["style"] == "country":
+        a[3].add("melody_soft")
+        if country.enabled(plan):
+            # A response in the second verse, then a band break. Save the
+            # first verse for the singer.
+            b[3].add("counter")
+            bridge[3].add("drums")
+            lift[3].add("bass")
+        if plan["playing"]["train"]:
+            return _structure(plan,[intro, a, hook, b, chorus, bridge, chorus, outro],lift)
+        return _structure(plan,[intro, a, lift, hook, b, chorus, bridge, chorus, outro],lift)
+    if d:
+        intro = ("Intro", d["intro_bars"], .34, {"chords", "melody"})
+        directed = production.structure(plan, intro, a, b, hook, chorus, bridge, lift, outro)
+        if directed:
+            if (plan.get("direction") == "night" and d.get("night_pocket") == 1
+                    and d.get("structure") in STRUCTURES):
+                # Use this band's drumless break. Keep the old verse-first
+                # order and long openings for files without a selected order.
+                intro = ("Intro", min(4, intro[1]), *intro[2:])
+                space = next(s for s in directed if s[0] == "Bridge")
+                return _structure(plan, [intro, a, hook, b, chorus, space, chorus, outro], lift)
+            return directed
+        turnaround = ("Pre-Hook", 4, .64, {"chords","melody_soft","counter"})
+        # Different routes to the same three hook statements. The section
+        # editor and fixed forms keep their own order and lengths.
+        if d["form"] == "rise":
+            return [intro, a, lift, hook, b, chorus, bridge, chorus, outro]
+        if d["form"] == "return":
+            return [intro, a, hook, b, turnaround, chorus, bridge, chorus, outro]
+        if d["form"] == "refrain":
+            return [intro, hook, a, lift, chorus, b, bridge, chorus, outro]
+        if d["form"] == "turn":
+            return [intro, a, hook, bridge, b, chorus, turnaround, chorus, outro]
+        if d["form"] == "break":
+            return [intro, hook, a, chorus, bridge, b, lift, chorus, outro]
+        if d["form"] == "answer":
+            return [hook, a, turnaround, chorus, b, bridge, chorus, outro]
+        return [intro, hook, a, chorus, b, bridge, chorus, outro]
+    if singing:
+        return [intro, a, lift, hook, b, chorus, bridge, chorus, outro]
+    return [intro, hook, a, chorus, b, bridge, chorus, outro]
+
+
+@dataclass(frozen=True)
+class Bar:
+    role: str
+    visit: int             # zero-based occurrence of this section
+    i: int                 # local bar
+    size: int
+    final_hook: bool
+    next_hook: bool
+    energy: float
+    cut: float             # end of audible pattern in this bar
+    guides: tuple[int, ...] = ()  # pitch classes to keep in a reduced voicing
+
+    @property
+    def last(self):
+        return self.i == self.size - 1
+
+    @property
+    def phrase(self):
+        return self.i // 4
+
+
+def _split(events, size, *, exact=False, downbeats=False):
+    result = [[] for _ in range(size)]
+    for step, *args in sorted(events, key=lambda e: e[0]):
+        if downbeats and step % 16 > 15.94:
+            # A slightly early first hat still belongs to the next bar.
+            # Don't strand it in a preceding fill, break or different loop.
+            step = round(step)
+        b, s = divmod(step, 16)
+        if 0 <= b < size:
+            result[int(b)].append((s if exact else round(s, 5), *args))
+    return result
+
+
+def _velocity(v, gain):
+    return max(1, min(127, round(v*gain)))
+
+
+def _harmony(plan, bar, src):
+    # Keep explicit progressions and the user's edits harmonically authoritative.
+    prog = plan["progression"]
+    original = prog[src % len(prog)]
+    if plan.get("fixed_harmony") or "chords" in plan.get("edited_parts", ()):
+        return original
+    if (plan.get("sketch") or {}).get("follow"):
+        return reinterpret.harmony(plan,bar,original)
+    if country.enabled(plan) and songcraft.active(plan):
+        variation = country.harmony(plan, bar)
+        if variation is not None:
+            return variation
+    if beat_switch.supported(plan) and songcraft.active(plan):
+        variation = beat_switch.harmony(plan, bar)
+        if variation is not None:
+            return variation
+    minor = plan["scale"] not in ("major",)
+    if rap.steady(plan):
+        if bar.role=="Bridge" and plan["scale"] in ("minor","major"):
+            return (5,5,3,4)[bar.i%4]
+        if bar.role=="Outro" and bar.last:
+            return 0
+        return original
+    if bar.role == "Bridge":
+        if plan.get("design"):
+            route = plan["design"]["bridge"]
+            if bar.size > 4 and bar.i < bar.size - 4:
+                return route[(bar.i//2+1)%3]
+            return route[(bar.i-bar.size)%4]
+        path = (5, 3, 2, 6, 5, 3, 3, 4) if minor else (5, 2, 3, 0, 1, 3, 4, 4)
+        if prog[0] == path[0]:
+            path = (3, 0, 5, 6, 1, 3, 4, 4)
+        return path[(bar.i - bar.size) % 8] if bar.size >= 8 else (3, 5, 6, 4)[bar.i % 4]
+    if bar.role == "Pre-Hook":
+        return ((3, 5, 6, 4) if minor else (1, 2, 3, 4))[bar.i % 4]
+    if bar.role == "Verse" and bar.phrase % 3 == 1:
+        # Sustain a harmony across the bar line to make room for the vocal.
+        return prog[(src - src%2) % len(prog)]
+    if bar.role == "Outro":
+        if bar.last:
+            return 0
+        if bar.i == bar.size-2:
+            return 4
+    return original
+
+
+def _substitution(plan, degree):
+    """Share the arranger's actual extension with the visible chord chart."""
+    quality = "auto"
+    if rap.steady(plan):
+        quality = "triad"
+    elif (plan.get("design") or {}).get("chord_spacing") == 1:
+        # A substitution has no user-written extension. Guard automatic
+        # ninths here just as on the source chart.
+        quality = songcraft.chord_colors(plan["style"], plan["scale"], [degree], ["auto"])[0]
+    return chord_palette.substitution(plan, degree, quality)
+
+
+def chord_names(plan, sections, start, count):
+    """Chord chart for a window of the song, including section substitutions."""
+    if not plan.get("writing") or "chords" in plan.get("edited_parts", ()):
+        return ()
+    progression = plan["progression"]
+    qualities = plan.get("chord_qualities") or ["auto"]
+    visits = Counter()
+    offset = 0
+    result = []
+    hooks = sum(s[0] == "Hook" for s in sections)
+    for index, (role, size, energy, parts) in enumerate(sections):
+        visit = visits[role]
+        visits[role] += 1
+        final = role == "Hook" and visit == hooks-1 and hooks > 1
+        next_hook = index+1 < len(sections) and sections[index+1][0] == "Hook"
+        for i in range(max(0, start-offset), min(size, start+count-offset)):
+            if not set(parts).difference({"drums", "fx"}):
+                result.append("N.C.")
+                continue
+            bar = Bar(role, visit, i, size, final, next_hook, energy, 16)
+            src = (i + (4 if role == "Loop B" else 0)) % plan["loop_bars"]
+            degree = _harmony(plan, bar, src)
+            quality = qualities[src % len(qualities)]
+            if degree != progression[src % len(progression)]:
+                quality = _substitution(plan, degree)
+            symbol = T.chord_symbol(plan["root"], plan["scale"], degree, quality, plan["style"])
+            result.append(symbol.partition(" · ")[2])
+        offset += size
+        if offset >= start+count:
+            break
+    return tuple(result)
+
+
+def _voicing(plan, degree, original, previous):
+    raw = T.voice_chord(plan["root"], plan["scale"], degree, style=plan["style"],
+                        quality=_substitution(plan, degree))
+    notes = T.voice_lead(previous, raw)
+    if original:
+        center = sum(n[2] for n in original)/len(original)
+        shift = round((center - sum(notes)/len(notes))/12)*12
+        notes = [min(115, max(12, m+shift)) for m in notes]
+    return notes
+
+
+def _comp(plan, bar, source, keys, reharmonize, degree):
+    """Alternate sustained shells, picked chord tones and the take's original comping."""
+    if not source or not keys:
+        return []
+    if "chords" in plan.get("edited_parts", ()) and (plan.get("design") or {}).get("version") == 2:
+        return source
+    if guitar.active(plan,"chords") and plan["guitar"]["mode"]=="written" and not reharmonize:
+        return source
+    role, i = bar.role, bar.i
+    if plan.get("playing") and "chords" not in plan.get("edited_parts", ()):
+        if plan.get("rap") and plan["playing"]["comp"]:
+            strokes = rap.accompany(plan,bar,degree,keys)
+        else:
+            strokes = genres.accompany(plan, bar, degree, keys)
+        if strokes is not None:
+            return strokes
+    gain = .84 if bar.energy < .6 else 1.
+    dance = plan["style"] in DANCE
+    if role == "Intro":
+        mode = "pick" if i in (0,2) else "hold"
+    elif role == "Outro":
+        mode = "end" if bar.last else "pick" if i % 2 else "hold"
+    elif role == "Bridge":
+        mode = "hold" if i < bar.size/2 else "rise"
+    elif role == "Pre-Hook":
+        mode = "rise" if i >= bar.size//2 else "hold"
+    elif role == "Verse":
+        # Give a line to the rhythm section late in each eight-bar phrase.
+        if i % 8 == 6 and not bar.last:
+            return []
+        modes = ("hold", "off", "original", "pick") if not bar.visit else ("pick", "hold", "off", "original")
+        mode = modes[bar.phrase % 4]
+        if dance and mode == "hold":
+            mode = "off"
+        if i % 4 == 3:
+            mode = "pick" if mode == "off" else "off"
+        gain = .89
+    elif role == "Hook" and bar.final_hook and bar.phrase:
+        mode = "rise" if i%2 == 0 else "off"
+    elif role == "Hook" and bar.visit and bar.phrase:
+        mode = "off" if i%2 == 0 else "hold"
+    else:
+        mode = "original"
+    design = plan.get("design")
+    if design:
+        if role == "Intro":
+            mode = design["intro"] if i % 4 in (0,2) else ("hold" if i%4==3 else "pick")
+        elif role == "Verse" and i%4 != 3:
+            mode = design["verse"][(bar.phrase + 2*bar.visit)%4]
+        elif role == "Bridge" and i >= bar.size//2:
+            mode = design["bridge_motion"]
+        elif role == "Hook" and bar.visit and bar.phrase and i%2==0:
+            mode = design["refrain"]
+        elif role == "Outro" and not bar.last:
+            mode = design["ending"] if i%2==0 else "hold"
+    route = (plan.get("treatment") or {}).get("route")
+    if (route and role in ("Verse","Intro","Bridge","Pre-Hook") and mode!="end"
+            and "chords" not in plan.get("edited_parts",())):
+        if route in ("night","haze","story") and (i%4!=3 or not bar.visit):
+            mode = "hold"
+        elif route=="coast" and role=="Verse":
+            mode = "off" if (i+bar.visit)%2==0 else "hold"
+        elif route in ("switch","pressure","trap") and role=="Verse":
+            if i%4==3 and not bar.visit:
+                return []
+            mode = "hold" if not bar.visit else "off"
+    feel = flow.mode(plan)
+    if feel and role == "Verse":
+        # Open the voicing under the second vocal line. Change the right
+        # hand rhythm when the same bass cycle returns eight bars later.
+        if feel == "push" and i % 4 == 1:
+            mode = "off" if i < 8 else "pick"
+        elif feel == "float" and i % 8 == 5:
+            mode = "pick"
+        elif feel == "late" and i % 4 == 1:
+            mode = "pick" if bar.visit else "rise"
+        elif feel == "swing" and i % 4 == 2:
+            mode = "off" if i < 8 else "hold"
+    if mode == "original" and not reharmonize:
+        return source
+    if "chords" in plan.get("edited_parts", ()):
+        return source
+    if mode == "pick":
+        pattern = ((0, 0), (6, -1), (10, 1)) if i%2==0 else ((0, 0), (3, 1), (8, -1), (14, 1))
+        if role == "Intro" and not i:
+            pattern = ((0,0),(3,1),(6,-1),(12,1))
+        if design:
+            order = (0,1,-1,1) if (i+bar.visit)%2 else (0,-1,1,-1)
+            pattern = tuple(zip(design["pulse"], order))
+        notes = [(s, min(6 if not s else 3.75, 16-s), keys[min(k, len(keys)-1)], 86 if not s else 74)
+                 for s,k in pattern]
+        if design and design.get("chord_spacing") == 1 and songcraft.active(plan):
+            # A picked seventh can ring through the following root. Lift
+            # only that finger; the rest of the pattern can overlap freely.
+            swing = drums.swing_for(plan)
+            for j, ((s, d, m, v), (u, _, key, _)) in enumerate(zip(notes, notes[1:])):
+                if abs(m-key) in (1, 13):
+                    gap = drums.apply_swing(u, swing) - drums.apply_swing(s, swing)
+                    notes[j] = (s, min(d, max(.45, gap-.14)), m, v)
+    else:
+        if mode == "off":
+            hits = ((0, 3.4), (6, 2.5), (11, 2.3)) if dance else ((0, 5.5), (7, 2.65), (12, 2.7))
+            if design:
+                pulse = design["pulse"]
+                hits = [(t, min(4.2, (end-t)*.74)) for t,end in zip(pulse,pulse[1:]+[16])]
+        elif mode == "rise":
+            hits = ((0, 5.8), (6, 3.6), (10, 1.8), (12, 3.2))
+        else:
+            hits = ((0, 10 if mode == "end" else 14.75),)
+        if role == "Verse" and mode == "hold" and i % 2 == 0:
+            keys = [keys[0], keys[-1]]
+        elif len(keys) >= 3:
+            keys = songcraft.held_voicing(plan, keys)
+        notes = []
+        for j, (t, d) in enumerate(hits):
+            for k, key in enumerate(keys):
+                offset = round(k * .085 * plan.get("humanize", .2), 3)
+                v = 80 + j*2 if mode == "rise" else 80 - (6 if j else 0)
+                notes.append((t+offset, d-offset, key, v))
+    notes = T.play_chords(notes, plan["sounds"]["chords"], plan.get("humanize",.2), plan["bpm"])
+    return [(s,d,m,_velocity(v,gain)) for s,d,m,v in notes]
+
+
+def _rhythm(plan, bar, hits, bass, degree, changed, drums_on, bass_on):
+    """Keep the low end locked. Change orchestration in four-bar groups and write pickups."""
+    i, role, style = bar.i, bar.role, plan["style"]
+    cutoff = bar.cut
+    if role == "Verse" and bar.size >= 4 and bar.visit and i < 1:
+        bass_on = False
+    if role == "Hook" and bar.visit and not bar.final_hook and i == 0 and any(n[1]=="kick" and n[0]>=4 for n in hits):
+        # One beat of the hook in the clear before the kit answers.
+        hits = [n for n in hits if n[0] >= 4]
+    if role == "Verse" and i%8 == 7 and not bar.last:
+        cutoff = min(cutoff, 12)
+    if role == "Hook" and bar.last and not bar.final_hook:
+        cutoff = min(cutoff, 14)
+    kit = []
+    for s, voice, vel in hits if drums_on else ():
+        if s >= cutoff:
+            continue
+        if role == "Verse":
+            if i < 4 and voice in ("openhat", "perc", "crash"):
+                continue
+            if i < 4 and voice in ("hat", "shaker") and (abs(s-round(s)) > .13 or (bar.visit and round(s)%4)):
+                continue
+            if bar.visit and i < 1 and bar.size>=4 and voice == "kick":
+                continue
+            if bar.visit and i < 4 and voice in ("snare", "clap"):
+                voice = "rim"
+            if voice in ("hat", "shaker", "perc"):
+                vel = _velocity(vel, (.76,.9,1.04,.88)[bar.phrase%4])
+        elif role == "Pre-Hook":
+            if voice not in ("rim","hat","shaker","snare","clap") or (i < 2 and voice != "hat"):
+                continue
+            vel = _velocity(vel, .45+.45*i/bar.size)
+        elif role == "Hook" and bar.final_hook and i >= 4 and voice in ("hat","clap"):
+            vel = _velocity(vel, 1.09)
+        kit.append((s,voice,vel))
+    if role == "Hook" and not i and drums_on:
+        kit.append((0,"crash",97 if bar.final_hook else 79))
+    edited = "drums" in plan.get("edited_parts", ())
+    # On the second verse break up the original kick pattern. The bass
+    # follows the pickup into the next bar by a single scale step.
+    pickup = None
+    if (drums_on and bass_on and bass and not edited and "bass" not in plan.get("edited_parts", ())
+            and role == "Verse" and bar.visit and i%4 == 1 and not bar.last):
+        pickup = plan.get("design", {}).get("pickup", 13 if style in DANCE else 14)
+        kit = [n for n in kit if n[1]!="kick" or n[0]<pickup-2]
+        kit.append((pickup,"kick",94))
+    if drums_on and not edited and role=="Hook" and bar.final_hook:
+        # Open up the top end on the last return. Keep the backbeat clear.
+        for t in ((3,6,10,14) if style in DANCE else (2,6,10,14)):
+            if t < cutoff and not any(v == "shaker" and abs(s-t)<.3 for s,v,_ in kit):
+                kit.append((t,"shaker",62 if t%8==2 else 81))
+    if drums_on and not edited and cutoff >= 3 and (bar.last or (i%4==3 and role in ("Verse", "Hook"))):
+        # Reserve the final beat for a figure. Backbeats and kick anchors survive.
+        fast = style in ("drill","trap","melodic_trap","rage")
+        fill = (bar.visit + bar.phrase + plan.get("arrangement_seed",0) + int(bar.last)) % 3
+        if bar.last and (role == "Hook" or (not bar.next_hook and role == "Verse")):
+            fill = 0
+        start = max(0, cutoff - 4)
+        kit = [n for n in kit if n[0] < start or n[1]=="kick"
+               or (n[1] in ("snare","clap") and abs(n[0]-round(n[0]/4)*4)<.1)]
+        if fill or bar.next_hook:
+            if fast and fill != 2:
+                figure = [(k*2/3,"hat",48+8*k) for k in range(6)]
+            elif style in DANCE:
+                figure = [(0,"perc",85),(1.5,"rim",67),(3,"perc",96)]
+            else:
+                figure = [(1,"rim",57),(2,"snare",68),(3,"snare",86)] if fill==1 else [
+                    (0,"openhat",72), (2,"rim",75)]
+            for s, v, vel in figure:
+                if not any(abs(t-start-s)<.4 and part in (v,"snare","clap") for t,part,_ in kit):
+                    kit.append((round(start+s,4),v,vel))
+    kicks = {s for s,v,_ in kit if v == "kick"}
+    low = []
+    for t,d,m,v,g in bass if bass_on else ():
+        if t >= cutoff or t == pickup or (drums_on and t not in kicks):
+            continue
+        if role == "Verse" and bar.phrase == 1 and t > 0 and t < 8:
+            continue
+        if changed:
+            root = T.degree_pitch(plan["root"], plan["scale"], degree, 1)
+            m = 29+(root-29)%12
+            g = None
+        if role == "Bridge":
+            if low:
+                continue
+            t, d, g = 0, 10, None
+        if role == "Verse" and g is None:
+            d *= (.8, 1., .9, .82)[bar.phrase%4]
+        low.append((t,min((pickup or cutoff)-t,d),m,_velocity(v,.84 if role=="Bridge" else 1.),g))
+    if pickup:
+        nxt = (i+1) % plan["loop_bars"]
+        dest = _harmony(plan, bar, nxt)
+        approach = T.degree_pitch(plan["root"], plan["scale"], dest+(1 if bar.phrase%2 else -1), 1)
+        low.append((pickup, 1.44, 29+(approach-29)%12, 88, None))
+    # A snare and clap converted to a rim can now coincide.
+    unique = {}
+    for s,voice,v in kit:
+        k = (round(s*4),voice)
+        if k not in unique or unique[k][2] < v:
+            unique[k] = s,voice,v
+    return sorted(unique.values()), low
+
+
+def _refrain(plan, bar, source, pitches, pcs):
+    """Keep the band's original rhythm. Develop the answer on returns."""
+    i = bar.i
+    if not i or not bar.visit and i<plan["loop_bars"]:
+        return source
+    if (plan["design"].get("country_roll") == 1 and plan["sounds"]["melody"] == "live:banjo"
+            and songcraft.active(plan)):
+        return country.roll_return(bar, source)
+    if bar.final_hook and bar.last:
+        # Reuse the written pickup; let the last tone lean into the outro.
+        target = plan["melody"][0][2]
+        goal = phrases.nearest(target, pcs, 60, 81)
+        start = source[-1][0] if len(source)>1 else source[0][0]
+        if start>9 or len(source)==1:
+            return [(source[0][0],max(.25,12-source[0][0]),goal,93)]
+        return [*source[:-1], (start,round(13.5-start,3),goal,96)]
+    if bar.visit and not bar.final_hook and i==3:
+        # An earlier breath in the second refrain. Preserve its first attack.
+        return source[:1]
+    if i%4 not in (1,3) or i<4 and not bar.final_hook:
+        return source
+    if len(source)==1 and len(pcs)>1:
+        s,d,m,v = source[0]
+        return [(s,d,phrases.nearest(m,pcs-{m%12},48,93),v)]
+    if bar.final_hook and i==3:
+        return source[-1:] if len(source)>1 else []
+    # Sequence a short answer by one third while retaining its accents.
+    shift = -2 if source[0][2]>=73 else 2
+    goals = [pitches[min(len(pitches)-1,max(0,pitches.index(n)+shift))]
+             if n in pitches else n for _,_,n,_ in source]
+    steps = [s for s,*_ in source]
+    line = phrases._voice(goals, steps, pcs, pitches, source[0][2], sung=True)
+    if i % 4 == 1 and plan["design"].get("version") == 2 and interplay.supported(plan):
+        earlier = (i-1) % plan["loop_bars"]
+        call = [m for t, _, m, _ in plan["melody"] if t//16 == earlier]
+        if call:
+            line = phrases.shape_answer(call, line, pcs)
+    return [(s,d,m,v) for (s,d,_,v),m in zip(source,line)]
+
+
+def _line(plan, bar, source, pitches, pcs, part):
+    """Recall a hook, then vary its ending. Verses invert the short opening cell."""
+    if not source:
+        return []
+    role, i = bar.role, bar.i
+    reply = part == "counter"
+    if reinterpret.active(plan) and not reply and part not in plan.get("edited_parts",()):
+        return reinterpret.line(plan,bar,source,pcs)
+    if plan.get("sketch") and not reply and part in plan.get("edited_parts", ()):
+        if plan["sketch"].get("instrument"):
+            if "Verse" == role:
+                return [(s,d,m,_velocity(v,.69)) for s,d,m,v in source] if i%4 >= 2 else []
+            if role=="Outro" and bar.last and source[0][0]==0:
+                # Let the last downbeat ring instead of ending on a pickup
+                # into a phrase that will no longer follow.
+                _,d,m,v = source[0]
+                return [(0,max(d,11.8),m,_velocity(v,.82))]
+            gain = .81 if role in ("Intro","Outro","Pre-Hook") else 1.
+            return [(s,d,m,_velocity(v,gain)) for s,d,m,v in source]
+        if role=="Verse":
+            return source[:2] if i%4==3 else []
+        if role in ("Intro","Outro","Pre-Hook"):
+            return [(s,d,m,_velocity(v,.79)) for s,d,m,v in source] if i%2==0 else []
+        return source
+    if part in plan.get("edited_parts", ()) and (
+            reply or role=="Hook" or (plan.get("design") or {}).get("piano_roll") == 1):
+        return source
+    if role in ("Loop", "Loop A", "Loop B"):
+        return source
+    phrased = (not reply and (plan.get("design") or {}).get("phrasing")==2
+               and part not in plan.get("edited_parts", ()))
+    if phrased and role=="Hook":
+        return _refrain(plan,bar,source,pitches,pcs)
+    if phrased and role=="Verse":
+        if flow.mode(plan):
+            return flow.verse_line(plan, bar, source, pcs)
+        # Let the vocal line finish before quoting the actual hook. Keep
+        # the answer in the same place when the harmony changes underneath.
+        if i%4!=3 and not (bar.visit and i%8==6):
+            return []
+        excerpt = source[:2 if not bar.visit or i%2==0 else 3]
+        return [(s,d,phrases.nearest(m,pcs,55,81),_velocity(v,.77)) for s,d,m,v in excerpt]
+    if (plan["style"]=="country" and plan["sounds"].get(part)=="live:banjo"
+            and part=="melody" and part not in plan.get("edited_parts",())):
+        if role=="Hook" and (not i or not bar.visit or i%4!=3):
+            return source
+        if role=="Verse":
+            if i%4!=(2 if bar.visit else 3):
+                return []
+            return [(s,d,m,_velocity(v,.82)) for s,d,m,v in source if 4<=s<14]
+    if rap.steady(plan) and not reply and part not in plan.get("edited_parts", ()):
+        # The fingerpicked figure is the verse riff. Let the hook guitar
+        # answer only at line endings until the full refrain comes back.
+        if role=="Hook":
+            if bar.visit==1 and not bar.final_hook and i==3:
+                return source[:1]
+            if bar.final_hook and i%8==7:
+                return [(0, min(12,bar.cut), phrases.nearest(source[0][2],pcs,65,79), 90)]
+            return source
+        if role=="Verse":
+            if i%4!=3 and not (bar.visit and i%8==6):
+                return []
+        elif role=="Intro" and bar.size>1 and i < bar.size-2:
+            return []
+        elif role=="Outro" and bar.last:
+            return [(0, 9., phrases.nearest(source[0][2],{plan["root"]},62,78), 70)]
+        elif (role=="Outro" and i>=2) or (role=="Pre-Hook" and i<2):
+            return []
+        return [(s,d,m,_velocity(v,.77 if role=="Verse" else .84)) for s,d,m,v in source]
+    if reply and role not in ("Bridge","Pre-Hook"):
+        if role == "Outro" and i != 1:
+            return []
+        if role == "Hook" and not bar.final_hook and i % 4 == 1 and i < 4:
+            return []
+        return source
+    head = [n[2] for n in source]
+    center = head[0]
+    def tone(m, shift=0):
+        j = min(range(len(pitches)), key=lambda k: abs(pitches[k]-m))
+        return pitches[min(len(pitches)-1,max(0,j+shift))]
+    def accent(m):
+        return phrases.nearest(m, pcs, 24, 108)
+    def melody(steps, lengths, notes, v):
+        result = []
+        for j,(t,d,m) in enumerate(zip(steps,lengths,notes)):
+            key = accent(m)
+            if result and key==result[-1][2] and len(pcs)>1:
+                choices = pcs - {key%12}
+                key = phrases.nearest(key+(1 if m>=notes[j-1] else -1),choices,24,108)
+            result.append((t,d,key,v-j*5))
+        return result
+    treatment = plan.get("treatment")
+    if treatment and part=="melody" and part not in plan.get("edited_parts",()):
+        route = treatment["route"]
+        if role=="Intro" and route in ("haze","switch","pressure","trap"):
+            if bar.last:
+                return [(s,min(d,11.5-s),m,_velocity(v,.8)) for s,d,m,v in source if s<11]
+            return [(s,d,m,_velocity(v,.91)) for s,d,m,v in source]
+        if role=="Verse" and route!="story":
+            if not bar.visit:
+                if i%2 or (i%8==6 and route!="coast"):
+                    return []
+                count = 1 if route=="night" else 3 if route in ("pressure","coast") else 2
+                return [(s,d,accent(m),_velocity(v,.8)) for s,d,m,v in source[:count]]
+            if i%4==1:
+                return [(s,d,accent(m),_velocity(v,.74)) for s,d,m,v in source[:2]]
+    if role == "Intro":
+        if i == 0:
+            return []
+        if bar.last:
+            if plan.get("design") and plan["design"]["feel"] == "laid back":
+                return melody((6,12), (4.8,2.9), [center,tone(center,-2)],78)
+            return melody((8,11,14), (2.4,2.35,1.35), [tone(center,-2),tone(center,-1),center], 77)
+        if i%2 == 0:
+            return []
+        return [(s,min(d,5),m,_velocity(v,.76)) for s,d,m,v in source[:2]]
+    if role == "Outro":
+        if bar.last:
+            final = phrases.nearest(center-3, {plan["root"]} if plan["root"] in pcs else pcs,24,108)
+            return [(0,8,final,72)]
+        if i == bar.size-2:
+            return melody((4,10), (4.8,4),[tone(center,-1),tone(center,-3)],73)
+        return [(s,d,m,_velocity(v,.76)) for s,d,m,v in source[:(3 if i==0 else 1)]]
+    if role == "Verse":
+        if i%4 != (3 if not bar.visit else 2) and (plan.get("vocal_pocket") or i%4 != 1):
+            return []
+        d = -1 if bar.phrase%2 else 1
+        return melody((3,6,10) if i%4==2 else (6,10), (2.3,3.35,3.8),
+                      [tone(center,-2),tone(center,-2+2*d),tone(center,-2-2*d)], 77)
+    if role == "Pre-Hook":
+        rise = min(i,3)-2
+        return melody((0,6,10) if i>=2 else (2,8), (4.4,3.4,2.6),
+                      [tone(center,rise),tone(center,rise+2),tone(center,rise+3)],70+5*min(i,3))
+    if role == "Bridge":
+        # Stretch and invert the lead's intervals in a new register. The second
+        # instrument takes the foreground even if the hook had very few replies.
+        distance = max(2, min(5,abs(head[0]-head[-1])))
+        start = center-(4 if i%2==0 else 1)
+        if plan.get("design"):
+            pulse = plan["design"]["pulse"]
+            dots = pulse[:3] if i%2==0 else [pulse[1], pulse[-1]]
+            lengths = [min(6.,(end-t)*.86) for t,end in zip(dots,dots[1:]+[16])]
+            return melody(dots, lengths, (start,start+distance,start+2), 88 if reply else 78)
+        return melody((0,7,10) if i%2==0 else (2,8), (5.85,2.55,4.9) if i%2==0 else (5,6),
+                      (start, start+distance, start+2), 88 if reply else 78)
+    if role != "Hook":
+        return source
+    if (not bar.visit and i < plan["loop_bars"]) or i == 0:
+        return source
+    if i==4:
+        if bar.final_hook:
+            return melody((0,3,6,10), (2.4,2.45,3.4,4.85),
+                          [center,tone(center,2),tone(center,4),tone(center,3)],104)
+        # Delay the first attack, retain the interval pattern, trade the
+        # second half of the bar with the rhythm section.
+        return [(s+2,min(d,12-s),m,v) for s,d,m,v in source[:3] if s<12]
+    if bar.last:
+        # Leave a breath for the first lyric of the next section.
+        target = tone(center, 2 if bar.final_hook else -2)
+        if bar.final_hook:
+            return melody((0,3,6), (2.35,2.4,7.4), [tone(target,2),tone(target,1),target],102)
+        return melody((0,6) if not bar.visit else (2,4,8), (4.95,4.2) if not bar.visit else (1.6,3.3,3.5),
+                      [center,target,tone(target,-2)],94)
+    if i % 4 == 3:
+        if not bar.final_hook:
+            return source[:2]
+        return melody((0,4,6,9), (3.5,1.6,2.5,3.), [center,tone(center,1),tone(center,2),tone(center,4)],99)
+    if bar.visit and i%4 == 2:
+        if not bar.final_hook:
+            return melody((2,6,9), (3.45,2.4,3.8),[center,tone(center,-2),tone(center,-1)],92)
+        # A longer top note opens the last return, followed by a pickup.
+        return melody((0,7,10,12), (6.2,2.1,1.7,2.85),
+                      [tone(center,3),tone(center,1),tone(center,-1),center],102)
+    # Retain the rhythm of the selected take and sequence its last notes.
+    direction = 1 if bar.final_hook or i%2 == 0 else -1
+    shift = direction * (3 if bar.final_hook and bar.phrase else 2)
+    notes = []
+    for j, (s,d,m,v) in enumerate(source):
+        if j or bar.phrase:
+            m = tone(m,shift)
+            if s%4==0 or d>=3 or j in (0,len(source)-1):
+                m = accent(m)
+        notes.append((s,d,m,_velocity(v,1.05 if direction>0 else .92)))
+    return notes
+
+
+def _place(notes, offset, limit):
+    return [(offset+s,round(min(d,limit-s),4),*tail) for s,d,*tail in notes if s<limit and d>0]
+
+
+def hook_start(sections, bars, with_counter):
+    """Find the first complete phrase with both players. Return a sixteenth offset."""
+    cursor = 0
+    for role, count, _, parts in sections:
+        if (role == "Hook" and count >= bars and "melody" in parts
+                and (not with_counter or "counter" in parts)):
+            return cursor
+        cursor += 16*count
+    return None
+
+
+def excerpt(score, spans):
+    """Join score windows on the sixteenth grid, retaining performance markers."""
+    result = {}
+    for part, track in score.items():
+        roles = getattr(track, "roles", None)
+        fingers = getattr(track, "fingers", None)
+        clip = singing.Score() if roles is not None else guitar.Notes() if fingers is not None else []
+        cursor = 0
+        for start, length in spans:
+            if fingers is not None:
+                clip.solos.update(int((16*b-start+cursor)//16) for b in track.solos
+                                  if start <= 16*b < start+length)
+            for t, *note in track:
+                if start <= t < start+length:
+                    onset = round(t-start+cursor, 5)
+                    clip.append((onset, *note))
+                    if roles is not None:
+                        clip.roles[onset, note[1]] = roles[t, note[1]]
+                    if fingers is not None and (t, note[1]) in fingers:
+                        clip.fingers[onset, note[1]] = fingers[t, note[1]]
+            cursor += length
+        result[part] = clip
+    return result
+
+
+def _finish_hands(plan, output, chart):
+    """Complete the drummer's part before manual hook cells take ownership."""
+    from . import backbeat, continuity
+    connect = continuity.active(plan) and "drums" not in plan.get("edited_parts", ())
+    mode = hi_hats.style(plan)
+    hand = backbeat.style(plan)
+    if not connect and mode == hand == "written":
+        return
+    bars = [[] for _ in chart]
+    for t, name, v in output["drums"]:
+        bars[int(t//16)].append((t % 16, name, v))
+    sung = [[] for _ in chart]
+    roles = getattr(output["counter"], "roles", {})
+    if roles and mode not in ("written", "off", "straight", "sparse"):
+        for t, d, m, _ in output["counter"]:
+            if roles.get((t, m)) in ("lead", "cut", "reply"):
+                for i in range(int(t//16), min(len(chart), int((t+d)//16)+1)):
+                    sung[i].append((t-16*i, t+d-16*i))
+    for i, (bar, _, _) in enumerate(chart):
+        kit = continuity.hands(plan, bar, bars[i]) if connect else bars[i]
+        bars[i] = hi_hats.play(plan, mode, bar, kit, sung[i])
+    if roles:
+        hi_hats.vocal_pickups(plan, mode, chart, bars, sung)
+    hits = []
+    for i, (bar, _, _) in enumerate(chart):
+        kit = backbeat.play(hand, bar, bars[i])
+        hits.extend((i*16+t, name, v) for t, name, v in kit)
+    output["drums"] = hits
+
+
+def _edit_hooks(plan, output, chart, tracks):
+    """Keep the drummer's other sections and re-lock bass only where kicks moved."""
+    edits = plan["rhythm"]["hook_edits"]
+    original = output["drums"]
+    output["drums"] = drums.edit_hooks(original, chart, edits)
+    if "bass" in plan.get("edited_parts", ()) or not any("kick" in row for row in edits):
+        return
+
+    def kick_bars(events):
+        bars = [{} for _ in chart]
+        for t, voice, vel in events:
+            if voice == "kick":
+                # A kick roll has one bass attack, on the first stroke.
+                bars[int(t//16)].setdefault(int(t % 16), vel)
+        return bars
+
+    old, new = kick_bars(original), kick_bars(output["drums"])
+    low = [[] for _ in chart]
+    for note in output["bass"]:
+        low[int(note[0]//16)].append(note)
+    locked = dict(plan, rhythm=dict(plan["rhythm"], bass="lock"))
+    for i, (bar, _, parts) in enumerate(chart):
+        if old[i].keys() == new[i].keys() or "bass" not in parts:
+            continue
+        src = bar.i % plan["loop_bars"]
+        following = chart[(i+1) % len(chart)][0]
+        degree = _harmony(plan, bar, src)
+        dest = _harmony(plan, following, following.i % plan["loop_bars"])
+        source = tracks["bass"][src]
+        notes = rhythm.lock_bar(locked, bar, source, new[i], degree, dest)
+        low[i] = _place(notes, i*16, bar.cut)
+    output["bass"] = [note for group in low for note in group]
+
+
+def score(plan, sections):
+    """Arrange from immutable source bars. No global RNG or new notes on each replay."""
+    from . import continuity, production_mix
+    shifts = plan.get("octaves", {})
+    if shifts:
+        plan = T.set_octaves(plan, {})
+    count = plan["loop_bars"]
+    # A committed grid can contain the original snare lag and roll timing.
+    # Don't quantize that performance a second time on its way to playback.
+    written_kit = ("drums" in plan.get("edited_parts", ()) and (plan.get("design") or {}).get("version") == 2)
+    written = (set(plan.get("edited_parts", ())) if (plan.get("design") or {}).get("piano_roll") == 1
+               else set())
+    night = after_hours.active(plan)
+    finger_bass = night and after_hours.finger_bass(plan)
+    switching = beat_switch.phrased(plan)
+    tracks = {p: _split(plan.get(p) or [], count, exact=written_kit and p.startswith("drum_events"),
+                        downbeats=(night or switching) and p.startswith("drum_events")) for p in
+              ("melody","counter","chords","bass","bass_verse","drum_events","drum_events_verse")}
+    pcs = phrases.harmony(plan["chords"],count)
+    if singing.modern(plan) and continuity.connected_voice(plan) and plan.get("counter"):
+        tracks["counter"] = _split(continuity.topline(plan, pcs), count)
+    scale = phrases.pitches(plan["root"],plan["scale"])
+    drop = max(0,round((plan.get("transitions") or {}).get("hook_drop_beats",.5)*4))
+    visits = Counter()
+    hooks = sum(s[0]=="Hook" for s in sections)
+    output = {k: [] for k in ("melody","counter","drums","bass","chords")}
+    for part in ("melody","counter","chords"):
+        if guitar.active(plan,part):
+            output[part] = guitar.Notes()
+    if singing.modern(plan):
+        output["counter"] = singing.Score()
+    guitarist = guitar.soloist(plan)
+    bridge = any(sec[0]=="Bridge" for sec in sections)
+    leave_space = singing.modern(plan) and interplay.space_take(plan)
+    frets = None
+    offset = 0
+    previous = None
+    chart = []
+    keep_colors = ((plan.get("design") or {}).get("harmony_performance") == 1
+                   and "chords" not in plan.get("edited_parts", ())
+                   and not (plan.get("reference") or plan.get("sketch") or plan.get("instrument_clip")))
+    reduced = (plan.get("design") or {}).get("reduced_band") == 1 and not plan.get("custom_sections")
+    # A hidden guide should not determine the drummer's pickups or gaps.
+    omitted = plan["design"].get("omit_parts", ()) if reduced else ()
+    band = dict(plan, melody=[]) if "melody" in omitted else plan
+    qualities = plan.get("chord_qualities") or ["auto"]
+    last_chord = None
+    bass_destinations = [] if sub_bass.low(plan) and not written_kit else None
+    for index,(role,size,energy,parts) in enumerate(sections):
+        next_hook = index+1 < len(sections) and sections[index+1][0]=="Hook"
+        visit = visits[role]
+        visits[role] += 1
+        rest = drop if next_hook and role in ("Pre-Hook","Verse","Bridge") else 0
+        for i in range(size):
+            # A held note drawn through a bar line lasts up to the next
+            # section boundary or the requested break before a hook.
+            remaining = max(0, (size-i)*16-rest)
+            cut = min(16, remaining)
+            bar = Bar(role,visit,i,size,role=="Hook" and visit==hooks-1 and hooks>1,next_hook,energy,cut)
+            src = (i+(4 if role=="Loop B" else 0)) % count
+            degree = _harmony(plan,bar,src)
+            changed = degree != plan["progression"][src%len(plan["progression"])]
+            chord = tracks["chords"][src]
+            keys = sorted({n[2] for n in chord})
+            if changed and chord:
+                keys = _voicing(plan,degree,chord,previous)
+            previous = keys
+            target = {k%12 for k in keys} or pcs[src] or set(T.scale_notes(plan["root"],plan["scale"]))
+            if keep_colors and "chords" in parts and keys and cut:
+                quality = _substitution(plan, degree) if changed else qualities[src % len(qualities)]
+                guides = chord_palette.guide_tones(plan, degree, quality, last_chord)
+                if guides:
+                    bar = replace(bar, guides=tuple(pc for pc in guides if pc in target))
+                last_chord = (degree, quality) if cut == 16 else None
+            else:
+                last_chord = None
+            chart.append((bar, target, parts))
+            if "chords" in parts:
+                if guitar.accompany(plan) and keys:
+                    notes,frets = fretboard.accompany(plan,bar,degree,keys,frets)
+                    fingers = fretboard.strings(frets)
+                    track = output["chords"]
+                    for note in _place(notes,offset,cut):
+                        track.append(note)
+                        track.fingers[note[0],note[2]] = fingers.get(note[2],note[2])
+                else:
+                    strokes = _comp(plan,bar,chord,keys,changed,degree)
+                    if (not strokes and reduced and not parts & {"drums", "bass"} and keys
+                            and "chords" not in plan.get("edited_parts", ())):
+                        # A normal verse can drop the keys for a bar while
+                        # the drums play. A solo piano carries that bar.
+                        strokes = [(0, min(12., cut), m, 62) for m in songcraft.held_voicing(plan, keys)]
+                    output["chords"].extend(_place(strokes, offset, remaining if "chords" in written else cut))
+            verse = energy < .9 and "drums" in parts
+            suffix = "_verse" if verse else ""
+            hits = tracks["drum_events"+suffix][src]
+            bass = tracks["bass"+suffix][src]
+            if plan.get("rhythm"):
+                # Resolve pickups against the actual next harmony, even across
+                # an arrangement edit, a bridge, a shortened verse or a loop seam.
+                if bar.last:
+                    dest_role, dest_size, dest_energy, _ = sections[(index+1)%len(sections)]
+                    dest_bar = Bar(dest_role,visits[dest_role],0,dest_size,False,False,dest_energy,16)
+                    dest_src = (4 if dest_role=="Loop B" else 0)%count
+                else:
+                    dest_role = role
+                    dest_bar = Bar(role,visit,i+1,size,bar.final_hook,next_hook,energy,16)
+                    dest_src = (src+1)%count
+                dest = _harmony(plan,dest_bar,dest_src)
+                if bass_destinations is not None:
+                    bass_destinations.append(dest)
+                # A drumless take still has a pulse. Give the bassist the
+                # genre's normal cues and remove the kit from the score.
+                guide = "drums" in omitted and "bass" in parts and not written_kit
+                kit,low = rhythm.play(band,bar,hits,bass,degree,dest,guide or "drums" in parts,"bass" in parts,dest_role)
+                if not (reduced and "chords" not in parts and ("drums" not in parts or role == "Intro")):
+                    kit,low = rap.thin_rhythm(band,bar,kit,low)
+                if "chords" in parts and len(low) > 1:
+                    low = songcraft.bass_approach(plan, low, target, dest)
+                kit = balance.hands(band, bar, kit)
+                if night:
+                    kit = after_hours.hands(plan, bar, kit)
+                    if finger_bass:
+                        low = after_hours.finger_line(plan, bar, low, target, dest, kit)
+                if switching:
+                    low = beat_switch.releases(plan, bar, low)
+                kit = production_mix.hands(band, bar, kit)
+                if guide:
+                    kit = []
+            else:
+                kit, low = _rhythm(plan,bar,hits,bass,degree,changed,"drums" in parts,"bass" in parts)
+            output["drums"].extend((offset+s,v,vol) for s,v,vol in kit)
+            output["bass"].extend(_place(low, offset, remaining if "bass" in written else cut))
+            lead = []
+            feature = (guitarist in parts and guitar.feature_bar(plan,bar,guitarist,bridge))
+            # On a sparse sung take, let the artist answer the opening pair
+            # for one full bar. Bring the complete refrain back at the end.
+            if (leave_space and not feature and not bar.final_hook and i == 2
+                    and role in ("Loop", "Loop A", "Hook") and "counter" in parts):
+                offset += 16
+                continue
+            if feature:
+                track = output[guitarist]
+                track.solos.add(offset//16)
+                solo = guitar.solo_line(plan,bar,target,track[-1][2] if track else None)
+            if parts & {"melody","melody_soft"}:
+                lead = _line(plan,bar,tracks["melody"][src],scale,target,"melody")
+                if (role=="Intro" and rap.automatic(plan) and not rap.steady(plan) and plan["rap"].get("intro") in ("staged","quick")
+                        and "melody" not in plan.get("edited_parts",())):
+                    strength=.88 if size==1 or i>=4 else .67
+                    lead=[(s,d,m,_velocity(v,strength)) for s,d,m,v in tracks["melody"][src]]
+                if "melody" in written and "melody_soft" in parts and "melody" not in parts:
+                    # Quote the actual performance in a vocal gap without
+                    # inventing pitches when the user changes the chords.
+                    lead = [(s,d,m,_velocity(v,.77)) for s,d,m,v in lead] if i%4 >= 2 else []
+                elif "melody_soft" in parts and role not in ("Pre-Hook","Verse") and not reinterpret.active(plan):
+                    lead = [(s,d,m,_velocity(v,.7)) for s,d,m,v in lead] if i%4>=2 else []
+                if feature and guitarist=="melody":
+                    lead = solo
+                elif feature and "melody" not in plan.get("edited_parts",()):
+                    lead = []
+                limit = remaining if "melody" in written else cut
+                if (plan.get("sketch") or {}).get("instrument") and ("melody" in plan.get("edited_parts",()) or reinterpret.active(plan)):
+                    # Respect a held note across a bar line, up to the section
+                    # boundary or its pre-hook drum break.
+                    limit = remaining
+                output["melody"].extend(_place(lead,offset,limit))
+            if "counter" in parts:
+                notes = tracks["counter"][src]
+                limit = remaining if "counter" in written else cut
+                if voices.active(plan):
+                    if singing.modern(plan):
+                        previous_voice = None
+                        if (role == "Verse" and i and output["counter"]
+                                and (plan.get("design") or {}).get("phrase_rhythm") == 1):
+                            # The same country singer continues across a bar
+                            # line, but starts fresh after a full bar's rest.
+                            t, _, m, _ = output["counter"][-1]
+                            if t >= offset-16 and output["counter"].roles.get((t, m)) == "lead":
+                                previous_voice = m
+                        vocal = singing.arrange(plan, bar, notes, target, lead, previous=previous_voice)
+                        if flow.slot(bar) or role not in songcraft.CHORUS:
+                            vocal = songcraft.vocal_approach(plan, vocal, target, degree)
+                        vocal = songcraft.behind_solo(plan, vocal, target, lead, feature, degree=degree)
+                        output["counter"].place(vocal, offset, limit)
+                    else:
+                        vocal = voices.sing(plan,bar,notes,target,lead)
+                        output["counter"].extend(_place(vocal,offset,cut))
+                    offset += 16
+                    continue
+                if ("counter" in plan.get("edited_parts", ())
+                        and (plan.get("design") or {}).get("version") == 2):
+                    # The piano roll can deliberately harmonize with a held lead.
+                    # Older files retain their original automatic gap trimming.
+                    output["counter"].extend(_place(notes, offset, limit))
+                    offset += 16
+                    continue
+                if role in ("Bridge","Pre-Hook") and "counter" not in plan.get("edited_parts", ()):
+                    notes = tracks["melody"][src] if any(plan.get("counter", ())) else []
+                replies = _line(plan,bar,notes,scale,target,"counter")
+                if (plan.get("treatment") and role in ("Hook","Loop","Loop A","Loop B")
+                        and "counter" not in plan.get("edited_parts",())):
+                    replies = replies[-1:] if i%2 else []
+                if role in ("Bridge","Pre-Hook") and lead:
+                    replies = [(12,2.9,phrases.nearest(notes[0][2],target),74)] if notes else []
+                if (role == "Hook" and i==4 and not bar.final_hook and plan.get("counter")
+                        and "counter" not in plan.get("edited_parts", ())):
+                    replies = [(12,1.7,phrases.nearest(73,target),82),
+                               (14,1.6,phrases.nearest(68,target),76)]
+                if feature and guitarist=="counter":
+                    replies = solo
+                elif (role=="Hook" and visit==1 and i>=size//2 and rap.automatic(plan)
+                      and not plan["rap"].get("low_break") and "counter" not in plan.get("edited_parts",())):
+                    replies = []
+                elif feature and "counter" not in plan.get("edited_parts",()):
+                    replies = [(13,1.6,phrases.nearest(62,target),65)] if i%2 else []
+                if rap.steady(plan) and "counter" not in plan.get("edited_parts",()) and guitarist!="counter":
+                    if feature:
+                        replies = []
+                    elif role=="Hook" and lead and plan.get("counter"):
+                        # Wait for the right-hand line to finish. Let the
+                        # answer grow from one soft pickup into a pair.
+                        replies = []
+                        if i%4==3 or (bar.final_hook and i%2):
+                            center = 55 if plan["sounds"]["counter"]=="live:cello" else 75
+                            reply = phrases.nearest(center,target)
+                            if bar.final_hook and i%4==3 and not bar.last:
+                                replies = [(12,1.8,phrases.nearest(center-4,target),66),(14,1.85,reply,71)]
+                            else:
+                                replies = [(12,3.5,reply,69)]
+                if ((plan.get("sketch") or {}).get("follow") and role=="Verse" and not lead
+                        and i%4==1 and not feature and "counter" not in plan.get("edited_parts",())):
+                    trailing=tracks["melody"][src]
+                    if trailing:
+                        center=phrases.nearest(70,target)
+                        entry=min(10,max(4,round(trailing[1][0]) if len(trailing)>1 else 6))
+                        replies=[(entry,3.1,center,74),(entry+4,1.65,phrases.nearest(center-4,target),67)]
+                if (country.enabled(plan) and not feature and "counter" not in plan.get("edited_parts",())
+                        and role in ("Verse","Hook","Pre-Hook","Loop B")):
+                    replies = country.answer(plan,bar,target,lead)
+                if (balance.active(plan) and (plan.get("sketch") or {}).get("follow")
+                        and not feature and not lead and plan.get("counter") and plan.get("melody")
+                        and "counter" not in plan.get("edited_parts", ()) and not plan.get("reference")
+                        and (role in ("Bridge", "Pre-Hook") or role == "Verse" and i%4==1)):
+                    replies = reinterpret.response(plan,bar,target)
+                for t,d,m,v in replies:
+                    if any(s<=t<s+ln for s,ln,*_ in lead):
+                        continue
+                    stop = min([s for s,*_ in lead if s>t]+[cut])
+                    if stop-t >= .5:
+                        if changed and not (feature and guitarist=="counter"):
+                            m = phrases.nearest(m,target,24,108)
+                        output["counter"].append((offset+t,min(d,stop-t),m,v))
+            offset += 16
+    if singing.modern(plan) and plan["vocal_hook"]["mode"] in ("refrain", "duet"):
+        singing.refrain.leave_space(plan, output)
+    sub_bass.requested_slides(plan, output["bass"], chart)
+    _finish_hands(plan, output, chart)
+    if (plan.get("rhythm") or {}).get("hook_edits") and not written_kit:
+        _edit_hooks(plan, output, chart, tracks)
+    songcraft.arrange(plan, output, chart)
+    interplay.arrange(plan, output, chart, voices.active(plan))
+    continuity.arrange(plan, output, chart)
+    songcraft.vocal_replies(plan, output, chart)
+    motif.arrange(plan, output, chart)
+    songcraft.accompaniment(plan, output, chart)
+    songcraft.open_hook(plan, output, chart)
+    if reduced and "chords" in omitted:
+        songcraft.exposed_line(plan, output, chart)
+    if plan.get("humanize", .2) <= 0 and songcraft.active(plan, "studio_depth"):
+        # With Humanize off the written gates are the final gates. Bound
+        # them on the swung clock here so the editor, MIDI and sampler
+        # share the same notes without running a player timing pass.
+        from . import performance
+        sw = drums.swing_for(plan)
+        for part in ("melody", "counter", "chords"):
+            if part in plan.get("edited_parts", ()) or part == "counter" and singing.modern(plan):
+                continue
+            notes = output[part]
+            if notes:
+                notes[:] = performance._releases(plan, part, notes, notes, sw, form=sections)
+    output["bass"] = sub_bass.place(plan, output["bass"], bass_destinations)
+    if shifts.get("bass") and "bass" not in plan.get("edited_parts", ()):
+        output["bass"] = T.transpose_bass(output["bass"], shifts["bass"])
+    for part in ("chords", "melody", "counter"):
+        if not shifts.get(part) or part in plan.get("edited_parts", ()):
+            continue
+        track = output[part]
+        shift = 12*shifts[part]
+        track[:] = [(t, d, T.in_register(m+shift), v) for t, d, m, v in track]
+        for name in ("roles", "fingers"):
+            if hasattr(track, name):
+                mapping = getattr(track, name)
+                setattr(track, name, {(t, T.in_register(m+shift)): value for (t, m), value in mapping.items()})
+    return output, offset//16

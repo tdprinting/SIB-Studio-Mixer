@@ -1,0 +1,522 @@
+"""Fretted rhythm and lead parts. Fingering is ephemeral and rebuilt with the score."""
+from dataclasses import dataclass
+import random
+import re
+
+import numpy as np
+
+from . import drums, guitar_solo, rap, theory
+
+SOUNDS = ("live:guitar","live:nylon","live:clean","live:jazzgtr","live:steelgtr","live:twang")
+ROLES = ("guitar","nylon","electric","jazzgtr","steelgtr","twang")
+MODES = {"auto":"Follow the song","strum":"Strum","pick":"Fingerpick","written":"As written"}
+
+
+def settings(idea, seed, chord_rhythm):
+    text=(idea or "").lower()
+    picking=re.search(r"finger[ -]?(?:pick|style)|travis picking|picked guitar",text)
+    mode="pick" if picking else "strum" if re.search(r"\bstrum",text) else "auto"
+    solo="on" if re.search(r"\b(?:guitar solo(?:s|ing)?|solo (?:electric |acoustic |nylon |jazz )?guitar|"
+                           r"(?:pedal|lap)[ -]steel solo|solo (?:pedal|lap)[ -]steel)\b",text) else "auto"
+    if re.search(r"\b(?:no|without) (?:a |any )?(?:guitar )?solos?\b",text):
+        solo="off"
+    return dict(version=3, seed=seed, mode=mode, comp=chord_rhythm in ("auto","",None),
+                solo=solo, bends=not re.search(r"\b(?:no|without) (?:pitch )?bend",text),
+                slides=not re.search(r"\b(?:no|without) slid",text),
+                feature=bool(re.search(r"\b(?:bend|slide|sliding|vibrato)",text)))
+
+
+def roles_for_band(roles, config, pinned):
+    from .session import ROLE
+    if config["mode"] in ("strum","pick") and config["solo"]!="on":
+        if len(roles)==1 and roles[0] in ROLES and "chords" not in pinned:
+            pinned["chords"]="live:"+ROLE[roles[0]]
+            return []
+        if not roles:
+            pinned.setdefault("chords","live:guitar")
+    return roles
+
+
+def active(plan, part):
+    sound = plan["sounds"].get(part)
+    return (plan.get("guitar") and (sound in SOUNDS or sound == "live:pedalsteel" and part != "chords") and
+            part not in plan.get("edited_parts",()) and part in ("chords","melody","counter"))
+
+
+def accompany(plan):
+    return active(plan,"chords") and plan["guitar"]["comp"] and plan["guitar"]["mode"]!="written"
+
+
+def change(plan, key, value):
+    if not plan.get("guitar"):
+        raise ValueError("This take has no guitar settings")
+    if key=="mode" and value in MODES:
+        if not active(plan,"chords") or not plan["guitar"]["comp"]:
+            raise ValueError("Keep the hand-written chord rhythm")
+    elif key=="solo" and value in ("off","on","auto"):
+        if not any(active(plan,p) for p in ("melody","counter")):
+            raise ValueError("No playable lead guitar")
+    elif key not in ("bends","slides") or not isinstance(value,bool):
+        raise ValueError("Unknown guitar control")
+    return dict(plan,guitar=dict(plan["guitar"],**{key:value}))
+
+
+def soloist(plan):
+    cfg=plan.get("guitar")
+    if plan.get("sketch") and "melody" in plan.get("edited_parts", ()):
+        return None
+    if cfg and cfg["solo"]!="off":
+        return next((p for p in ("melody","counter") if active(plan,p) and plan.get(p)),None)
+
+
+def sections(plan, sections):
+    """Feature the existing player in a bridge. Custom section masks always win."""
+    part=soloist(plan)
+    if not part or plan.get("custom_sections"):
+        return sections
+    items=list(sections)
+    if (plan["guitar"]["solo"]=="on" and plan["length"]=="auto_song"
+            and not any(s[0]=="Bridge" for s in items)):
+        last=max((i for i,s in enumerate(items) if s[0]=="Hook"),default=len(items)-1)
+        items.insert(last, ("Bridge",4,.66,{"chords","bass","drums",part}))
+    for i,(role,size,energy,parts) in enumerate(items):
+        if role=="Bridge":
+            items[i]=(role,size,energy,parts|{part})
+    return items
+
+
+def feature_bar(plan, bar, part, has_bridge):
+    if not part:
+        return False
+    if bar.role=="Bridge":
+        return True
+    if plan["guitar"]["solo"]!="on":
+        return False
+    return (bar.role in ("Loop","Loop B") or
+            (not has_bridge and bar.role=="Hook" and bar.final_hook and bar.i>=bar.size-4))
+
+
+class Notes(list):
+    """Score tuples stay editable. Articulations never enter the user's note data."""
+    def __init__(self):
+        super().__init__()
+        self.fingers={}
+        self.solos=set()
+
+
+def _solo_phrase(plan, bar, target, hook, previous, *, sung=False):
+    """Quote the first hook gesture and answer it in a four-bar solo."""
+    seed = plan["guitar"]["seed"]
+    rng = random.Random(seed ^ 0x52AA)
+    section = bar.i%4
+    # Leave the end of the answer for the band. Bring the motif back
+    # higher in bar three before walking home over the final chord.
+    onset = rng.choice(((0,4,6,10), (0,2,4,8), (2,4,6,10)))
+    timings = (onset, (0,4,6), onset[:3]+(8,10,12), (0,2,4,8))[section]
+    if section==2 and plan["style"]!="country":
+        timings = (0,4,6,8,12)
+    notes = [m for t,d,m,v in hook[:5]]
+    direction = next((1 if m>notes[0] else -1 for m in notes if m!=notes[0]),1)
+    scale = theory.scale_notes(plan["root"],plan["scale"])
+    # The two inner strings carry the low answer. Keep the peak in reach
+    # of the B and high E strings even when the source was written for keys.
+    home = 60+(notes[0]-60)%12
+    center = home+(0,-2,4,-1)[section]
+    candidates = [n for n in range(55,79) if n%12 in scale]
+    chord = [n for n in candidates if n%12 in target] or candidates
+    motion = ((0,direction,2*direction,direction), (1,0,-1),
+              (0,direction,2*direction,1,2,1), (1,0,-1,-2))[section]
+    first = min(chord,key=lambda n:abs(n-center)+.75*max(0,abs(n-(previous or center))-5))
+    index = candidates.index(first)
+    phrase=[]
+    for j,step in enumerate(timings):
+        if step>=bar.cut-.2:
+            break
+        last = j==len(timings)-1 or timings[j+1]>=bar.cut-.2
+        stop = min(bar.cut,(14.5,11.7,15.4,13.7)[section] if last else timings[j+1])
+        goal = candidates[max(0,min(len(candidates)-1,index+motion[j]))]
+        choices = chord if j==0 or last or step==8 else candidates
+        if sung and (stop-step-.08)*15/plan["bpm"] >= .24:
+            # Keep the call's rhythm against the held vowel. A quick
+            # semitone approach can lean on the backing; a long one must
+            # leave the chord and its vocal harmonies room to ring.
+            choices = [n for n in choices if n in chord or (n-1) % 12 not in target] or chord
+        # Prefer an adjacent string or fret to an octave leap. Land on
+        # the actual chord rather than hard-coding one pentatonic key.
+        prev = phrase[-1][2] if phrase else None
+        note = min(choices,key=lambda n:abs(n-goal)+3.8*(n==prev)
+                   +(2*max(0,abs(n-prev)-5) if prev else 0))
+        length = max(.1,stop-step-(.34 if last else .08))
+        vel = (89 if not j else 92 if last else 79 if step%4 else 84)+rng.randint(-4,4)
+        phrase.append((step,round(length,4),note,vel))
+    return phrase
+
+
+def solo_line(plan, bar, target, previous):
+    """Restate the hook, answer higher, then land on a note of the changed chord."""
+    seed=plan["guitar"]["seed"]
+    hook=plan.get("melody") or plan["counter"]
+    if guitar_solo.enabled(plan) and (player := soloist(plan)):
+        if plan["design"]["solo_phrasing"] == 2 and "solo_seed" not in plan["design"]:
+            return _solo_phrase(plan, bar, target, hook, previous, sung=True)
+        return guitar_solo.write(plan, bar, target, hook, previous, player)
+    if plan["guitar"].get("version")==3:
+        return _solo_phrase(plan,bar,target,hook,previous)
+    pcs=theory.scale_notes(plan["root"],plan["scale"])
+    scale=[n for n in range(50,89) if n%12 in pcs]
+    chord=[n for n in scale if n%12 in target] or scale
+    j=bar.i%4
+    head=[n[2] for n in hook[:5]]
+    contour=[0]
+    for a,b in zip(head,head[1:]):
+        contour.append(max(-3,min(3,round((b-a)/1.7))) or (1 if len(contour)%2 else -1))
+    contour.extend([2,-1,1,-2,1,2])
+    rng=random.Random(seed ^ 0x52AA)
+    rhythm=rng.choice(((0,3,5,6,10),(2,4,6,9,10),(0,2,4,7,10),(0,2,5,8,11)))
+    if j==1:
+        rhythm=rng.choice(((0,6,8,10),(0,4,7,8),(2,5,6,9)))
+    elif j==2:
+        rhythm=tuple(t for t in rhythm if t<10)+(10,11,12)
+    elif j==3:
+        rhythm=rng.choice(((0,3,4,7),(1,2,4,6),(0,4,6)))
+    if bar.last:
+        rhythm=tuple(t for t in rhythm if t<9)
+    center=max(61,min(74,head[0])) + (0,3,6,1)[j] + (2 if bar.i>=4 else 0)
+    if rap.steady(plan):
+        rhythm = ((0,4,6,10), (0,6,8), (0,4,6,8,12), (0,4,6))[j]
+        center = max(63,min(69,head[0]-4)) + (0,-2,3,-1)[j]
+        scale = [m for m in scale if 57<=m<=76]
+        chord = [m for m in scale if m%12 in target] or scale
+    near=previous if previous is not None else center
+    line=[]
+    rng.seed(seed+bar.i+bar.visit*117)
+    for k,t in enumerate(rhythm):
+        last=k==len(rhythm)-1
+        pool=chord if k==0 or t%4==0 or last else scale
+        delta=contour[k] * (-1 if j in (1,3) else 1)
+        aim=center if k==0 else near+delta*1.75
+        if last:
+            aim=center+(3 if j in (0,2) and not bar.last else -2)
+        def cost(m):
+            return (abs(m-aim)+.42*abs(m-center)+1.7*max(0,abs(m-near)-5)
+                    + (4 if k and m==near else 0))
+        near=min(pool,key=cost)
+        gap=(min(14.6,bar.cut-.22) if last else rhythm[k+1])-t
+        if gap<=.12:
+            break
+        vel=(93 if k==0 else 97 if last else 86 if t%4==0 else 77)+rng.randrange(-4,5)
+        line.append((t,round(gap*(.82 if last else .97),4),near,vel))
+    return line
+
+
+@dataclass(frozen=True)
+class Touch:
+    string: int
+    mode: str = "plain"
+    start: float = 0.
+    speed: float = .0
+    depth: float = .0
+    rate: float = 5.
+    noise: str = ""
+    soft: bool = False
+    balanced: bool = False
+    expressive: bool = False
+    swell: float = 0.
+
+
+def perform(plan,part,score,feel,strength):
+    """One right-hand clock. A string cannot ring through the next fret."""
+    cfg=plan["guitar"]
+    rng=random.Random(cfg["seed"] ^ {"chords":0x701,"melody":0x902,"counter":0x307}[part])
+    unit=plan["bpm"]/15
+    delta,gate,_=feel
+    sw=drums.swing_for(plan)
+    chords=part=="chords"
+    expressive=cfg.get("version")==3
+    balanced=expressive or cfg.get("version")==2
+    steady=rap.steady(plan)
+    natural = (plan.get("design") or {}).get("performance") == 2
+    electric=plan["sounds"][part] in ("live:clean","live:jazzgtr","live:twang")
+    playing=getattr(score,"solos",set())
+    fingers=getattr(score,"fingers",{})
+    prev=None
+    last_gesture=-32
+    last_bend=-32
+    solo_start=None
+    take=[]
+    for t,d,m,v,*_ in sorted(score,key=lambda n:n[0]):
+        down=round(t)
+        solo=int(t//16) in playing
+        if solo and solo_start is None:
+            solo_start=int(t//16)
+        elif not solo:
+            solo_start=None
+        if prev is None or abs(t-prev[0])>.48:
+            offset=(delta+rng.uniform(-6,6))*strength*.001*unit
+        swing=drums.apply_swing(down,sw)-down if chords else drums.apply_swing(t,sw)-t
+        s=max(0.,t+swing+offset)
+        duration=max(.05,d*(1+strength*(gate-1)))
+        sec=duration/unit
+        velocity=max(1,min(127,round(v*(1+strength*rng.uniform(-.08,.07)))))
+        string=fingers.get((t,m),m) if chords else -1
+        if not chords and part=="melody" and (plan.get("sketch") or {}).get("doubles"):
+            # A double stop uses a second string, not a retrigger of the first.
+            string = -2 if prev and prev[0]==t else -1
+        last=prev[2] if prev else m
+        gap=(t-prev[0]-prev[1])/unit if prev else 2.
+        mode,start,speed="plain",0.,0.
+        depth=0.
+        noise=""
+        soft=velocity<76 or (chords and cfg["mode"]=="pick" and down%4!=0)
+        if chords:
+            if sec<.19 and (down%4 or plan.get("rap")):
+                mode="mute"
+            if prev and abs(t-prev[0])>.8 and abs(last-m)>5 and rng.random()<.13:
+                noise="gtr_mute" if mode=="mute" else "gtr_pickrest"
+                if mode=="mute" and not electric and down%16>=10:
+                    noise="gtr_brush"
+
+        elif expressive:
+            # A slide needs a sounding source. No scooping into a phrase
+            # from an unrelated note in the previous section.
+            connected = -.03<=gap<.072 and 0<abs(m-last)<=5
+            intro = solo and (int(t//16)-solo_start)%4==0
+            detail = cfg["feature"] and (natural or not steady) and not solo
+            if natural and not solo:
+                # Keep the same pickup for the response, with a lighter
+                # attack on the changing finger. A long rest gets a new pick.
+                soft = connected or velocity < 68
+                if connected:
+                    velocity = max(1, round(.89*velocity))
+                elif sec >= .28 and velocity >= 75:
+                    velocity = max(1, round(.95*velocity))
+            answer = natural and not solo and connected and abs(m-last) >= 2
+            room = t-last_gesture >= (11 if solo else 28)
+            if (room and connected and cfg["slides"] and sec>.14 and
+                    ((intro and 2<=t%16<=6) or (detail and rng.random()<.2)
+                     or (answer and t-last_gesture >= 48))):
+                mode,soft="slide",True
+                start=float(last-m)
+                speed=min(sec*.46,.026+.011*abs(start))
+            elif (room and cfg["bends"] and sec>.36 and m>=56 and t-last_bend>=24
+                    and ((solo and t%16>=8) or (detail and rng.random()<.17))):
+                mode="bend"
+                last_bend=t
+                start=-2. if electric and last==m-2 else -1.
+                speed=min(sec*.45,rng.uniform(.115,.176))
+            elif connected and abs(m-last)<=3 and (down%4 or (solo and rng.random()<.55)):
+                mode,soft="legato",True
+            elif sec<.16:
+                mode="mute"
+            if mode in ("slide","legato"):
+                # Hold the previous finger right up to the new attack,
+                # including when the selected feel would shorten the note.
+                pt,pd,pm,pv,old=take[-1]
+                take[-1]=(pt,max(pd,s-pt),pm,pv,old)
+            if sec>.43 or natural and sec>.31:
+                depth=(.088 if electric else .042)*rng.uniform(.76,1.17)*min(1.,strength*1.7)
+            if speed:
+                last_gesture=t
+            if mode=="slide" and abs(start)>=3:
+                noise="gtr_fingers"
+            elif prev and .10<gap<.42 and rng.random()<.35:
+                noise="gtr_release"
+        else:
+            focus=solo or cfg["feature"]
+            connected=0 < abs(m-last) <= 5 and -.025 <= gap < .085
+            space=t-last_gesture >= ((10 if solo else 24) if balanced else (4 if solo else 7))
+            bend_ok = not balanced or (solo and t%16>=8 and sec>.4) or (not steady and sec>.51)
+            slide_ok = not balanced or (connected and (solo or not steady or focus))
+            if (space and bend_ok and cfg["bends"] and sec>.31 and m>=56 and t-last_bend>=12 and
+                    ((solo and t%16>=7) or rng.random()<(.20 if focus else .085))):
+                mode="bend"
+                last_bend=t
+                start=-2. if electric and rng.random()<.6 else -1.
+                if balanced:
+                    start=-2. if electric and last==m-2 else -1.
+                speed=min(sec*.55,rng.uniform(.117,.205))
+            elif (space and slide_ok and cfg["slides"] and sec>.115 and abs(last-m)>=1 and
+                  ((solo and 2<=t%16<=5 and int(t//16)%2==0) or
+                   (2<=abs(last-m)<=7 and rng.random()<(.26 if focus else .12)))):
+                mode="slide"
+                start=float(max(-4,min(4,last-m)))
+                speed=min(sec*.48,.029+abs(start)*.012)
+                soft=gap<.065
+            elif 0<abs(m-last)<=2 and gap<.07 and down%4 and rng.random()<.50:
+                mode,soft="legato",True
+            if sec>.32:
+                depth=(.16 if electric else .085)*rng.uniform(.76,1.22)*min(1.,strength*1.7)
+                if balanced:
+                    depth *= .49 if sec>.46 else 0.
+            if speed:
+                last_gesture=t
+            if mode=="slide" and abs(start)>=3:
+                noise="gtr_fingers"
+            elif prev and gap>.14 and rng.random()<.28:
+                noise="gtr_release"
+        touch=Touch(string,mode,start,speed,depth,rng.uniform(4.55,5.95),noise,soft,balanced,expressive)
+        take.append((s,duration,m,velocity,touch))
+        prev=t,d,m
+    take.sort(key=lambda n:n[0])
+    following={}
+    for i in reversed(range(len(take))):
+        s,d,m,v,touch=take[i]
+        if touch.string in following:
+            d=min(d,max(.005,following[touch.string]-s-.005*unit))
+        following[touch.string]=s
+        take[i]=(s,d,m,v,touch)
+    return take,0.,True
+
+
+def pitch(touch,seconds):
+    """Semitones from the target. The sampler and MIDI use the same curve."""
+    value=0.
+    if touch.speed:
+        lead=.025 if touch.mode=="bend" else .0
+        x=np.clip((seconds-lead)/max(.001,touch.speed-lead),0.,1.)
+        value=touch.start*(1-x*x*(3-2*x))
+    if touch.depth:
+        age=np.maximum(seconds-max(.19,touch.speed+.035),0.)
+        cycles=2*np.pi*touch.rate*age
+        if touch.expressive:
+            cycles=cycles+.145*np.sin(2*np.pi*1.75*age)
+        value=value+touch.depth*np.minimum(1.,age/.14)*np.sin(cycles)
+    return value
+
+
+def _calibrate(wave, midi, sr):
+    """Measure one pitched recording per render, without changing cached audio."""
+    body = wave[round(.045*sr):round(.255*sr)].mean(axis=1)
+    if len(body)<.12*sr:
+        return 0, 1., 0.
+    level = np.std(body)
+    if level<1.e-5:
+        return 0, 1., 0.
+    gain = float(np.clip((.168/level)**.60,.74,1.58))
+    # Align late recordings while retaining the quiet start of the pick.
+    attack = np.max(np.abs(wave[:round(.105*sr)]),axis=1)
+    first = np.argmax(attack>.36*attack.max())
+    trim = int(np.clip(first-round(.006*sr),0,round(.028*sr)))
+    # Only correct a strong, unambiguous fundamental near the written
+    # pitch. Fit the autocorrelation peak between two sample positions.
+    period = sr/(440*2**((midi-69)/12))
+    lo,hi = max(1,int(period*.96)-1),round(period*1.04)+2
+    if period<9 or hi*3>=len(body):
+        return trim, gain, 0.
+    x = body-body.mean()
+    ref = x[:-hi]
+    corr = np.correlate(x[lo:],ref,mode="valid")
+    i = int(np.argmax(corr))
+    if i==0 or i+1==len(corr) or corr[i]<.81*np.dot(ref,ref):
+        return trim, gain, 0.
+    left,peak,right = corr[i-1:i+2]
+    lag = lo+i+.5*(right-left)/max(1.e-10,2*peak-left-right)
+    cents = 1200*np.log2(period/lag)
+    correction = -cents*.87 if 3<abs(cents)<32 else 0.
+    return trim, gain, correction
+
+
+def _warp(wave,touch,n,sr,cents=0.):
+    if not (touch.speed or touch.depth or cents):
+        return wave[:n]
+    # Integrate playback speed to avoid jumping between sample positions.
+    if touch.speed or touch.depth:
+        position=np.cumsum(np.exp2((pitch(touch,np.arange(n)/sr)+cents/100.)/12.))-1.
+    else:
+        position=np.arange(n)*np.exp2(cents/1200.)
+    position=np.clip(position,0.,len(wave)-1)
+    indices=position.astype(np.int64)
+    frac=(position-indices).astype(np.float32)[:,None]
+    return wave[indices]*(1-frac)+wave[np.minimum(indices+1,len(wave)-1)]*frac
+
+
+def play(name, events, sr, frames, index, stroke, sample, *, first=0):
+    """Recorded attacks and hand noises with independent string releases."""
+    out=np.zeros((frames,2),np.float32)
+    counts={}
+    next_by_string={}
+    limits={}
+    for i in reversed(range(first, len(events))):
+        t,m,v,d,touch=events[i]
+        if touch.string in next_by_string:
+            limits[i]=next_by_string[touch.string]
+        # A connected finger change crossfades the two recorded timbres.
+        # The MIDI notes still meet cleanly at the written attack.
+        overlap = .013 if touch.expressive and touch.mode in ("slide","legato") else 0.
+        next_by_string[touch.string]=round((t+overlap)*sr)
+    waves={}
+    def pick(group,m,hard,balance=False,*,skip=False):
+        root=min(index[group],key=lambda k:(abs(m-k),k))
+        file=stroke(group,root,hard,counts,index)
+        if skip:
+            return
+        key=(file,m-root,balance)
+        if key not in waves:
+            wave=sample(file,m-root,sr)
+            trim,gain,cents=_calibrate(wave,m,sr) if balance else (0,1.,0.)
+            waves[key]=wave[trim:],gain,cents
+        return waves[key]
+    for i,(t,m,v,d,touch) in enumerate(events):
+        a=round(t*sr)
+        if a>=frames or d<=0 or v<=0:
+            continue
+        hard=v>=88
+        group=name
+        if name=="twang":
+            if touch.mode=="legato" and i and events[i-1][1]<m:
+                group="twang_hammer"
+            elif touch.mode=="mute":
+                group="twang_short"
+            elif touch.soft:
+                group="twang_soft"
+        elif name=="guitar" and touch.soft:
+            group="gtr_soft"
+        elif name=="clean" and (touch.soft or hard):
+            group="gtr_lead"
+        elif name=="jazzgtr" and i%3==1:
+            group="gtr_pickup"
+        if group not in index:
+            group=name
+        sound = "twang_release" if name=="twang" and touch.noise=="gtr_release" else touch.noise
+        if i < first:
+            pick(group, m, hard, skip=True)
+            if sound and sound in index:
+                pick(sound, events[i-1][1] if touch.noise=="gtr_release" else 0, False, skip=True)
+            continue
+        wave,gain,cents=pick(group,m,hard,touch.balanced)
+        mute=touch.mode=="mute"
+        release=.035 if mute else .12 if touch.string<0 else .28
+        if touch.expressive and touch.string<0 and not mute:
+            release=.19
+        end=min(frames,limits.get(i,frames),a+len(wave),a+round(sr*(d+release)))
+        n=end-a
+        if n<3:
+            continue
+        signal=_warp(wave,touch,n,sr,cents)*(gain*(v/112.)**1.23)
+        if touch.balanced:
+            # A hammer-on has much less pick energy than a fresh attack.
+            seconds=.026 if touch.mode in ("legato","slide") else .006 if touch.string<0 else .0018
+            if touch.expressive and touch.mode in ("legato","slide"):
+                seconds=.009 if group=="twang_hammer" else .018
+            k=min(n,max(1,round(sr*seconds)))
+            signal[:k]*=np.linspace(0,1,k,dtype=np.float32)[:,None]
+        if touch.soft:
+            front=min(n,round(.068*sr))
+            signal[1:front]=.48*signal[1:front]+.52*signal[:front-1]
+        if mute and group!="twang_short":
+            signal*=np.exp(-np.arange(n,dtype=np.float32)/(sr*.082))[:,None]
+        if touch.mode in ("legato","slide") and not touch.expressive:
+            k=min(n,round(sr*(.014 if touch.soft else .005)))
+            signal[:k]*=np.linspace(.045,1,k,dtype=np.float32)[:,None]
+        fade=min(n,max(round(.012*sr),n-round(d*sr)))
+        signal[-fade:]*=(np.linspace(1,0,fade,dtype=np.float32)**2)[:,None]
+        out[a:end]+=signal
+        if sound and sound in index:
+            rel=touch.noise=="gtr_release"
+            noise=pick(sound,events[i-1][1] if rel else 0,False)[0]
+            level=.025 if rel else .019 if touch.noise in ("gtr_fingers","gtr_brush") else .043
+            begin=max(0,a-round(sr*(.048 if rel else .019)))
+            stop=min(frames,begin+len(noise),begin+round(.14*sr))
+            if stop>begin:
+                out[begin:stop]+=noise[:stop-begin]*(level*np.linspace(1,0,stop-begin,dtype=np.float32)**2)[:,None]
+    return out

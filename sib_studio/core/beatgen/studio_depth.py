@@ -1,0 +1,321 @@
+"""Tempo-synced throws and section changes printed into the originating bus."""
+from __future__ import annotations
+
+import numpy as np
+from scipy import signal
+
+from . import drums, songcraft
+
+
+def active(plan):
+    return songcraft.active(plan, "studio_depth")
+
+
+def sub_profile(plan):
+    if (active(plan) and plan.get("style") != "country" and plan["sounds"]["bass"] == "synth:808"
+            and "bass" not in plan.get("edited_parts", ()) and plan.get("treatment")):
+        return songcraft.profile(plan)
+
+
+def glide_window(duration):
+    """Seconds, measured from the start of the note, shared with MIDI."""
+    span = min(.134, duration*.46)
+    end = max(.001, duration-min(.016, duration*.08))
+    return end-span, end
+
+
+def _band(x, sr, low, high):
+    sos = signal.butter(2, [low, min(high, .45*sr)], btype="bandpass",
+                        fs=sr, output="sos").astype(np.float32)
+    return signal.sosfilt(sos, x, axis=0)
+
+
+def drop_steps(plan):
+    return max(0, round((plan.get("transitions") or {}).get("hook_drop_beats", .5)*4))
+
+
+def hook_rests(plan, sections):
+    """Written stops in sixteenths, including a verse audition ending at the hook."""
+    drop = drop_steps(plan)
+    if not drop:
+        return
+    offset = 0
+    audition = plan.get("_audition", {})
+    for i, (role, bars, _, _) in enumerate(sections):
+        offset += bars*16
+        last = i+1 == len(sections)
+        if last and audition:
+            # A comparison is mastered as a four-bar loop, with the actual
+            # passage name retained so a teaser hook never gets a verse stop.
+            role = audition.get("role", role)
+        hook = audition.get("next_hook") if last else sections[i+1][0] == "Hook"
+        if hook and role in ("Verse", "Bridge", "Pre-Hook"):
+            yield offset-min(drop, bars*16), offset, last
+
+
+def close_tails(audio, sr, rests, step):
+    """Close the room, delays and riser together at the written rest.
+
+    Apply the same gain envelope to the full mix and each exported stem.
+    Leave the hook attack intact apart from a very short de-click ramp.
+    """
+    for out_step, in_step, last in rests:
+        stop = min(len(audio), round(out_step*step))
+        start = len(audio) if last else min(len(audio), round(in_step*step))
+        if stop >= start:
+            continue
+        release = min(stop, round(sr*.042), round(.52*step))
+        if release:
+            fade = np.cos(np.linspace(0., np.pi/2, release, dtype=np.float32))**2
+            audio[stop-release:stop] *= fade[:, None]
+        audio[stop:start] = 0.
+        attack = min(len(audio)-start, round(sr*.0008))
+        if attack:
+            audio[start:start+attack] *= np.linspace(0., 1., attack, dtype=np.float32)[:, None]
+
+
+def windows(plan, sections, part):
+    """Per written bar, bounds for player timing and echoes in sixteenths."""
+    spans = []
+    stops = {end: stop for stop, end, _ in hook_rests(plan, sections)}
+    floor = 0
+    for _, bars, _, parts in sections:
+        end = (len(spans)+bars)*16
+        stop = stops.get(end, end)
+        enabled = part in parts or part == "melody" and "melody_soft" in parts
+        spans.extend([(floor, stop if enabled else 0)]*bars)
+        # Allow an anticipated downbeat between two playing sections, but
+        # never leak that attack into a previous mute or an arranged break.
+        if not enabled or stop < end:
+            floor = end
+    return spans
+
+
+def chord_windows(plan, sr, size, score):
+    """Frame ranges for effects that borrow only the current bar's chord."""
+    from . import engine
+    sections = engine.sections(plan)
+    limits = windows(plan, sections, "chords")
+    swing = drums.swing_for(plan)
+    clock = plan.get("_audition", {})
+    offset = clock.get("start", 0)
+    origin = round(offset*(15./plan["bpm"])*sr)
+    step = 15.*sr/plan["bpm"]
+    starts = {}
+    if score is not None:
+        for t, *_ in score["chords"]:
+            starts.setdefault(int(t//16), drums.apply_swing(t, swing))
+    cursor = 0
+    for role, bars, _, parts in sections:
+        for local in range(bars):
+            bar = cursor+local
+            if "chords" not in parts or score is not None and bar not in starts:
+                continue
+            begin = max(16*bar, starts.get(bar, 16*bar))
+            end = min(16*(bar+1), limits[bar][1])
+            first = max(0, round((offset+begin)*step)-origin)
+            stop = min(size, round((offset+end)*step)-origin)
+            if stop-first >= .12*sr:
+                yield role, clock.get("local", 0)+local, bar, first, stop
+        cursor += bars
+
+
+def _phrase_end(audio, sr, plan, score, step, sections=()):
+    """Let one played attack answer across the stereo field in a real rest."""
+    melody = score["melody"]
+    if not melody:
+        return
+    swing = drums.swing_for(plan)
+    key = songcraft.profile(plan)
+    country = plan["style"] == "country"
+    # A short filtered slap for country. The rap player gets a dotted or
+    # straight repeat, followed by a darker reflection on the opposite side.
+    delay = (.092*sr/step if country else {"float": 6, "late": 5, "push": 3, "swing": 3}[key])
+    spacing = 16 if key == "push" else 32
+    last = -spacing
+    jobs = []
+    limits = windows(plan, sections, "melody")
+    singing = []
+    if plan.get("vocal_hook"):
+        from . import refrain
+        voice = refrain.audible(plan, score.get("counter", ()))
+        singing = [(drums.apply_swing(t, swing), drums.apply_swing(t+d, swing))
+                   for t, d, m, _ in voice]
+    cursor = 0
+    for i, (t, d, *_) in enumerate(melody):
+        if (t-last < spacing or d < .7 or int(t//16) in getattr(melody, "solos", ())):
+            continue
+        onset = drums.apply_swing(t, swing)
+        following = (drums.apply_swing(melody[i+1][0], swing) if i+1 < len(melody)
+                     else len(audio)/step)
+        if limits:
+            following = min(following, limits[int(t//16)][1])
+        # Keep the original pluck under the singer, but keep the returning
+        # echo out of the next word. Include held harmonies and swung endings.
+        while cursor < len(singing) and singing[cursor][1] <= onset+delay:
+            cursor += 1
+        if cursor < len(singing):
+            following = min(following, singing[cursor][0])
+        if following-onset < max(d+1.1, delay+1.4):
+            continue
+        # Never repeat a half note over the start of another line. The
+        # minimum attack and tail fades also handle notes at a loop edge.
+        a = max(0, round(onset*step))
+        width = min(round((min(d+.43, 2.8) if not country else min(d+.25, 2.1))*step),
+                    round((following-onset-delay-.24)*step), len(audio)-a)
+        if width < .055*sr:
+            continue
+        if d > delay+1. and not country:
+            continue
+        later = not country and following-onset >= delay*2+width/step+.3
+        last = t
+        src = _band(audio[a:a+width].mean(axis=1), sr, 325, 3300 if country else 2800)
+        rise, fall = min(width//4, round(.009*sr)), min(width//2, round(.105*sr))
+        src[:rise] *= np.linspace(0., 1., rise, dtype=np.float32)
+        src[-fall:] *= np.linspace(1., 0., fall, dtype=np.float32)**2
+        gain = .15 if country else .36 if key in ("late", "float") else .265
+        if plan.get("vocal_hook"):
+            gain *= .68
+        dest = round((onset+delay)*step)
+        side = (int((t+plan.get("_audition", {}).get("start", 0))//spacing)+plan["arrangement_seed"]) % 2
+        jobs.append((dest, src, gain, side))
+        if later:
+            jobs.append((round((onset+delay*2)*step), _band(src, sr, 380, 1850), .48*gain, 1-side))
+    # All captures come from the dry performance. Never sample an earlier throw.
+    for start, src, gain, side in jobs:
+        dst = audio[start:start+len(src)]
+        dst[:, side] += src[:len(dst)]*gain
+        dst[:, 1-side] += src[:len(dst)]*(gain*.19)
+
+
+def _swell(audio, sr, plan, sections, step):
+    """Reverse the arriving chord into its own pickup. Honor explicit dropouts."""
+    key = songcraft.profile(plan)
+    pos = 0
+    previous = None
+    for role, bars, _, parts in sections:
+        start = round(pos*step)
+        pos += 16*bars
+        if (role in ("Hook", "Loop B") and previous and "chords" in parts
+                and "chords" in previous[2] and previous[0] != "Hook" and start < len(audio)):
+            gap = (drop_steps(plan) if role == "Hook" and previous[0] in ("Verse", "Pre-Hook", "Bridge") else 0)
+            end = start-round(max(0, gap)*step)
+            beats = {"float": 6., "push": 2., "swing": 3., "late": 7.}[key]
+            n = min(round(step*beats), end-previous[1],
+                    round(bars*16*step), len(audio)-start)
+            if n >= .115*sr:
+                chord = _band(audio[start:start+n], sr, 265, 2300)
+                env = np.linspace(0., 1., n, dtype=np.float32)**1.45
+                k = min(n, round(.032*sr))
+                env[-k:] *= np.linspace(1., 0., k, dtype=np.float32)
+                audio[end-n:end] += chord[::-1, ::-1] * (env[:, None]*.51)
+        previous = role, start, parts
+
+
+def acoustic_room(audio, sr):
+    """A pair of short, dark early reflections behind the direct country voice."""
+    out = audio.copy()
+    left, right = round(.074*sr), round(.102*sr)
+    sos = signal.butter(2, [310, min(.45*sr, 3650)], btype="bandpass",
+                        fs=sr, output="sos").astype(np.float32)
+    state = np.zeros((len(sos), 2), np.float32)
+    for i in range(0, len(audio), sr*2):
+        mono = audio[i:i+sr*2].mean(axis=1)
+        reflected, state = signal.sosfilt(sos, mono, zi=state)
+        for ch, lag, gain in ((0, left, .111), (1, right, .092)):
+            dst = out[i+lag:i+lag+len(mono), ch]
+            dst += gain*reflected[:len(dst)]
+    return out
+
+
+def center_bass(side, sr):
+    """Remove only low side energy, with zero phase shift at the crossover."""
+    # Subtracting a causal low-pass from its input can *amplify* stereo
+    # content near the cutoff. Use matched forward/backward filters and
+    # only one channel of scratch space, including on long arrangements.
+    sos = signal.butter(2, 123., "highpass", fs=sr, output="sos").astype(np.float32)
+    out = signal.sosfilt(sos, side)
+    return signal.sosfilt(sos, out[::-1])[::-1]
+
+
+def focus(audio, part):
+    """Limit excess stereo spread on a printed instrument, keeping the mono sum.
+
+    Some close/room recordings are already very wide. Follow them with a
+    single width adjustment for the whole take, so the room can still open
+    up in a chorus and a sustained bow never wanders as its level changes.
+    """
+    # RMS of Side relative to Mid. Keep a soloist nearer center stage.
+    limit = {"melody": .62, "counter": .85, "chords": .82}[part]
+    mid = side = 0.
+    for i in range(0, len(audio), 131072):
+        left, right = audio[i:i+131072].T
+        m, s = left+right, left-right
+        mid += float(np.dot(m, m))
+        side += float(np.dot(s, s))
+    if side <= limit**2*mid or mid < 1.e-12:
+        return
+    # Never discard a near-opposite-polarity recording altogether.
+    trim = .5*(1.-max(.24, limit*np.sqrt(mid/side)))
+    for i in range(0, len(audio), 131072):
+        left, right = audio[i:i+131072].T
+        delta = (left-right)*np.float32(trim)
+        left -= delta
+        right += delta
+
+
+def _reflections(audio, sr, plan, sections, step):
+    """Open the sides above the vocal fundamentals as the chorus arrives.
+
+    Two slowly drifting reflections retain a stable direct center. Work in
+    small blocks, preserving both the filter history and modulation phase.
+    """
+    key = songcraft.profile(plan)
+    wet = {"float": .37, "late": .43, "push": .24, "swing": .30}[key]
+    if plan.get("density") == "open":
+        wet *= .82
+    sos = signal.butter(2, [310, min(.45*sr, 4600)], btype="bandpass",
+                        fs=sr, output="sos").astype(np.float32)
+    state = np.zeros((len(sos), 2), np.float32)
+    phase = (plan["arrangement_seed"] % 17)*.37
+    origin = round(plan.get("_audition", {}).get("start", 0)*step)
+    history = np.zeros(round(.041*sr)+2, np.float32)
+    edges, gains = [], []
+    bar = 0
+    for role, bars, _, _ in sections:
+        amount = 1. if role in songcraft.CHORUS else .34 if role == "Verse" else .61
+        edges.extend((round((bar*16+1)*step), round(((bar+bars)*16-1)*step)))
+        gains.extend((amount, amount))
+        bar += bars
+    if not edges:
+        return
+    for a in range(0, len(audio), sr*3):
+        block = audio[a:a+sr*3]
+        filtered, state = signal.sosfilt(sos, block.mean(axis=1), zi=state)
+        src = np.concatenate((history, filtered))
+        clock = np.arange(len(block), dtype=np.float64)
+        absolute = clock+a
+        level = np.interp(absolute, edges, gains).astype(np.float32)*wet
+        clock += len(history)
+        for side, (offset, rate, lag) in enumerate(((.017, .25, 0.), (.027, .19, 2.1))):
+            delay = sr*(offset+.0027*np.sin(phase+lag+(absolute+origin)*(2*np.pi*rate/sr)))
+            values = np.interp(clock-delay, np.arange(len(src)), src).astype(np.float32)
+            block[:, side] += values*level
+        history = src[-len(history):].copy()
+
+
+def print_space(audio, sr, plan, part, score, sections):
+    if (not active(plan) or part not in ("melody", "chords") or part in plan.get("edited_parts", ())
+            or not score.get(part) or not len(audio)):
+        return audio
+    step = 15.*sr/plan["bpm"]
+    if part == "melody":
+        y = audio.copy()
+        _phrase_end(y, sr, plan, score, step, sections)
+        return y
+    if plan["style"] == "country":
+        return audio
+    y = audio.copy()
+    _swell(y, sr, plan, sections, step)
+    _reflections(y, sr, plan, sections, step)
+    return y

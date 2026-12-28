@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.venv/
+.venv-mac/
+build/
+dist/
+*.spec
+!SIB Studio Mixer.spec
+*.egg-info/
+.pytest_cache/
+SIB Studio Projects/
+node_modules/
+.env
+.env.*
+*.nbc
+*.nbi
+SIB-Studio-Mixer-repo.zip

@@ -1,0 +1,10 @@
+numpy>=1.26
+scipy>=1.11
+soundfile>=0.12
+sounddevice>=0.4.6
+PySide6>=6.6
+# optional: makes compressors/limiters ~10x faster
+numba>=0.59; python_version < "3.14"
+# Beat Maker + VST3 plugins (optional: SIB falls back to built-in synths without them)
+pedalboard>=0.9
+tinysoundfont>=0.3

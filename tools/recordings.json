@@ -1,0 +1,5203 @@
+{
+  "revisions": {
+    "sgossner/VCSL": "2a79b53be5a3b8d273bdc9491a6dc3e129cf3dd1",
+    "sfzinstruments/virtuosity_drums": "9f04cf9a734527edfbb0a4eee1f674e45bbf71bc",
+    "sfzinstruments/karoryfer.big-rusty-drums": "f07ce00df34a46b6b08375be56fe116cf15782bc",
+    "sfzinstruments/karoryfer.swirly-drums": "c40dafe0011cb2e54c0c220ff0fa308a11fc60f5",
+    "sfzinstruments/karoryfer.unruly-drums": "9bf75c2a1392f190cd1c264645653629f0b3a097",
+    "sfzinstruments/karoryfer.shinyguitar": "57243cca85277dbcc120ce17c6178032f93c80f3",
+    "sfzinstruments/karoryfer.sneakybass": "cc1a67e5c913678b85eaad1a3b5cb180d3be3e2d",
+    "sfzinstruments/dsmolken.double-bass": "c2985eb647109d2a8f30a70071e3e163339d7396",
+    "sgossner/VSCO-2-CE": "440300901dfe9275fd84e0b7763af1f8443ae62e",
+    "sfzinstruments/karoryfer.emilyguitar": "b4920dc662fd9cad6dcaccdeecffdd91c8725d8c",
+    "sfzinstruments/karoryfer.pastabass": "90135cd026db5d4fa0fe538240b4203f085f5244",
+    "https://freepats.zenvoid.org/Guitar/SpanishClassicalGuitar/SpanishClassicalGuitar-SFZ+FLAC-20190618.7z": "903916921a21662d2237ade7f0e98e55de93cb7b86da219e4e10f4ad385b8f5e"
+  },
+  "recordings": {
+    "clubKick": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/kickmic/kick/kickmic_kick_snoff_vl2_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/kickmic/kick/kickmic_kick_snoff_vl2_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/kickmic/kick/kickmic_kick_snoff_vl4_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/kickmic/kick/kickmic_kick_snoff_vl4_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "feltKick": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/oh/kick/oh_kick_snon_vl2_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/kick/oh_kick_snon_vl2_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/kick/oh_kick_snon_vl3_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/kick/oh_kick_snon_vl3_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "clubSnare": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/oh/snare/oh_snare_center_vl17.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/snare/oh_snare_center_vl19.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/snare/oh_snare_center_vl29.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/snare/oh_snare_center_vl31.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "shortSnare": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/snaremic/snare/snaremic_snare_muted_vl8.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/snaremic/snare/snaremic_snare_muted_vl9.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/snaremic/snare/snaremic_snare_muted_vl14.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/snaremic/snare/snaremic_snare_muted_vl15.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "rim": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/oh/snare/oh_snare_crossstick_vl7.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/snare/oh_snare_crossstick_vl8.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/snare/oh_snare_crossstick_vl13.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/snare/oh_snare_crossstick_vl15.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "clubHat": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/oh/hh/oh_hh_closed_vl2_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/hh/oh_hh_closed_vl2_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/hh/oh_hh_closed_vl4_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/hh/oh_hh_closed_vl4_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "clubOpen": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/oh/hh/oh_hh_half_vl2_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/hh/oh_hh_half_vl2_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/hh/oh_hh_half_vl3_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/hh/oh_hh_half_vl3_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "crash": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/oh/crash/oh_crash_crash_vl2_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/crash/oh_crash_crash_vl2_rr2.flac",
+          0,
+          0
+        ]
+      ]
+    },
+    "deepKick": {
+      "source": "sfzinstruments/karoryfer.big-rusty-drums",
+      "takes": [
+        [
+          "Samples/kick_24/kick/kick/k_vl8_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/kick_24/kick/kick/k_vl8_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/kick_24/kick/kick/k_vl13_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/kick_24/kick/kick/k_vl13_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "deepSnare": {
+      "source": "sfzinstruments/karoryfer.big-rusty-drums",
+      "takes": [
+        [
+          "Samples/snare_14/center/top/sn_center_vl6_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/snare_14/center/top/sn_center_vl6_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/snare_14/center/top/sn_center_vl10_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/snare_14/center/top/sn_center_vl10_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "crack": {
+      "source": "sfzinstruments/karoryfer.big-rusty-drums",
+      "takes": [
+        [
+          "Samples/snare_14/rimshot/top/sn_rims_vl3_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/snare_14/rimshot/top/sn_rims_vl3_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/snare_14/rimshot/top/sn_rims_vl6_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/snare_14/rimshot/top/sn_rims_vl6_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "stick": {
+      "source": "sfzinstruments/karoryfer.big-rusty-drums",
+      "takes": [
+        [
+          "Samples/snare_14/sidestick/top/sn_ss_vl2_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/snare_14/sidestick/top/sn_ss_vl2_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/snare_14/sidestick/top/sn_ss_vl4_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/snare_14/sidestick/top/sn_ss_vl4_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "tightHat": {
+      "source": "sfzinstruments/karoryfer.big-rusty-drums",
+      "takes": [
+        [
+          "Samples/hihat_14/tc/cl/ht_tc_vl4_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/hihat_14/tc/cl/ht_tc_vl4_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/hihat_14/tc/cl/ht_tc_vl7_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/hihat_14/tc/cl/ht_tc_vl7_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "looseHat": {
+      "source": "sfzinstruments/karoryfer.big-rusty-drums",
+      "takes": [
+        [
+          "Samples/hihat_14/lc/cl/ht_lc_vl3_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/hihat_14/lc/cl/ht_lc_vl3_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/hihat_14/lc/cl/ht_lc_vl5_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/hihat_14/lc/cl/ht_lc_vl5_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "rustOpen": {
+      "source": "sfzinstruments/karoryfer.big-rusty-drums",
+      "takes": [
+        [
+          "Samples/hihat_14/ho/cl/ht_ho_vl2_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/hihat_14/ho/cl/ht_ho_vl2_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/hihat_14/ho/cl/ht_ho_vl4_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/hihat_14/ho/cl/ht_ho_vl4_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "brushKick": {
+      "source": "sfzinstruments/karoryfer.swirly-drums",
+      "takes": [
+        [
+          "Samples/cajon_kick/cajon_kick_vl8_rr1_rear.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/cajon_kick/cajon_kick_vl8_rr2_rear.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/cajon_kick/cajon_kick_vl12_rr1_rear.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/cajon_kick/cajon_kick_vl12_rr2_rear.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "marchKick": {
+      "source": "sfzinstruments/karoryfer.swirly-drums",
+      "takes": [
+        [
+          "Samples/marching_kick/marching_kick_vl12_rr1_reso.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/marching_kick/marching_kick_vl12_rr2_reso.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/marching_kick/marching_kick_vl19_rr1_reso.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/marching_kick/marching_kick_vl19_rr2_reso.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "brushSnare": {
+      "source": "sfzinstruments/karoryfer.swirly-drums",
+      "takes": [
+        [
+          "Samples/snare_main/snare_hit_vl7_rr1_top.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/snare_main/snare_hit_vl7_rr2_top.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/snare_main/snare_hit_vl11_rr1_top.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/snare_main/snare_hit_vl11_rr2_top.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "brushHat": {
+      "source": "sfzinstruments/karoryfer.swirly-drums",
+      "takes": [
+        [
+          "Samples/hat_tight/hh_tight_vl7_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/hat_tight/hh_tight_vl7_rr2.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/hat_tight/hh_tight_vl12_rr1.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/hat_tight/hh_tight_vl12_rr2.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "brushOpen": {
+      "source": "sfzinstruments/karoryfer.swirly-drums",
+      "takes": [
+        [
+          "Samples/hat_open/hh_open_vl6_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/hat_open/hh_open_vl6_rr2.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/hat_open/hh_open_vl11_rr1.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/hat_open/hh_open_vl11_rr2.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "djembe": {
+      "source": "sfzinstruments/karoryfer.swirly-drums",
+      "takes": [
+        [
+          "Samples/djembe/djembe_vl6_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/djembe/djembe_vl6_rr2.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/djembe/djembe_vl11_rr1.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/djembe/djembe_vl11_rr2.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "darbuka": {
+      "source": "sfzinstruments/karoryfer.swirly-drums",
+      "takes": [
+        [
+          "Samples/darbouka/darbouka_vl7_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/darbouka/darbouka_vl7_rr2.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/darbouka/darbouka_vl12_rr1.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/darbouka/darbouka_vl12_rr2.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "cleanKick": {
+      "source": "sfzinstruments/karoryfer.unruly-drums",
+      "takes": [
+        [
+          "Samples/k20/in/rr1/kick_clean_vl5_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/k20/in/rr2/kick_clean_vl5_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/k20/in/rr1/kick_clean_vl8_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/k20/in/rr2/kick_clean_vl8_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "dustKick": {
+      "source": "sfzinstruments/karoryfer.unruly-drums",
+      "takes": [
+        [
+          "Samples/k20/out/rr1/kick_dirty_vl5_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/k20/out/rr2/kick_dirty_vl5_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/k20/out/rr1/kick_dirty_vl8_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/k20/out/rr2/kick_dirty_vl8_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "brightSnare": {
+      "source": "sfzinstruments/karoryfer.unruly-drums",
+      "takes": [
+        [
+          "Samples/s13/top/rr1/s13_center_vl5_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/s13/top/rr2/s13_center_vl5_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/s13/top/rr1/s13_center_vl8_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/s13/top/rr2/s13_center_vl8_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "edge": {
+      "source": "sfzinstruments/karoryfer.unruly-drums",
+      "takes": [
+        [
+          "Samples/s14/top/rr1/s14_edge_vl4_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/s14/top/rr2/s14_edge_vl4_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/s14/top/rr1/s14_edge_vl7_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/s14/top/rr2/s14_edge_vl7_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "tipHat": {
+      "source": "sfzinstruments/karoryfer.unruly-drums",
+      "takes": [
+        [
+          "Samples/h14/cl/rr1/hh_closed_tip_vl4_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/h14/cl/rr2/hh_closed_tip_vl4_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/h14/cl/rr1/hh_closed_tip_vl6_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/h14/cl/rr2/hh_closed_tip_vl6_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "shankHat": {
+      "source": "sfzinstruments/karoryfer.unruly-drums",
+      "takes": [
+        [
+          "Samples/h14/cl/rr1/hh_tight_shank_vl3_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/h14/cl/rr2/hh_tight_shank_vl3_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/h14/cl/rr1/hh_tight_shank_vl6_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/h14/cl/rr2/hh_tight_shank_vl6_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "tipOpen": {
+      "source": "sfzinstruments/karoryfer.unruly-drums",
+      "takes": [
+        [
+          "Samples/h14/cl/rr1/hh_open_tip_vl3_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/h14/cl/rr2/hh_open_tip_vl3_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/h14/cl/rr1/hh_open_tip_vl5_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/h14/cl/rr2/hh_open_tip_vl5_rr2.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "clap": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Struck Idiophones/Claps/Clap_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Claps/Clap_rr2.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Claps/Clap_rr3.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Claps/Clap_rr4.wav",
+          0,
+          0
+        ]
+      ]
+    },
+    "slap": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Struck Idiophones/Claps/SoloClap_vl1.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Claps/SoloClap_vl2.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Claps/SoloClap_vl3.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Claps/SoloClap_vl4.wav",
+          0,
+          0
+        ]
+      ]
+    },
+    "shaker": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Struck Idiophones/Shaker, Small/Mid_ShakerHighFaster_Down_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Shaker, Small/Mid_ShakerHighFaster_Up_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Shaker, Small/Mid_ShakerHighFaster_Down_rr2.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Shaker, Small/Mid_ShakerHighFaster_Up_rr2.wav",
+          0,
+          0
+        ]
+      ]
+    },
+    "tamb": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Struck Idiophones/Tambourine 1/Tamb1_Shake_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Tambourine 1/Tamb1_Shake_rr2_Mid.wav",
+          0,
+          0
+        ]
+      ]
+    },
+    "cowbell": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Struck Idiophones/Cowbells/Cowbell1_Normal_v2_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Cowbells/Cowbell2_Normal_v2_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Cowbells/Cowbell1_Normal_v3_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Cowbells/Cowbell2_Normal_v3_rr1_Mid.wav",
+          0,
+          0
+        ]
+      ]
+    },
+    "conga": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Membranophones/Struck Membranophones/Conga/Conga_HitN_v2_rr1_Sum.wav",
+          0,
+          0
+        ],
+        [
+          "Membranophones/Struck Membranophones/Conga/Conga_HitN_v2_rr2_Sum.wav",
+          0,
+          0
+        ],
+        [
+          "Membranophones/Struck Membranophones/Conga/Conga_HitN_v3_rr1_Sum.wav",
+          0,
+          1
+        ],
+        [
+          "Membranophones/Struck Membranophones/Conga/Conga_HitN_v3_rr2_Sum.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "bongo": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Membranophones/Struck Membranophones/Bongos/BongoH_Hit1_v2_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Membranophones/Struck Membranophones/Bongos/BongoL_Hit1_v2_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Membranophones/Struck Membranophones/Bongos/BongoH_Hit1_v2_rr2_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Membranophones/Struck Membranophones/Bongos/BongoL_Hit1_v2_rr2_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Membranophones/Struck Membranophones/Bongos/BongoH_Hit1_v3_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Membranophones/Struck Membranophones/Bongos/BongoL_Hit1_v3_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Membranophones/Struck Membranophones/Bongos/BongoH_Hit1_v3_rr2_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Membranophones/Struck Membranophones/Bongos/BongoL_Hit1_v3_rr2_Mid.wav",
+          0,
+          0
+        ]
+      ]
+    },
+    "clave": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Struck Idiophones/Claves/Claves1_Hit_v2_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Claves/Claves2_Hit_v2_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Claves/Claves1_Hit_v3_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Claves/Claves2_Hit_v3_rr1_Mid.wav",
+          0,
+          0
+        ]
+      ]
+    },
+    "grand": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_C2_vl2_rr1.wav",
+          36,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_C3_vl2_rr1.wav",
+          48,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_C4_vl2_rr1.wav",
+          60,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_C5_vl2_rr1.wav",
+          72,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_C6_vl2_rr1.wav",
+          84,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_E2_vl2_rr1.wav",
+          40,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_E3_vl2_rr1.wav",
+          52,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_E4_vl2_rr1.wav",
+          64,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_E5_vl2_rr1.wav",
+          76,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_E6_vl2_rr1.wav",
+          88,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_G#2_vl2_rr1.wav",
+          44,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_G#3_vl2_rr1.wav",
+          56,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_G#4_vl2_rr1.wav",
+          68,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_G#5_vl2_rr1.wav",
+          80,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_C2_vl3_rr1.wav",
+          36,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_C3_vl3_rr1.wav",
+          48,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_C4_vl3_rr1.wav",
+          60,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_C5_vl3_rr1.wav",
+          72,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_C6_vl3_rr1.wav",
+          84,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_E2_vl3_rr1.wav",
+          40,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_E3_vl3_rr1.wav",
+          52,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_E4_vl3_rr1.wav",
+          64,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_E5_vl3_rr1.wav",
+          76,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_E6_vl3_rr1.wav",
+          88,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_G#2_vl3_rr1.wav",
+          44,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_G#3_vl3_rr1.wav",
+          56,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_G#4_vl3_rr1.wav",
+          68,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_G#5_vl3_rr1.wav",
+          80,
+          1
+        ]
+      ]
+    },
+    "piano": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_A1.wav",
+          45,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_A2.wav",
+          57,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_A3.wav",
+          69,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_A4.wav",
+          81,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_C#1.wav",
+          37,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_C#2.wav",
+          49,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_C#3.wav",
+          61,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_C#4.wav",
+          73,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_C#5.wav",
+          85,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_F1.wav",
+          41,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_F2.wav",
+          53,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_F3.wav",
+          65,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_F4.wav",
+          77,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl1_rr1_F5.wav",
+          89,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_A1.wav",
+          45,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_A2.wav",
+          57,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_A3.wav",
+          69,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_A4.wav",
+          81,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_C#1.wav",
+          37,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_C#2.wav",
+          49,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_C#3.wav",
+          61,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_C#4.wav",
+          73,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_C#5.wav",
+          85,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_F1.wav",
+          41,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_F2.wav",
+          53,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_F3.wav",
+          65,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_F4.wav",
+          77,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Upright Piano, Knight/Sustains/Player_vl2_rr1_F5.wav",
+          89,
+          1
+        ]
+      ]
+    },
+    "vibes": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_A2_v1_rr1_Main.wav",
+          57,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_A4_v1_rr1_Main.wav",
+          81,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_B3_v1_rr1_Main.wav",
+          71,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_C5_v1_rr1_Main.wav",
+          84,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_D4_v1_rr1_Main.wav",
+          74,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_E5_v1_rr1_Main.wav",
+          88,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_F2_v1_rr1_Main.wav",
+          53,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_F4_v1_rr1_Main.wav",
+          77,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_G3_v1_rr1_Main.wav",
+          67,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_C3_v1_rr2_Main.wav",
+          60,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_E3_v1_rr2_Main.wav",
+          64,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_A2_v2_rr1_Main.wav",
+          57,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_A4_v2_rr1_Main.wav",
+          81,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_B3_v2_rr1_Main.wav",
+          71,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_C3_v2_rr1_Main.wav",
+          60,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_C5_v2_rr1_Main.wav",
+          84,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_D4_v2_rr1_Main.wav",
+          74,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_E3_v2_rr1_Main.wav",
+          64,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_E5_v2_rr1_Main.wav",
+          88,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_F2_v2_rr1_Main.wav",
+          53,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_F4_v2_rr1_Main.wav",
+          77,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_G3_v2_rr1_Main.wav",
+          67,
+          1
+        ]
+      ]
+    },
+    "harp": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_A2_mf1.wav",
+          45,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_A4_mf1.wav",
+          69,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_B3_mf1.wav",
+          59,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_B5_mf1.wav",
+          83,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_C3_mf3.wav",
+          48,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_C5_mf1.wav",
+          72,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_D2_mf1.wav",
+          38,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_D4_mf1.wav",
+          62,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_E3_mf1.wav",
+          52,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_E5_mf1.wav",
+          76,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_F2_mf1.wav",
+          41,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_F4_mf1.wav",
+          65,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_G3_mf1.wav",
+          55,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Concert Harp/KSHarp_G5_mf1.wav",
+          79,
+          0
+        ]
+      ]
+    },
+    "marimba": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_B2_soft_01.wav",
+          59,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_B4_soft_01.wav",
+          83,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_C2_soft_01.wav",
+          48,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_C4_soft_01.wav",
+          72,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_F1_soft_01.wav",
+          41,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_F3_soft_01.wav",
+          65,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_F5_soft_01.wav",
+          89,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_G2_soft_01.wav",
+          55,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_G4_soft_01.wav",
+          79,
+          0
+        ]
+      ]
+    },
+    "sax": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_A#2_vl2_rr1.wav",
+          58,
+          0
+        ],
+        [
+          "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_A#3_vl2_rr1.wav",
+          70,
+          0
+        ],
+        [
+          "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_A#4_vl2_rr1.wav",
+          82,
+          0
+        ],
+        [
+          "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_D2_vl2_rr1.wav",
+          50,
+          0
+        ],
+        [
+          "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_D3_vl2_rr1.wav",
+          62,
+          0
+        ],
+        [
+          "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_D4_vl2_rr1.wav",
+          74,
+          0
+        ],
+        [
+          "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_F#2_vl2_rr1.wav",
+          54,
+          0
+        ],
+        [
+          "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_F#3_vl2_rr1.wav",
+          66,
+          0
+        ],
+        [
+          "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_F#4_vl2_rr1.wav",
+          78,
+          0
+        ]
+      ]
+    },
+    "strings": {
+      "source": "sgossner/VSCO-2-CE",
+      "takes": [
+        [
+          "Strings/Violin Section/susVib/VlnEns_susVib_A2_v2.wav",
+          57,
+          0
+        ],
+        [
+          "Strings/Violin Section/susVib/VlnEns_susVib_A3_v2.wav",
+          69,
+          0
+        ],
+        [
+          "Strings/Violin Section/susVib/VlnEns_susVib_B2_v2.wav",
+          59,
+          0
+        ],
+        [
+          "Strings/Violin Section/susVib/VlnEns_susVib_B4_v2.wav",
+          83,
+          0
+        ],
+        [
+          "Strings/Violin Section/susVib/VlnEns_susVib_C4_v2.wav",
+          72,
+          0
+        ],
+        [
+          "Strings/Violin Section/susVib/VlnEns_susVib_D3_v2.wav",
+          62,
+          0
+        ],
+        [
+          "Strings/Violin Section/susVib/VlnEns_susVib_D5_v2.wav",
+          86,
+          0
+        ],
+        [
+          "Strings/Violin Section/susVib/VlnEns_susVib_E4_v2.wav",
+          76,
+          0
+        ],
+        [
+          "Strings/Violin Section/susVib/VlnEns_susVib_F#3_v2.wav",
+          66,
+          0
+        ],
+        [
+          "Strings/Violin Section/susVib/VlnEns_susVib_G2_v2.wav",
+          55,
+          0
+        ],
+        [
+          "Strings/Violin Section/susVib/VlnEns_susVib_G4_v2.wav",
+          79,
+          0
+        ]
+      ]
+    },
+    "flute": {
+      "source": "sgossner/VSCO-2-CE",
+      "takes": [
+        [
+          "Woodwinds/Flute/susNV/LDFlute_susNV_A3_v1_1.wav",
+          69,
+          0
+        ],
+        [
+          "Woodwinds/Flute/susNV/LDFlute_susNV_A4_v1_1.wav",
+          81,
+          0
+        ],
+        [
+          "Woodwinds/Flute/susNV/LDFlute_susNV_C3_v1_1.wav",
+          60,
+          0
+        ],
+        [
+          "Woodwinds/Flute/susNV/LDFlute_susNV_C4_v1_1.wav",
+          72,
+          0
+        ],
+        [
+          "Woodwinds/Flute/susNV/LDFlute_susNV_C5_v1_1.wav",
+          84,
+          0
+        ],
+        [
+          "Woodwinds/Flute/susNV/LDFlute_susNV_E3_v1_1.wav",
+          64,
+          0
+        ],
+        [
+          "Woodwinds/Flute/susNV/LDFlute_susNV_E4_v1_1.wav",
+          76,
+          0
+        ],
+        [
+          "Woodwinds/Flute/susNV/LDFlute_susNV_E5_v1_1.wav",
+          88,
+          0
+        ]
+      ]
+    },
+    "guitar": {
+      "source": "sfzinstruments/karoryfer.shinyguitar",
+      "takes": [
+        [
+          "Samples/acoustic/a2_vl2_rr1_1.wav",
+          45,
+          0
+        ],
+        [
+          "Samples/acoustic/a3_vl2_rr1_1.wav",
+          57,
+          0
+        ],
+        [
+          "Samples/acoustic/a4_vl2_rr1_1.wav",
+          69,
+          0
+        ],
+        [
+          "Samples/acoustic/a5_vl2_rr1_1.wav",
+          81,
+          0
+        ],
+        [
+          "Samples/acoustic/c3_vl2_rr1_1.wav",
+          48,
+          0
+        ],
+        [
+          "Samples/acoustic/c4_vl2_rr1_1.wav",
+          60,
+          0
+        ],
+        [
+          "Samples/acoustic/c5_vl2_rr1_1.wav",
+          72,
+          0
+        ],
+        [
+          "Samples/acoustic/c6_vl2_rr1_1.wav",
+          84,
+          0
+        ],
+        [
+          "Samples/acoustic/db2_vl2_rr1_1.wav",
+          37,
+          0
+        ],
+        [
+          "Samples/acoustic/e2_vl2_rr1_1.wav",
+          40,
+          0
+        ],
+        [
+          "Samples/acoustic/eb3_vl2_rr1_1.wav",
+          51,
+          0
+        ],
+        [
+          "Samples/acoustic/eb4_vl2_rr1_1.wav",
+          63,
+          0
+        ],
+        [
+          "Samples/acoustic/eb5_vl2_rr1_1.wav",
+          75,
+          0
+        ],
+        [
+          "Samples/acoustic/gb2_vl2_rr1_1.wav",
+          42,
+          0
+        ],
+        [
+          "Samples/acoustic/gb3_vl2_rr1_1.wav",
+          54,
+          0
+        ],
+        [
+          "Samples/acoustic/gb4_vl2_rr1_1.wav",
+          66,
+          0
+        ],
+        [
+          "Samples/acoustic/gb5_vl2_rr1_1.wav",
+          78,
+          0
+        ],
+        [
+          "Samples/acoustic/a2_vl2_rr2_1.wav",
+          45,
+          0
+        ],
+        [
+          "Samples/acoustic/a3_vl2_rr2_1.wav",
+          57,
+          0
+        ],
+        [
+          "Samples/acoustic/a4_vl2_rr2_1.wav",
+          69,
+          0
+        ],
+        [
+          "Samples/acoustic/a5_vl2_rr2_1.wav",
+          81,
+          0
+        ],
+        [
+          "Samples/acoustic/c3_vl2_rr2_1.wav",
+          48,
+          0
+        ],
+        [
+          "Samples/acoustic/c4_vl2_rr2_1.wav",
+          60,
+          0
+        ],
+        [
+          "Samples/acoustic/c5_vl2_rr2_1.wav",
+          72,
+          0
+        ],
+        [
+          "Samples/acoustic/c6_vl2_rr2_1.wav",
+          84,
+          0
+        ],
+        [
+          "Samples/acoustic/db2_vl2_rr2_1.wav",
+          37,
+          0
+        ],
+        [
+          "Samples/acoustic/e2_vl2_rr2_1.wav",
+          40,
+          0
+        ],
+        [
+          "Samples/acoustic/eb3_vl2_rr2_1.wav",
+          51,
+          0
+        ],
+        [
+          "Samples/acoustic/eb4_vl2_rr2_1.wav",
+          63,
+          0
+        ],
+        [
+          "Samples/acoustic/eb5_vl2_rr2_1.wav",
+          75,
+          0
+        ],
+        [
+          "Samples/acoustic/gb2_vl2_rr2_1.wav",
+          42,
+          0
+        ],
+        [
+          "Samples/acoustic/gb3_vl2_rr2_1.wav",
+          54,
+          0
+        ],
+        [
+          "Samples/acoustic/gb4_vl2_rr2_1.wav",
+          66,
+          0
+        ],
+        [
+          "Samples/acoustic/gb5_vl2_rr2_1.wav",
+          78,
+          0
+        ],
+        [
+          "Samples/acoustic/a2_vl3_rr1_1.wav",
+          45,
+          1
+        ],
+        [
+          "Samples/acoustic/a3_vl3_rr1_1.wav",
+          57,
+          1
+        ],
+        [
+          "Samples/acoustic/a4_vl3_rr1_1.wav",
+          69,
+          1
+        ],
+        [
+          "Samples/acoustic/a5_vl3_rr1_1.wav",
+          81,
+          1
+        ],
+        [
+          "Samples/acoustic/c3_vl3_rr1_1.wav",
+          48,
+          1
+        ],
+        [
+          "Samples/acoustic/c4_vl3_rr1_1.wav",
+          60,
+          1
+        ],
+        [
+          "Samples/acoustic/c5_vl3_rr1_1.wav",
+          72,
+          1
+        ],
+        [
+          "Samples/acoustic/c6_vl3_rr1_1.wav",
+          84,
+          1
+        ],
+        [
+          "Samples/acoustic/db2_vl3_rr1_1.wav",
+          37,
+          1
+        ],
+        [
+          "Samples/acoustic/e2_vl3_rr1_1.wav",
+          40,
+          1
+        ],
+        [
+          "Samples/acoustic/eb3_vl3_rr1_1.wav",
+          51,
+          1
+        ],
+        [
+          "Samples/acoustic/eb4_vl3_rr1_1.wav",
+          63,
+          1
+        ],
+        [
+          "Samples/acoustic/eb5_vl3_rr1_1.wav",
+          75,
+          1
+        ],
+        [
+          "Samples/acoustic/gb2_vl3_rr1_1.wav",
+          42,
+          1
+        ],
+        [
+          "Samples/acoustic/gb3_vl3_rr1_1.wav",
+          54,
+          1
+        ],
+        [
+          "Samples/acoustic/gb4_vl3_rr1_1.wav",
+          66,
+          1
+        ],
+        [
+          "Samples/acoustic/gb5_vl3_rr1_1.wav",
+          78,
+          1
+        ],
+        [
+          "Samples/acoustic/a2_vl3_rr2_1.wav",
+          45,
+          1
+        ],
+        [
+          "Samples/acoustic/a3_vl3_rr2_1.wav",
+          57,
+          1
+        ],
+        [
+          "Samples/acoustic/a4_vl3_rr2_1.wav",
+          69,
+          1
+        ],
+        [
+          "Samples/acoustic/a5_vl3_rr2_1.wav",
+          81,
+          1
+        ],
+        [
+          "Samples/acoustic/c3_vl3_rr2_1.wav",
+          48,
+          1
+        ],
+        [
+          "Samples/acoustic/c4_vl3_rr2_1.wav",
+          60,
+          1
+        ],
+        [
+          "Samples/acoustic/c5_vl3_rr2_1.wav",
+          72,
+          1
+        ],
+        [
+          "Samples/acoustic/c6_vl3_rr2_1.wav",
+          84,
+          1
+        ],
+        [
+          "Samples/acoustic/db2_vl3_rr2_1.wav",
+          37,
+          1
+        ],
+        [
+          "Samples/acoustic/e2_vl3_rr2_1.wav",
+          40,
+          1
+        ],
+        [
+          "Samples/acoustic/eb3_vl3_rr2_1.wav",
+          51,
+          1
+        ],
+        [
+          "Samples/acoustic/eb4_vl3_rr2_1.wav",
+          63,
+          1
+        ],
+        [
+          "Samples/acoustic/eb5_vl3_rr2_1.wav",
+          75,
+          1
+        ],
+        [
+          "Samples/acoustic/gb2_vl3_rr2_1.wav",
+          42,
+          1
+        ],
+        [
+          "Samples/acoustic/gb3_vl3_rr2_1.wav",
+          54,
+          1
+        ],
+        [
+          "Samples/acoustic/gb4_vl3_rr2_1.wav",
+          66,
+          1
+        ],
+        [
+          "Samples/acoustic/gb5_vl3_rr2_1.wav",
+          78,
+          1
+        ]
+      ]
+    },
+    "clean": {
+      "source": "sfzinstruments/karoryfer.emilyguitar",
+      "takes": [
+        [
+          "notes/a2_mf_rr1.wav",
+          45,
+          0
+        ],
+        [
+          "notes/a3_mf_rr1.wav",
+          57,
+          0
+        ],
+        [
+          "notes/a4_mf_rr1.wav",
+          69,
+          0
+        ],
+        [
+          "notes/a5_mf_rr1.wav",
+          81,
+          0
+        ],
+        [
+          "notes/c3_mf_rr1.wav",
+          48,
+          0
+        ],
+        [
+          "notes/c4_mf_rr1.wav",
+          60,
+          0
+        ],
+        [
+          "notes/c5_mf_rr1.wav",
+          72,
+          0
+        ],
+        [
+          "notes/c6_mf_rr1.wav",
+          84,
+          0
+        ],
+        [
+          "notes/d6_mf_rr1.wav",
+          86,
+          0
+        ],
+        [
+          "notes/db2_mf_rr1.wav",
+          37,
+          0
+        ],
+        [
+          "notes/e2_mf_rr1.wav",
+          40,
+          0
+        ],
+        [
+          "notes/eb3_mf_rr1.wav",
+          51,
+          0
+        ],
+        [
+          "notes/eb4_mf_rr1.wav",
+          63,
+          0
+        ],
+        [
+          "notes/eb5_mf_rr1.wav",
+          75,
+          0
+        ],
+        [
+          "notes/gb2_mf_rr1.wav",
+          42,
+          0
+        ],
+        [
+          "notes/gb3_mf_rr1.wav",
+          54,
+          0
+        ],
+        [
+          "notes/gb4_mf_rr1.wav",
+          66,
+          0
+        ],
+        [
+          "notes/gb5_mf_rr1.wav",
+          78,
+          0
+        ],
+        [
+          "notes/a2_mf_rr2.wav",
+          45,
+          0
+        ],
+        [
+          "notes/a3_mf_rr2.wav",
+          57,
+          0
+        ],
+        [
+          "notes/a4_mf_rr2.wav",
+          69,
+          0
+        ],
+        [
+          "notes/a5_mf_rr2.wav",
+          81,
+          0
+        ],
+        [
+          "notes/c3_mf_rr2.wav",
+          48,
+          0
+        ],
+        [
+          "notes/c4_mf_rr2.wav",
+          60,
+          0
+        ],
+        [
+          "notes/c5_mf_rr2.wav",
+          72,
+          0
+        ],
+        [
+          "notes/c6_mf_rr2.wav",
+          84,
+          0
+        ],
+        [
+          "notes/d6_mf_rr2.wav",
+          86,
+          0
+        ],
+        [
+          "notes/db2_mf_rr2.wav",
+          37,
+          0
+        ],
+        [
+          "notes/e2_mf_rr2.wav",
+          40,
+          0
+        ],
+        [
+          "notes/eb3_mf_rr2.wav",
+          51,
+          0
+        ],
+        [
+          "notes/eb4_mf_rr2.wav",
+          63,
+          0
+        ],
+        [
+          "notes/eb5_mf_rr2.wav",
+          75,
+          0
+        ],
+        [
+          "notes/gb2_mf_rr2.wav",
+          42,
+          0
+        ],
+        [
+          "notes/gb3_mf_rr2.wav",
+          54,
+          0
+        ],
+        [
+          "notes/gb4_mf_rr2.wav",
+          66,
+          0
+        ],
+        [
+          "notes/gb5_mf_rr2.wav",
+          78,
+          0
+        ]
+      ]
+    },
+    "softbass": {
+      "source": "sfzinstruments/karoryfer.sneakybass",
+      "takes": [
+        [
+          "Samples/finger/sneakybass_a2_finger_rr1.wav",
+          33,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_a3_finger_rr1.wav",
+          45,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_a4_finger_rr1.wav",
+          57,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_c3_finger_rr1.wav",
+          36,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_c4_finger_rr1.wav",
+          48,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_eb2_finger_rr1.wav",
+          27,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_eb3_finger_rr1.wav",
+          39,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_eb4_finger_rr1.wav",
+          51,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_gb2_finger_rr1.wav",
+          30,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_gb3_finger_rr1.wav",
+          42,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_gb4_finger_rr1.wav",
+          54,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_a2_finger_rr2.wav",
+          33,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_a3_finger_rr2.wav",
+          45,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_a4_finger_rr2.wav",
+          57,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_c3_finger_rr2.wav",
+          36,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_c4_finger_rr2.wav",
+          48,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_eb2_finger_rr2.wav",
+          27,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_eb3_finger_rr2.wav",
+          39,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_eb4_finger_rr2.wav",
+          51,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_gb2_finger_rr2.wav",
+          30,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_gb3_finger_rr2.wav",
+          42,
+          0
+        ],
+        [
+          "Samples/finger/sneakybass_gb4_finger_rr2.wav",
+          54,
+          0
+        ]
+      ]
+    },
+    "upright": {
+      "source": "sfzinstruments/dsmolken.double-bass",
+      "takes": [
+        [
+          "pizz/pizz_a2_fa.wav",
+          45,
+          0
+        ],
+        [
+          "pizz/pizz_a2_fb.wav",
+          45,
+          0
+        ],
+        [
+          "pizz/pizz_a3_fa.wav",
+          57,
+          0
+        ],
+        [
+          "pizz/pizz_a3_fb.wav",
+          57,
+          0
+        ],
+        [
+          "pizz/pizz_bb1_fa.wav",
+          34,
+          0
+        ],
+        [
+          "pizz/pizz_bb1_fb.wav",
+          34,
+          0
+        ],
+        [
+          "pizz/pizz_c3_fa.wav",
+          48,
+          0
+        ],
+        [
+          "pizz/pizz_c3_fb.wav",
+          48,
+          0
+        ],
+        [
+          "pizz/pizz_d2_fa.wav",
+          38,
+          0
+        ],
+        [
+          "pizz/pizz_d2_fb.wav",
+          38,
+          0
+        ],
+        [
+          "pizz/pizz_e3_fa.wav",
+          52,
+          0
+        ],
+        [
+          "pizz/pizz_e3_fb.wav",
+          52,
+          0
+        ],
+        [
+          "pizz/pizz_eb1_fa.wav",
+          27,
+          0
+        ],
+        [
+          "pizz/pizz_eb1_fb.wav",
+          27,
+          0
+        ],
+        [
+          "pizz/pizz_f2_fa.wav",
+          41,
+          0
+        ],
+        [
+          "pizz/pizz_f2_fb.wav",
+          41,
+          0
+        ],
+        [
+          "pizz/pizz_g1_fa.wav",
+          31,
+          0
+        ],
+        [
+          "pizz/pizz_g1_fb.wav",
+          31,
+          0
+        ],
+        [
+          "pizz/pizz_g3_fa.wav",
+          55,
+          0
+        ],
+        [
+          "pizz/pizz_g3_fb.wav",
+          55,
+          0
+        ]
+      ]
+    },
+    "bass": {
+      "source": "sfzinstruments/karoryfer.pastabass",
+      "takes": [
+        [
+          "samples/fetuccine/bb2_vl2_rr1.wav",
+          34,
+          0
+        ],
+        [
+          "samples/fetuccine/bb3_vl2_rr1.wav",
+          46,
+          0
+        ],
+        [
+          "samples/fetuccine/bb4_vl2_rr1.wav",
+          58,
+          0
+        ],
+        [
+          "samples/fetuccine/db3_vl2_rr1.wav",
+          37,
+          0
+        ],
+        [
+          "samples/fetuccine/db4_vl2_rr1.wav",
+          49,
+          0
+        ],
+        [
+          "samples/fetuccine/e2_vl2_rr1.wav",
+          28,
+          0
+        ],
+        [
+          "samples/fetuccine/e3_vl2_rr1.wav",
+          40,
+          0
+        ],
+        [
+          "samples/fetuccine/e4_vl2_rr1.wav",
+          52,
+          0
+        ],
+        [
+          "samples/fetuccine/g2_vl2_rr1.wav",
+          31,
+          0
+        ],
+        [
+          "samples/fetuccine/g3_vl2_rr1.wav",
+          43,
+          0
+        ],
+        [
+          "samples/fetuccine/g4_vl2_rr1.wav",
+          55,
+          0
+        ],
+        [
+          "samples/fetuccine/bb2_vl2_rr2.wav",
+          34,
+          0
+        ],
+        [
+          "samples/fetuccine/bb3_vl2_rr2.wav",
+          46,
+          0
+        ],
+        [
+          "samples/fetuccine/bb4_vl2_rr2.wav",
+          58,
+          0
+        ],
+        [
+          "samples/fetuccine/db3_vl2_rr2.wav",
+          37,
+          0
+        ],
+        [
+          "samples/fetuccine/db4_vl2_rr2.wav",
+          49,
+          0
+        ],
+        [
+          "samples/fetuccine/e2_vl2_rr2.wav",
+          28,
+          0
+        ],
+        [
+          "samples/fetuccine/e3_vl2_rr2.wav",
+          40,
+          0
+        ],
+        [
+          "samples/fetuccine/e4_vl2_rr2.wav",
+          52,
+          0
+        ],
+        [
+          "samples/fetuccine/g2_vl2_rr2.wav",
+          31,
+          0
+        ],
+        [
+          "samples/fetuccine/g3_vl2_rr2.wav",
+          43,
+          0
+        ],
+        [
+          "samples/fetuccine/g4_vl2_rr2.wav",
+          55,
+          0
+        ],
+        [
+          "samples/fetuccine/bb2_vl3_rr1.wav",
+          34,
+          1
+        ],
+        [
+          "samples/fetuccine/bb3_vl3_rr1.wav",
+          46,
+          1
+        ],
+        [
+          "samples/fetuccine/bb4_vl3_rr1.wav",
+          58,
+          1
+        ],
+        [
+          "samples/fetuccine/db3_vl3_rr1.wav",
+          37,
+          1
+        ],
+        [
+          "samples/fetuccine/db4_vl3_rr1.wav",
+          49,
+          1
+        ],
+        [
+          "samples/fetuccine/e2_vl3_rr1.wav",
+          28,
+          1
+        ],
+        [
+          "samples/fetuccine/e3_vl3_rr1.wav",
+          40,
+          1
+        ],
+        [
+          "samples/fetuccine/e4_vl3_rr1.wav",
+          52,
+          1
+        ],
+        [
+          "samples/fetuccine/g2_vl3_rr1.wav",
+          31,
+          1
+        ],
+        [
+          "samples/fetuccine/g3_vl3_rr1.wav",
+          43,
+          1
+        ],
+        [
+          "samples/fetuccine/g4_vl3_rr1.wav",
+          55,
+          1
+        ],
+        [
+          "samples/fetuccine/bb2_vl3_rr2.wav",
+          34,
+          1
+        ],
+        [
+          "samples/fetuccine/bb3_vl3_rr2.wav",
+          46,
+          1
+        ],
+        [
+          "samples/fetuccine/bb4_vl3_rr2.wav",
+          58,
+          1
+        ],
+        [
+          "samples/fetuccine/db3_vl3_rr2.wav",
+          37,
+          1
+        ],
+        [
+          "samples/fetuccine/db4_vl3_rr2.wav",
+          49,
+          1
+        ],
+        [
+          "samples/fetuccine/e2_vl3_rr2.wav",
+          28,
+          1
+        ],
+        [
+          "samples/fetuccine/e3_vl3_rr2.wav",
+          40,
+          1
+        ],
+        [
+          "samples/fetuccine/e4_vl3_rr2.wav",
+          52,
+          1
+        ],
+        [
+          "samples/fetuccine/g2_vl3_rr2.wav",
+          31,
+          1
+        ],
+        [
+          "samples/fetuccine/g3_vl3_rr2.wav",
+          43,
+          1
+        ],
+        [
+          "samples/fetuccine/g4_vl3_rr2.wav",
+          55,
+          1
+        ]
+      ]
+    },
+    "roomhtom": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/oh/htom/oh_htom_center_vl4.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/htom/oh_htom_center_vl5.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/htom/oh_htom_center_vl6.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/htom/oh_htom_center_vl10.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/htom/oh_htom_center_vl11.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/htom/oh_htom_center_vl12.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "roomltom": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/oh/ltom/oh_ltom_center_vl4.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/ltom/oh_ltom_center_vl5.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/ltom/oh_ltom_center_vl6.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/ltom/oh_ltom_center_vl10.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/ltom/oh_ltom_center_vl11.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/ltom/oh_ltom_center_vl12.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "roomRide": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/oh/ride/oh_ride_ride_vl1_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/ride/oh_ride_ride_vl1_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/ride/oh_ride_ride_vl1_rr3.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/ride/oh_ride_ride_vl2_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/ride/oh_ride_ride_vl2_rr2.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/ride/oh_ride_ride_vl2_rr3.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "pedal": {
+      "source": "sfzinstruments/virtuosity_drums",
+      "takes": [
+        [
+          "Samples/oh/hh/oh_hh_pedal_vl1_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/hh/oh_hh_pedal_vl1_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/hh/oh_hh_pedal_vl1_rr3.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/oh/hh/oh_hh_pedal_vl2_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/hh/oh_hh_pedal_vl2_rr2.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/oh/hh/oh_hh_pedal_vl2_rr3.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "dryhtom": {
+      "source": "sfzinstruments/karoryfer.big-rusty-drums",
+      "takes": [
+        [
+          "Samples/tom_14/center/cl/t14_vl2_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_14/center/cl/t14_vl2_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_14/center/cl/t14_vl2_rr3.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_14/center/cl/t14_vl5_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/tom_14/center/cl/t14_vl5_rr2.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/tom_14/center/cl/t14_vl5_rr3.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "dryltom": {
+      "source": "sfzinstruments/karoryfer.big-rusty-drums",
+      "takes": [
+        [
+          "Samples/tom_18/center/cl/t18_vl2_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_18/center/cl/t18_vl2_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_18/center/cl/t18_vl2_rr3.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_18/center/cl/t18_vl5_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/tom_18/center/cl/t18_vl5_rr2.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/tom_18/center/cl/t18_vl5_rr3.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "dryRide": {
+      "source": "sfzinstruments/karoryfer.big-rusty-drums",
+      "takes": [
+        [
+          "Samples/ride_22/rd/cl/rd_vl1_rr1.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/ride_22/rd/cl/rd_vl1_rr2.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/ride_22/rd/cl/rd_vl1_rr3.flac",
+          0,
+          0
+        ],
+        [
+          "Samples/ride_22/rd/cl/rd_vl3_rr1.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/ride_22/rd/cl/rd_vl3_rr2.flac",
+          0,
+          1
+        ],
+        [
+          "Samples/ride_22/rd/cl/rd_vl3_rr3.flac",
+          0,
+          1
+        ]
+      ]
+    },
+    "brushhtom": {
+      "source": "sfzinstruments/karoryfer.swirly-drums",
+      "takes": [
+        [
+          "Samples/tom_mhi/tom_mhi_vl4_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_mhi/tom_mhi_vl4_rr2.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_mhi/tom_mhi_vl4_rr3.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_mhi/tom_mhi_vl8_rr1.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/tom_mhi/tom_mhi_vl8_rr2.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/tom_mhi/tom_mhi_vl8_rr3.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "brushltom": {
+      "source": "sfzinstruments/karoryfer.swirly-drums",
+      "takes": [
+        [
+          "Samples/tom_floor/tom_floor_vl4_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_floor/tom_floor_vl4_rr2.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_floor/tom_floor_vl4_rr3.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/tom_floor/tom_floor_vl8_rr1.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/tom_floor/tom_floor_vl8_rr2.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/tom_floor/tom_floor_vl8_rr3.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "brushRide": {
+      "source": "sfzinstruments/karoryfer.swirly-drums",
+      "takes": [
+        [
+          "Samples/ride/ride_vl4_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/ride/ride_vl4_rr2.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/ride/ride_vl4_rr3.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/ride/ride_vl8_rr1.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/ride/ride_vl8_rr2.wav",
+          0,
+          1
+        ],
+        [
+          "Samples/ride/ride_vl8_rr3.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "cabasa": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Struck Idiophones/Cabasa/Cabasa1_Rub_v1_rr1_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Cabasa/Cabasa1_Rub_v1_rr2_Mid.wav",
+          0,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Cabasa/Cabasa1_Rub_v2_rr1_Mid.wav",
+          0,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Cabasa/Cabasa1_Rub_v2_rr2_Mid.wav",
+          0,
+          1
+        ]
+      ]
+    },
+    "trumpet": {
+      "source": "sgossner/VSCO-2-CE",
+      "takes": [
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_A#2_v1_rr1.wav",
+          58,
+          0
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_A#2_v3_rr1.wav",
+          58,
+          1
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_A#3_v1_rr1.wav",
+          70,
+          0
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_A#3_v3_rr1.wav",
+          70,
+          1
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_A4_v1_rr1.wav",
+          81,
+          0
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_A4_v3_rr1.wav",
+          81,
+          1
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_C3_v1_rr1.wav",
+          60,
+          0
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_C3_v3_rr1.wav",
+          60,
+          1
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_D#3_v1_rr1.wav",
+          63,
+          0
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_D#3_v3_rr1.wav",
+          63,
+          1
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_D4_v1_rr1.wav",
+          74,
+          0
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_D4_v3_rr1.wav",
+          74,
+          1
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_F4_v1_rr1.wav",
+          77,
+          0
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_F4_v3_rr1.wav",
+          77,
+          1
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_G#3_v1_rr1.wav",
+          68,
+          0
+        ],
+        [
+          "Brass/Trumpet/harmonM-sus/Sum_SHTrumpet_harmonM-sus_G#3_v3_rr1.wav",
+          68,
+          1
+        ]
+      ]
+    },
+    "pizz": {
+      "source": "sgossner/VSCO-2-CE",
+      "takes": [
+        [
+          "Strings/Cello Section/pizzT/pizzT_B1_v1_RR1.wav",
+          47,
+          0
+        ],
+        [
+          "Strings/Cello Section/pizzT/pizzT_B1_v1_RR2.wav",
+          47,
+          0
+        ],
+        [
+          "Strings/Cello Section/pizzT/pizzT_D2_v1_RR1.wav",
+          50,
+          0
+        ],
+        [
+          "Strings/Cello Section/pizzT/pizzT_D2_v1_RR2.wav",
+          50,
+          0
+        ],
+        [
+          "Strings/Cello Section/pizzT/pizzT_F2_v1_RR1.wav",
+          53,
+          0
+        ],
+        [
+          "Strings/Cello Section/pizzT/pizzT_F2_v1_RR2.wav",
+          53,
+          0
+        ],
+        [
+          "Strings/Cello Section/pizzT/pizzT_G1_v1_RR1.wav",
+          43,
+          0
+        ],
+        [
+          "Strings/Cello Section/pizzT/pizzT_G1_v1_RR2.wav",
+          43,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_A2_v1_rr1.wav",
+          57,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_A2_v1_rr2.wav",
+          57,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_A3_v1_rr1.wav",
+          69,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_A3_v1_rr2.wav",
+          69,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_B2_v1_rr1.wav",
+          59,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_B2_v1_rr2.wav",
+          59,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_B4_v1_rr1.wav",
+          83,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_B4_v1_rr2.wav",
+          83,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_C4_v1_rr1.wav",
+          72,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_C4_v1_rr2.wav",
+          72,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_D3_v1_rr1.wav",
+          62,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_D3_v1_rr2.wav",
+          62,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_D5_v1_rr1.wav",
+          86,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_D5_v1_rr2.wav",
+          86,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_E4_v1_rr1.wav",
+          76,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_E4_v1_rr2.wav",
+          76,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_F#3_v1_rr1.wav",
+          66,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_F#3_v1_rr2.wav",
+          66,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_G2_v1_rr1.wav",
+          55,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_G2_v1_rr2.wav",
+          55,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_G4_v1_rr1.wav",
+          79,
+          0
+        ],
+        [
+          "Strings/Violin Section/Pizz/VlnEns_Pizz_G4_v1_rr2.wav",
+          79,
+          0
+        ]
+      ]
+    },
+    "kalimba": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_A#2_k8_50_100_rr2.wav",
+          58,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_A#3_k18_50_100_rr2.wav",
+          70,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_A#4_k2_50_100_rr2.wav",
+          82,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_B4_k23_50_100_rr2.wav",
+          83,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_C#3_k16_50_100_rr2.wav",
+          61,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_C#4_k5_50_100_rr2.wav",
+          73,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_C#5_k24_50_100_rr2.wav",
+          85,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_D#2_k14_50_100_rr2.wav",
+          51,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_D#3_k7_50_100_rr2.wav",
+          63,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_D#4_k20_50_100_rr2.wav",
+          75,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_D#4_k4_50_100_rr2.wav",
+          75,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_D4_k19_50_100_rr2.wav",
+          74,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_E5_k25_50_100_rr2.wav",
+          88,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_F#5_k1_50_100_rr2.wav",
+          90,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_F2_k9alt_50_100_rr2.wav",
+          53,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_F3_k17_50_100_rr2.wav",
+          65,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_F4_k21_50_100_rr2.wav",
+          77,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_F4_k3_50_100_rr2.wav",
+          77,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_G#5_k26_50_100_rr2.wav",
+          92,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_G2_k15_50_100_rr2.wav",
+          55,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_G3_k6_50_100_rr2.wav",
+          67,
+          0
+        ],
+        [
+          "Idiophones/Plucked Idiophones/Kalimba, Tanzania/MBira3_pluck_Main_G4_k22_50_100_rr2.wav",
+          79,
+          0
+        ]
+      ]
+    },
+    "balafon": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_C#3_vl1_rr1_Mid.wav",
+          61,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_C#3_vl3_rr1_Mid.wav",
+          61,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_C4_vl1_rr1_Mid.wav",
+          72,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_C4_vl3_rr2_Mid.wav",
+          72,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_C5_vl1_rr1_Mid.wav",
+          84,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_C5_vl3_rr1_Mid.wav",
+          84,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_F3_vl1_rr1_Mid.wav",
+          65,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_F3_vl3_rr1_Mid.wav",
+          65,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_F4_vl1_rr2_Mid.wav",
+          77,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_F4_vl3_rr1_Mid.wav",
+          77,
+          1
+        ],
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_F5_vl1_rr1_Mid.wav",
+          89,
+          0
+        ],
+        [
+          "Idiophones/Struck Idiophones/Balafon/Soft Mallet/EthnicXylo_softM_F5_vl3_rr1_Mid.wav",
+          89,
+          1
+        ]
+      ]
+    },
+    "deadpluck": {
+      "source": "sfzinstruments/karoryfer.sneakybass",
+      "takes": [
+        [
+          "Samples/mute/sneakybass_c3_mute_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/mute/sneakybass_eb3_mute_rr1.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/mute/sneakybass_c3_mute_rr2.wav",
+          0,
+          0
+        ],
+        [
+          "Samples/mute/sneakybass_eb3_mute_rr2.wav",
+          0,
+          0
+        ]
+      ]
+    },
+    "ocarina": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_A#4.wav",
+          82,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_A3.wav",
+          69,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_A4.wav",
+          81,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_B3.wav",
+          71,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_C#4.wav",
+          73,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_C#5.wav",
+          85,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_C5.wav",
+          84,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_D4.wav",
+          74,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_E4.wav",
+          76,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_F#4.wav",
+          78,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Ocarina, Typical/Sustains/Sus/StdOcarina_Sus_G#4.wav",
+          80,
+          0
+        ]
+      ]
+    },
+    "organ": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_A#1_rr1.wav",
+          46,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_A#2_rr1.wav",
+          58,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_A#3_rr1.wav",
+          70,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_A#4_rr1.wav",
+          82,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_C2_rr1.wav",
+          48,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_C3_rr1.wav",
+          60,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_C4_rr1.wav",
+          72,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_C5_rr1.wav",
+          84,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_D2_rr1.wav",
+          50,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_D3_rr1.wav",
+          62,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_D4_rr1.wav",
+          74,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_E2_rr1.wav",
+          52,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_E3_rr1.wav",
+          64,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_E4_rr1.wav",
+          76,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_F#2_rr1.wav",
+          54,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_F#3_rr1.wav",
+          66,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_F#4_rr1.wav",
+          78,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_G#2_rr1.wav",
+          56,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_G#3_rr1.wav",
+          68,
+          0
+        ],
+        [
+          "Aerophones/Edge-blown Aerophones/Renaissance Organ/8'/RenOrgan_8foot_Room_G#4_rr1.wav",
+          80,
+          0
+        ]
+      ]
+    },
+    "dantranh": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/B1_ff_1.wav",
+          47,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/B1_mf_1.wav",
+          47,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/B2_ff_1.wav",
+          59,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/B3_ff_1.wav",
+          71,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/B3_mf_1.wav",
+          71,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/B4_ff_1.wav",
+          83,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/B4_mf_1.wav",
+          83,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/C#2_ff_1.wav",
+          49,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/C#2_mf_1.wav",
+          49,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/C#3_ff_1.wav",
+          61,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/C#3_mf_1.wav",
+          61,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/C#4_ff_1.wav",
+          73,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/C#4_mf_1.wav",
+          73,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/D#2_ff_1.wav",
+          51,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/D#2_mf_1.wav",
+          51,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/D#3_ff_1.wav",
+          63,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/D#3_mf_1.wav",
+          63,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/D#4_ff_1.wav",
+          75,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/D#4_mf_1.wav",
+          75,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/F#2_ff_1.wav",
+          54,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/F#2_mf_1.wav",
+          54,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/F#3_ff_1.wav",
+          66,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/F#3_mf_1.wav",
+          66,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/F#4_ff_1.wav",
+          78,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/F#4_mf_1.wav",
+          78,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/G#2_ff_1.wav",
+          56,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/G#2_mf_1.wav",
+          56,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/G#3_ff_1.wav",
+          68,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/G#3_mf_1.wav",
+          68,
+          0
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/G#4_ff_1.wav",
+          80,
+          1
+        ],
+        [
+          "Chordophones/Zithers/Dan Tranh/Normal/G#4_mf_1.wav",
+          80,
+          0
+        ]
+      ]
+    },
+    "clavi": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_C2_vl1.wav",
+          60,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_C2_vl3.wav",
+          60,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_C3_vl1.wav",
+          72,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_C3_vl3.wav",
+          72,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_C4_vl1.wav",
+          84,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_C4_vl3.wav",
+          84,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_E2_vl1.wav",
+          64,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_E2_vl3.wav",
+          64,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_E3_vl1.wav",
+          76,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_E3_vl3.wav",
+          76,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_E4_vl1.wav",
+          88,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_E4_vl3.wav",
+          88,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_G#1_vl1.wav",
+          56,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_G#1_vl3.wav",
+          56,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_G#2_vl1.wav",
+          68,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_G#2_vl3.wav",
+          68,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_G#3_vl1.wav",
+          80,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/Clavisynth/Clavisynth_G#3_vl3.wav",
+          80,
+          1
+        ]
+      ]
+    },
+    "fmkeys": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_C2_vl1.wav",
+          36,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_C2_vl3.wav",
+          36,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_C3_vl1.wav",
+          48,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_C3_vl3.wav",
+          48,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_C4_vl1.wav",
+          60,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_C4_vl3.wav",
+          60,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_C5_vl1.wav",
+          72,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_C5_vl3.wav",
+          72,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_E2_vl1.wav",
+          40,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_E2_vl3.wav",
+          40,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_E3_vl1.wav",
+          52,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_E3_vl3.wav",
+          52,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_E4_vl1.wav",
+          64,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_E4_vl3.wav",
+          64,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_E5_vl1.wav",
+          76,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_E5_vl3.wav",
+          76,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_G#1_vl1.wav",
+          32,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_G#1_vl3.wav",
+          32,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_G#2_vl1.wav",
+          44,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_G#2_vl3.wav",
+          44,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_G#3_vl1.wav",
+          56,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_G#3_vl3.wav",
+          56,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_G#4_vl1.wav",
+          68,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_G#4_vl3.wav",
+          68,
+          1
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_G#5_vl1.wav",
+          80,
+          0
+        ],
+        [
+          "Electrophones/TX81Z/FM Piano/FMPiano_G#5_vl3.wav",
+          80,
+          1
+        ]
+      ]
+    },
+    "glass": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Idiophones/Friction Idiophones/Wine Glasses/Sustains/Fast/glass1_D#4_Fast_1_main.wav",
+          75,
+          0
+        ],
+        [
+          "Idiophones/Friction Idiophones/Wine Glasses/Sustains/Fast/glass2_F#4_Fast_1_Main.wav",
+          78,
+          0
+        ],
+        [
+          "Idiophones/Friction Idiophones/Wine Glasses/Sustains/Fast/glass3_A#4_Fast_1_Main.wav",
+          82,
+          0
+        ],
+        [
+          "Idiophones/Friction Idiophones/Wine Glasses/Sustains/Fast/glass4_D5_Fast_1_Main.wav",
+          86,
+          0
+        ]
+      ]
+    },
+    "cello": {
+      "source": "sgossner/VSCO-2-CE",
+      "takes": [
+        [
+          "Strings/Cello Section/susvib/susvib_A2_v1_1.wav",
+          57,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_A2_v3_1.wav",
+          57,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_B1_v1_1.wav",
+          47,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_B1_v3_1.wav",
+          47,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_B3_v1_1.wav",
+          71,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_B3_v3_1.wav",
+          71,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_C1_v1_1.wav",
+          36,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_C1_v3_1.wav",
+          36,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_C3_v1_1.wav",
+          60,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_C3_v3_1.wav",
+          60,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_D2_v1_1.wav",
+          50,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_D2_v3_1.wav",
+          50,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_D4_v1_1.wav",
+          74,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_D4_v3_1.wav",
+          74,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_E1_v1_1.wav",
+          40,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_E1_v1_2.wav",
+          40,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_E1_v3_1.wav",
+          40,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_E3_v1_1.wav",
+          64,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_E3_v3_1.wav",
+          64,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_F2_v1_1.wav",
+          53,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_F2_v3_1.wav",
+          53,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_F4_v1_1.wav",
+          77,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_F4_v3_1.wav",
+          77,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_G1_v1_1.wav",
+          43,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_G1_v3_1.wav",
+          43,
+          1
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_G3_v1_1.wav",
+          67,
+          0
+        ],
+        [
+          "Strings/Cello Section/susvib/susvib_G3_v3_1.wav",
+          67,
+          1
+        ]
+      ]
+    },
+    "solo": {
+      "source": "sgossner/VSCO-2-CE",
+      "takes": [
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A3_f.wav",
+          57,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A3_p.wav",
+          57,
+          0
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A4_f.wav",
+          69,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A4_p.wav",
+          69,
+          0
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A5_f.wav",
+          81,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A5_p.wav",
+          81,
+          0
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C4_f.wav",
+          60,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C4_p.wav",
+          60,
+          0
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C5_f.wav",
+          72,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C5_p.wav",
+          72,
+          0
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C6_f.wav",
+          84,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C6_p.wav",
+          84,
+          0
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E4_f.wav",
+          64,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E4_p.wav",
+          64,
+          0
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E5_f.wav",
+          76,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E5_p.wav",
+          76,
+          0
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E6_f.wav",
+          88,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E6_p.wav",
+          88,
+          0
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G3_f.wav",
+          55,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G3_p.wav",
+          55,
+          0
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G4_f.wav",
+          67,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G4_p.wav",
+          67,
+          0
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G5_f.wav",
+          79,
+          1
+        ],
+        [
+          "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G5_p.wav",
+          79,
+          0
+        ]
+      ]
+    },
+    "clarinet": {
+      "source": "sgossner/VSCO-2-CE",
+      "takes": [
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_A#2_v1_rr1_sum.wav",
+          58,
+          0
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_A#2_v3_rr1_sum.wav",
+          58,
+          1
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_A#3_v1_rr1_sum.wav",
+          70,
+          0
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_A#3_v3_rr1_sum.wav",
+          70,
+          1
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_D2_v1_rr1_sum.wav",
+          50,
+          0
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_D2_v3_rr1_sum.wav",
+          50,
+          1
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_D3_v1_rr1_sum.wav",
+          62,
+          0
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_D3_v3_rr1_sum.wav",
+          62,
+          1
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_D4_v1_rr1_sum.wav",
+          74,
+          0
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_D4_v3_rr1_sum.wav",
+          74,
+          1
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_F2_v1_rr1_sum.wav",
+          53,
+          0
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_F2_v3_rr1_sum.wav",
+          53,
+          1
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_F3_v1_rr1_sum.wav",
+          65,
+          0
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_F3_v3_rr1_sum.wav",
+          65,
+          1
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_F4_v1_rr1_sum.wav",
+          77,
+          0
+        ],
+        [
+          "Woodwinds/Clarinet/susLong/DCClar_susLong_F4_v3_rr1_sum.wav",
+          77,
+          1
+        ]
+      ]
+    },
+    "stickgtr": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_D2_vl1_rr1.wav",
+          50,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_D2_vl3_rr1.wav",
+          50,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_E2_vl1_rr1.wav",
+          52,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_E2_vl3_rr1.wav",
+          52,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_F#2_vl1_rr1.wav",
+          54,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_F#2_vl3_rr2.wav",
+          54,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_G2_vl1_rr1.wav",
+          55,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_G2_vl3_rr1.wav",
+          55,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_A2_vl1_rr1.wav",
+          57,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_A2_vl3_rr1.wav",
+          57,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_B2_vl1_rr1.wav",
+          59,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_B2_vl3_rr1.wav",
+          59,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_C#3_vl1_rr1.wav",
+          61,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_C#3_vl3_rr1.wav",
+          61,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_D3_vl1_rr2.wav",
+          62,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_D3_vl3_rr1.wav",
+          62,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_A3_vl1_rr1.wav",
+          69,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_A3_vl3_rr1.wav",
+          69,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_A4_vl1_rr1.wav",
+          81,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_A4_vl3_rr1.wav",
+          81,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_B3_vl1_rr1.wav",
+          71,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_B3_vl3_rr1.wav",
+          71,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_C#4_vl1_rr1.wav",
+          73,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_C#4_vl3_rr1.wav",
+          73,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_D4_vl1_rr1.wav",
+          74,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_D4_vl3_rr1.wav",
+          74,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_E3_vl1_rr1.wav",
+          64,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_E3_vl3_rr1.wav",
+          64,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_E4_vl1_rr1.wav",
+          76,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_E4_vl3_rr1.wav",
+          76,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_F#3_vl1_rr1.wav",
+          66,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_F#3_vl3_rr1.wav",
+          66,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_F#4_vl1_rr1.wav",
+          78,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_F#4_vl3_rr1.wav",
+          78,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_G3_vl1_rr1.wav",
+          67,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_G3_vl3_rr1.wav",
+          67,
+          1
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_G4_vl1_rr1.wav",
+          79,
+          0
+        ],
+        [
+          "Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_G4_vl3_rr1.wav",
+          79,
+          1
+        ]
+      ]
+    },
+    "harmonica": {
+      "source": "sgossner/VCSL",
+      "takes": [
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_C3.wav",
+          60,
+          0
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_C4.wav",
+          72,
+          0
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_C5.wav",
+          84,
+          0
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_C6.wav",
+          96,
+          0
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_E3.wav",
+          64,
+          0
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_E4.wav",
+          76,
+          0
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_E5.wav",
+          88,
+          0
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_G4.wav",
+          79,
+          0
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_G5.wav",
+          91,
+          0
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_C3.wav",
+          60,
+          1
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_C4.wav",
+          72,
+          1
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_C5.wav",
+          84,
+          1
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_C6.wav",
+          96,
+          1
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_E3.wav",
+          64,
+          1
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_E4.wav",
+          76,
+          1
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_E5.wav",
+          88,
+          1
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_G3.wav",
+          67,
+          1
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_G4.wav",
+          79,
+          1
+        ],
+        [
+          "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Vib/Hohner-Special20_Vib_G5.wav",
+          91,
+          1
+        ]
+      ]
+    },
+    "jazzgtr": {
+      "source": "sfzinstruments/karoryfer.shinyguitar",
+      "takes": [
+        [
+          "Samples/electric/a2_vl1_rr1_2.wav",
+          45,
+          0
+        ],
+        [
+          "Samples/electric/a2_vl3_rr1_2.wav",
+          45,
+          1
+        ],
+        [
+          "Samples/electric/a3_vl1_rr1_2.wav",
+          57,
+          0
+        ],
+        [
+          "Samples/electric/a3_vl3_rr1_2.wav",
+          57,
+          1
+        ],
+        [
+          "Samples/electric/a4_vl1_rr1_2.wav",
+          69,
+          0
+        ],
+        [
+          "Samples/electric/a4_vl3_rr1_2.wav",
+          69,
+          1
+        ],
+        [
+          "Samples/electric/a5_vl1_rr1_2.wav",
+          81,
+          0
+        ],
+        [
+          "Samples/electric/a5_vl3_rr1_2.wav",
+          81,
+          1
+        ],
+        [
+          "Samples/electric/c3_vl1_rr1_2.wav",
+          48,
+          0
+        ],
+        [
+          "Samples/electric/c3_vl3_rr1_2.wav",
+          48,
+          1
+        ],
+        [
+          "Samples/electric/c4_vl1_rr1_2.wav",
+          60,
+          0
+        ],
+        [
+          "Samples/electric/c4_vl3_rr1_2.wav",
+          60,
+          1
+        ],
+        [
+          "Samples/electric/c5_vl1_rr1_2.wav",
+          72,
+          0
+        ],
+        [
+          "Samples/electric/c5_vl3_rr1_2.wav",
+          72,
+          1
+        ],
+        [
+          "Samples/electric/c6_vl1_rr1_2.wav",
+          84,
+          0
+        ],
+        [
+          "Samples/electric/c6_vl3_rr1_2.wav",
+          84,
+          1
+        ],
+        [
+          "Samples/electric/eb3_vl1_rr1_2.wav",
+          51,
+          0
+        ],
+        [
+          "Samples/electric/eb3_vl3_rr1_2.wav",
+          51,
+          1
+        ],
+        [
+          "Samples/electric/eb4_vl1_rr1_2.wav",
+          63,
+          0
+        ],
+        [
+          "Samples/electric/eb4_vl3_rr1_2.wav",
+          63,
+          1
+        ],
+        [
+          "Samples/electric/eb5_vl1_rr1_2.wav",
+          75,
+          0
+        ],
+        [
+          "Samples/electric/eb5_vl3_rr1_2.wav",
+          75,
+          1
+        ],
+        [
+          "Samples/electric/gb2_vl1_rr1_2.wav",
+          42,
+          0
+        ],
+        [
+          "Samples/electric/gb2_vl3_rr1_2.wav",
+          42,
+          1
+        ],
+        [
+          "Samples/electric/gb3_vl1_rr1_2.wav",
+          54,
+          0
+        ],
+        [
+          "Samples/electric/gb3_vl3_rr1_2.wav",
+          54,
+          1
+        ],
+        [
+          "Samples/electric/gb4_vl1_rr1_2.wav",
+          66,
+          0
+        ],
+        [
+          "Samples/electric/gb4_vl3_rr1_2.wav",
+          66,
+          1
+        ],
+        [
+          "Samples/electric/gb5_vl1_rr1_2.wav",
+          78,
+          0
+        ],
+        [
+          "Samples/electric/gb5_vl3_rr1_2.wav",
+          78,
+          1
+        ]
+      ]
+    },
+    "brass": {
+      "source": "sgossner/VSCO-2-CE",
+      "takes": [
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_A#3_v1_rr1.wav",
+          70,
+          0
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_A#3_v3_rr1.wav",
+          70,
+          1
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_A2_v1_rr1.wav",
+          57,
+          0
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_A2_v3_rr1.wav",
+          57,
+          1
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_A4_v1_rr1.wav",
+          81,
+          0
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_A4_v3_rr1.wav",
+          81,
+          1
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_C3_v1_rr1.wav",
+          60,
+          0
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_C3_v3_rr1.wav",
+          60,
+          1
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_C5_v1_rr1.wav",
+          84,
+          0
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_C5_v3_rr1.wav",
+          84,
+          1
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_D#3_v1_rr1.wav",
+          63,
+          0
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_D#3_v3_rr1.wav",
+          63,
+          1
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_D4_v1_rr1.wav",
+          74,
+          0
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_D4_v3_rr1.wav",
+          74,
+          1
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_F2_v1_rr1.wav",
+          53,
+          0
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_F2_v3_rr1.wav",
+          53,
+          1
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_F4_v1_rr1.wav",
+          77,
+          0
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_F4_v3_rr1.wav",
+          77,
+          1
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_G3_v1_rr1.wav",
+          67,
+          0
+        ],
+        [
+          "Brass/Trumpet/sus/Sum_SHTrumpet_sus_G3_v3_rr1.wav",
+          67,
+          1
+        ]
+      ]
+    },
+    "horn": {
+      "source": "sgossner/VSCO-2-CE",
+      "takes": [
+        [
+          "Brass/F Horn/sus/MOHorn_sus_A#1_v1_1.wav",
+          46,
+          0
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_A#1_v3_1.wav",
+          46,
+          1
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_A0_v1_1.wav",
+          33,
+          0
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_A2_v1_1.wav",
+          57,
+          0
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_A2_v3_1.wav",
+          57,
+          1
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_C1_v1_1.wav",
+          36,
+          0
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_C1_v3_1.wav",
+          36,
+          1
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_C3_v1_1.wav",
+          60,
+          0
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_C3_v3_1.wav",
+          60,
+          1
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_D#1_v1_1.wav",
+          39,
+          0
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_D#1_v3_1.wav",
+          39,
+          1
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_D2_v1_1.wav",
+          50,
+          0
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_D2_v3_1.wav",
+          50,
+          1
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_D4_v1_1.wav",
+          74,
+          0
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_F2_v1_1.wav",
+          53,
+          0
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_F2_v3_1.wav",
+          53,
+          1
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_F4_v1_1.wav",
+          77,
+          0
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_G1_v1_1.wav",
+          43,
+          0
+        ],
+        [
+          "Brass/F Horn/sus/MOHorn_sus_G1_v3_1.wav",
+          43,
+          1
+        ]
+      ]
+    },
+    "nylon": {
+      "source": "https://freepats.zenvoid.org/Guitar/SpanishClassicalGuitar/SpanishClassicalGuitar-SFZ+FLAC-20190618.7z",
+      "takes": [
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/A#3.flac",
+          58,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/A#4.flac",
+          70,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/A#5.flac",
+          82,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/A2.flac",
+          45,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/A3.flac",
+          57,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/A4.flac",
+          69,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/A5.flac",
+          81,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/B2.flac",
+          47,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/B3.flac",
+          59,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/B4.flac",
+          71,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/B5.flac",
+          83,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/C#4.flac",
+          61,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/C#5.flac",
+          73,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/C3.flac",
+          48,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/C4.flac",
+          60,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/C5.flac",
+          72,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/D#4.flac",
+          63,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/D#5.flac",
+          75,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/D3.flac",
+          50,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/D4.flac",
+          62,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/D5.flac",
+          74,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/E2.flac",
+          40,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/E3.flac",
+          52,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/E4.flac",
+          64,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/E5.flac",
+          76,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/F#3.flac",
+          54,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/F#4.flac",
+          66,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/F#5.flac",
+          78,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/F2.flac",
+          41,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/F3.flac",
+          53,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/F4.flac",
+          65,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/F5.flac",
+          77,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/G#3.flac",
+          56,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/G#5.flac",
+          80,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/G2.flac",
+          43,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/G3.flac",
+          55,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/G4.flac",
+          67,
+          0
+        ],
+        [
+          "SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/G5.flac",
+          79,
+          0
+        ]
+      ]
+    }
+  }
+}

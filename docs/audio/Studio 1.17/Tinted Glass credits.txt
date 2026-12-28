@@ -1,0 +1,6 @@
+Tinted Glass
+
+VocalSet (Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo, 2018), https://zenodo.org/records/1442513, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/, edited and repitched.
+Vocals from f5, f2, f3 and f8. Isolated sung syllables, scales, arpeggios and breaths were trimmed, filtered, repitched, layered and sliced.
+
+Stage 73 electric piano from jRhodes3d by Jeffrey Learman. https://github.com/sfzinstruments/jlearman.jRhodes3d

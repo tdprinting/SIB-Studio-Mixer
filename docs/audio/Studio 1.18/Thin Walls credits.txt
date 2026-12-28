@@ -1,0 +1,6 @@
+Thin Walls
+
+VocalSet (Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo, 2018), https://zenodo.org/records/1442513, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/, edited and repitched.
+Vocals from f5, f3, f2 and f8. Isolated sung syllables, scales, arpeggios and breaths were trimmed, filtered, repitched, layered and sliced.
+
+Recorded instruments and drums from the SIB session collections. See sib_studio/data/Session-credits.txt for the CC0 instrument sources.
