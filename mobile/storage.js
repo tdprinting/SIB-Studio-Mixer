@@ -18,13 +18,14 @@ async function tx(mode,fn){
 }
 export async function save(item){
  const id=crypto.randomUUID()
- // Store a plain buffer. Old Safari releases cannot persist Blob objects reliably.
- await tx('readwrite',s=>s.put({id,name:item.name,plan:item.plan,part:item.part,created:Date.now(),type:item.type}))
+ // Keep the song and its audio together even if the device runs out of space.
+ // Use a buffer because older Safari releases cannot reliably persist Blobs.
+ const data=await item.audio.arrayBuffer()
+ await tx('readwrite',s=>{
+   s.put({id:'audio-'+id,data,editor:item.editor})
+   return s.put({id,name:item.name,plan:item.plan,part:item.part,created:Date.now(),type:item.audio.type})
+ })
  return id
-}
-export async function saveAudio(id,audio){
- const data=await audio.arrayBuffer()
- await tx('readwrite',s=>s.put({id:'audio-'+id,data}))
 }
 export function loadAudio(id){return tx('readonly',s=>s.get('audio-'+id))}
 export async function library(load){

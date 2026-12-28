@@ -6,6 +6,7 @@ build/
 dist/
 *.spec
 !SIB Studio Mixer.spec
+!SIB Studio Mixer-mac.spec
 *.egg-info/
 .pytest_cache/
 SIB Studio Projects/

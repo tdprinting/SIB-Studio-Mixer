@@ -543,9 +543,10 @@ def accompany(plan, bar, degree, keys, previous=None):
     elif mode == "pick":
         hits = _pick(bar, style, seed, low, alternate, notes)
     else:
-        if country and acoustic and plan["playing"].get("country") == "shuffle":
+        country_pattern = (plan.get("playing") or {}).get("country")
+        if country and acoustic and country_pattern == "shuffle":
             hits = _shuffle_strum(bar, seed, low, alternate, notes)
-        elif country and acoustic and plan["playing"].get("country") == "radio" and plan.get("density") != "original":
+        elif country and acoustic and country_pattern == "radio" and plan.get("density") != "original":
             hits = _radio_strum(bar, seed, low, alternate, notes)
         elif country and acoustic:
             hits = _brush(bar, seed, low, alternate, notes)

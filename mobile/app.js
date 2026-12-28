@@ -1,10 +1,11 @@
 import {$,all,el,btn,label,select,tabs,icon,repaint,showWave,update,error,toast,sheet,close,pretty} from './ui.js'
 import {preview,unpack,filename,projectDir,sources,resolveMedia,mono} from './audio.js'
-import {library,save,saveAudio,loadAudio,offline,share} from './storage.js'
+import {library,save,loadAudio,offline,share} from './storage.js'
 import {editor} from './editor.js'
 
 const player=$('#player'),keys=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
 let C,worker,cancelJob,session,clip,rec,recTimer,pads=[],padStart,history=[],pendingFiles=[],busy=false
+let cacheReady
 const auto={'':'Auto'},list=x=>Object.fromEntries(x.map(k=>[k,pretty(k)]))
 const guard=fn=>async(...args)=>{try{return await fn(...args)}catch(e){error(e)}}
 function show(tab){
@@ -28,6 +29,10 @@ async function request(data){
  if(busy)throw Error('Wait for the current render or cancel it first.')
  work(true)
  try{
+  if(!worker&&cacheReady){
+   const cancelled=new Promise((_,reject)=>{cancelJob=()=>reject(Error('Render cancelled.'))})
+   await Promise.race([cacheReady,cancelled,new Promise(resolve=>setTimeout(resolve,4000))])
+  }
   return await new Promise((ok,no)=>{
    worker??=new Worker('worker.js')
    cancelJob=()=>{worker?.terminate();worker=null;no(Error('Render cancelled. Your previous take is still available.'))}
@@ -74,6 +79,10 @@ function preset(i){
  metadata()
 }
 async function init(){
+ if('serviceWorker' in navigator){
+  cacheReady=navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready)
+    .catch(()=>toast('Offline mode needs HTTPS.'))
+ }
  C=await(await fetch('catalog.json')).json()
  $('#credits').textContent='SIB Studio Mixer '+C.version+' · Tevin Dahl and Erik Lewis. '+C.credit
  C.presets.forEach((p,i)=>$('#preset').add(new Option(p.name,String(i))))
@@ -98,7 +107,6 @@ async function init(){
  preset('0')
  $('#generate').disabled=false
  show('make')
- if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>toast('Offline mode needs HTTPS.'))
 }
 init().catch(error)
 function values(){
@@ -162,7 +170,7 @@ const undo=guard(async()=>{
 player.onplay=()=>{icon($('#play'),'pause');$('#play').setAttribute('aria-label','Pause')}
 player.onpause=()=>{icon($('#play'),'play');$('#play').setAttribute('aria-label','Play')}
 player.ontimeupdate=player.onloadedmetadata=update
-player.onerror=()=>error(Error('Safari could not play this file. Try WAV or AAC.'))
+player.onerror=()=>error(Error(session?.info?'This browser could not play the mix. You can still save it or share the WAV.':'This browser could not play this file. Try WAV or AAC.'))
 $('#play').onclick=()=>player.paused?player.play().catch(error):player.pause()
 $('#restart').onclick=()=>{player.currentTime=0;player.play().catch(error)}
 $('#loop').onclick=()=>{player.loop=!player.loop;$('#loop').setAttribute('aria-pressed',player.loop)}
@@ -228,8 +236,8 @@ $('#save').onclick=()=>{
    close()
    const s=session,name=filename(field.value)
    const plan=s.info?{...s.info.plan,title:name}:null
-   const id=await save({name,plan,part:s.part,type:s.audio.type})
-   await saveAudio(id,s.audio)
+   const {plan:original,...editor}=s.info||{}
+   await save({name,plan,part:s.part,audio:s.audio,editor:original?editor:null})
    s.name=name;if(plan)s.info.plan=plan
    $('#title').textContent=name;toast('Saved to Library')
  }),'main'))
@@ -237,9 +245,19 @@ $('#save').onclick=()=>{
 const load=guard(async item=>{
  const file=await loadAudio(item.id)
  if(!file){if(item.plan)return openBeat(item.plan);throw Error('Audio unavailable. Reopen the original file.')}
+ $('#alert').hidden=true
  if(item.plan){
-  const result=await request({action:'inspect',plan:item.plan})
-  history=[];playResult({...result,bytes:file.data},0,item.part)
+  // Playback must work offline, even if the engine hasn't been downloaded.
+  history=[]
+  if(file.editor)return playResult({takes:[{...file.editor,plan:item.plan}],bytes:file.data},0,item.part)
+  // Legacy entries have no cached editor data. Play immediately and load the editor on demand.
+  raw(new Blob([file.data],{type:item.type}),item.name,'On this device')
+  session.info={plan:item.plan};session.part=item.part;session.takes=[session.info];session.index=0
+  if(item.part!=='full')$('#playTag').textContent='4 BARS'
+  $('#songActions').append(btn('Open editor',guard(async()=>{
+    const result=await request({action:'inspect',plan:item.plan})
+    playResult({...result,bytes:file.data},0,item.part)
+  }),'main'))
  }else raw(new Blob([file.data],{type:item.type}),item.name,'On this device')
 })
 function send(file){close();return share(file)}
