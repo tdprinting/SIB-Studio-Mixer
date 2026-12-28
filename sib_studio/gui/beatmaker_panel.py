@@ -1003,6 +1003,10 @@ class BeatMakerPanel(QScrollArea):
         self.band_off = self.band_menu.addAction("Turn all off", lambda: self.set_band("all", False))
         self._sync_band({})
         self.effect_menu = voicings.addMenu("Instrument effect")
+        self.beat_vocals = voicings.addAction("Beat vocals")
+        self.beat_vocals.setCheckable(True)
+        self.beat_vocals.setVisible(False)
+        self.beat_vocals.triggered.connect(self._toggle_beat_vocals)
         self.vocal_hook_menu = voicings.addMenu("Vocal hook")
         self.vocal_hook_menu.menuAction().setVisible(recorded)
         self.vocal_hook_actions = {}
@@ -1780,6 +1784,12 @@ class BeatMakerPanel(QScrollArea):
     def _muted_parts(self) -> set[str]:
         return E.mix_mutes({"mixer":self._mixer()})
 
+    def _toggle_beat_vocals(self, enabled):
+        if self.plan and not self._busy_now:
+            mix = E.voices.vocal_mixer(dict(self.plan, mixer=self._mixer()), enabled)
+            self._sync_mixer(dict(self.plan, gains=self._gains(), mixer=mix))
+            self._remix()
+
     def _sync_mixer(self, plan):
         """Restore a take without triggering any remixes while setting controls."""
         state = plan.get("mixer") or {}
@@ -1801,6 +1811,10 @@ class BeatMakerPanel(QScrollArea):
             self.part_levels[part].setText(f"{slider.value()}%")
         self.fx_row.setVisible(self._fx_stem is not None)
         self.rhythm_pair.setChecked(set(solo) == {"drums", "bass"})
+        singers = E.voices.vocal_parts(plan)
+        self.beat_vocals.setVisible(bool(singers))
+        self.beat_vocals.setChecked(bool(singers - E.mix_mutes(plan)))
+        self.part_labels["counter"].setText("Vocals" if "counter" in singers else "Counter")
 
     def _refresh_chord_strip(self):
         if not self.plan:
@@ -2884,6 +2898,7 @@ class BeatMakerPanel(QScrollArea):
             return
         plan = dict(self.plan, gains=self._gains(), mixer=self._mixer())
         self.rhythm_pair.setChecked(set(plan["mixer"]["solo"]) == {"drums", "bass"})
+        self.beat_vocals.setChecked(bool(E.voices.vocal_parts(plan) - E.mix_mutes(plan)))
         self.plan = plan
         unit_proc = self._unit_proc_stems
         fx_stem = self._fx_stem

@@ -28,9 +28,10 @@
 <div class="row apart"><label for="idea" class="heading">Your idea</label><div class="row"><button type="button" id="addAudio" class="text" data-icon="mic">Add audio</button><button type="button" id="blank" class="text">Clear</button></div></div>
 <textarea id="idea" rows="3" placeholder="Describe the instruments, groove and mood…"></textarea>
 <div class="fields" id="primary"></div>
+<div class="row apart choices"><label class="vocalSwitch"><input id="beatVocals" type="checkbox" role="switch" checked><span>Beat vocals</span></label><label class="switch"><input type="checkbox" id="takes"> Offer 3 takes</label></div>
 <button type="submit" class="main" id="generate" data-icon="spark" disabled>Generate beat</button>
 <p class="hint">Start with four bars. Render the full song in Session.</p>
-<div class="row apart action"><label class="switch"><input type="checkbox" id="takes"> Offer 3 takes</label><span id="cost">On-device audio</span></div>
+
 <details id="capture"><summary data-icon="mic">Start with your audio</summary>
 <p>Hum, beatbox, play an instrument or tap a rhythm. A short, clear phrase works best.</p>
 <div class="fields"><label class="wide">How to use it<select id="source"><option value="replay">Replay melody with new instruments</option><option value="sample">Play my original instrument</option><option value="hum">Follow my humming</option><option value="beatbox">Follow my beatbox</option></select></label></div>
@@ -52,7 +53,7 @@
 <div class="row apart clock"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
 <div class="row transport"><button class="icon" data-icon="restart" id="restart" aria-label="Restart"></button><button class="circle" id="play" data-icon="play" aria-label="Play"></button><button class="icon" id="loop" data-icon="loop" aria-label="Loop" aria-pressed="false"></button></div>
 <audio id="player" preload="auto" playsinline></audio></div>
-<div id="locations" class="chips"></div><div id="songActions"></div>
+<div id="voiceControl"></div><div id="locations" class="chips"></div><div id="songActions"></div>
 <div class="row equal"><button id="save" data-icon="save">Save</button><button id="share" data-icon="share">Share</button></div>
 <button data-tab="write" id="songLyrics" data-icon="pen"><span>Lyrics<small id="excerpt">Start writing to this beat</small></span><span data-icon="right"></span></button>
 <div id="project"></div><div id="edits"></div>

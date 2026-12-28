@@ -12,6 +12,20 @@ export function editor(info,catalog,apply,render,part,undo){
  const p=info.plan,box=$('#edits'),actions=$('#songActions')
  box.replaceChildren();actions.replaceChildren()
  const full=part==='full'
+ const voiceBox=$('#voiceControl')
+ voiceBox.replaceChildren()
+ // Earlier device-library entries don't have the vocalParts field.
+ const singers=info.vocalParts??Object.keys(p.sounds).filter(k=>['live:voxair','synth:choir','sf:0:52','sf:0:53','sf:0:54'].includes(p.sounds[k]))
+ if(singers.length){
+  const on=singers.some(k=>p.mixer?.solo?.length?p.mixer.solo.includes(k):!p.mixer?.muted?.includes(k))
+  const button=btn('Beat vocals',()=>apply({beatVocals:!on}),'vocalSwitch')
+  button.setAttribute('role','switch')
+  button.setAttribute('aria-checked',on)
+  button.setAttribute('aria-label','Beat vocals')
+  icon(button,'mic')
+  button.append(el('span',on?'On':'Off'))
+  voiceBox.append(button)
+ }
  if(!full)actions.append(btn('Render full '+(p.length.startsWith('loop')?'loop':'song'),()=>render('full'),'main'))
  else if(p.length.startsWith('loop')&&!p.custom_sections)actions.append(btn('Expand into full song',()=>apply({form:'auto_song'},'full'),'main'))
  if(undo)actions.append(btn('Undo last edit',undo,'text'))
@@ -29,7 +43,8 @@ export function editor(info,catalog,apply,render,part,undo){
  const mix=panel('Mixer & variations','sliders')
  const ops={gains:{...p.gains},layers:{}}
  const muted=new Set(p.mixer?.solo?.length?Object.keys(parts).filter(k=>!p.mixer.solo.includes(k)):p.mixer?.muted||[])
- for(const [key,name] of Object.entries(parts)){
+ for(const [key,labelText] of Object.entries(parts)){
+  const name=singers.includes(key)?'Vocals':labelText
   const f=el('input');f.type='range';f.min=0;f.max=150;f.value=Math.round(100*(p.gains[key]??1));f.setAttribute('aria-label',name+' volume')
   const l=el('label',name),value=el('small',f.value+'%')
   f.oninput=()=>{ops.gains[key]=Number(f.value)/100;value.textContent=f.value+'%'}

@@ -44,7 +44,9 @@ async function keepAwake(){
 }
 document.addEventListener('visibilitychange',keepAwake)
 function work(state){
- busy=state;refreshMini();$('#status').hidden=!state;$('#generate').disabled=state
+ busy=state
+ for(const b of all('#voiceControl button,#save,#share'))b.disabled=state
+ refreshMini();$('#status').hidden=!state;$('#generate').disabled=state
  if(state)keepAwake()
  else if(wake){wake.release().catch(()=>{});wake=null}
  if(state){$('#alert').hidden=true;player.pause();$('#inputAudio').pause();progress('Preparing the studio',.01);window.scrollTo(0,0)}
@@ -153,6 +155,7 @@ async function init(){
  $('#compose').oninput=metadata
  preset('0')
  $('#generate').disabled=false
+ $('#voice').disabled=!vocals.checked
  show('make')
 }
 init().catch(error)
@@ -166,7 +169,14 @@ function values(){
  if(Object.keys(sounds).length)options.sounds=sounds
  const edit={}
  for(const k of ['bass','fills','voice'])if(val(k)&&val(k)!=='auto')edit[k]=val(k)
+ if(!vocals.checked)edit.beatVocals=false
  return {options,edit}
+}
+const vocals=$('#beatVocals')
+try{vocals.checked=localStorage.getItem('sib-beat-vocals')!=='off'}catch{}
+vocals.onchange=()=>{
+ try{localStorage.setItem('sib-beat-vocals',vocals.checked?'auto':'off')}catch{}
+ $('#voice').disabled=!vocals.checked
 }
 const submit=guard(async()=>{
  if(rec?.state==='recording')return toast('Stop the recording first.')
@@ -207,9 +217,16 @@ function playResult(data,index,part,group){
 }
 const rerender=guard(async(ops,part,index=session.index,edited=false)=>{
  const prev=session,plan=prev.takes[index].plan
+ const position=player.currentTime,paused=player.paused
+ const switching=Object.hasOwn(ops,'beatVocals')
  const data=await request({action:'render',plan,part,edit:ops})
  if(edited){history.push({index,plan,part:prev.part});if(history.length>10)history.shift()}
  playResult(data,index,part,prev.takes)
+ if(switching){
+  if(paused)player.pause()
+  if(position)player.currentTime=position
+  toast(ops.beatVocals?'Beat vocals on':'Beat vocals off')
+ }
 })
 const undo=guard(async()=>{
  const entry=history.at(-1)
@@ -235,7 +252,7 @@ $('#seek').oninput=e=>{if(player.duration)player.currentTime=player.duration*+e.
 function raw(audio,name,description,project=null){
  if(project||description==='From Files')attachWriting(name,project?.bpm,undefined,project)
  session={audio,name,part:'full'}
- for(const k of ['#takeTabs','#locations','#edits','#songActions'])$(k).replaceChildren()
+ for(const k of ['#takeTabs','#locations','#edits','#songActions','#voiceControl'])$(k).replaceChildren()
  transport(audio,name,description,project?'PROJECT PREVIEW':'AUDIO',false)
  if(project){
   const target=$('#project')

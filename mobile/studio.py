@@ -101,6 +101,8 @@ def edit(p,ops):
             p.setdefault("gains",{})[k]=max(0,min(float(v),1.5))
     if "muted" in ops:
         p["mixer"]=dict(muted=ops["muted"],solo=[])
+    if "beatVocals" in ops and voices.vocal_parts(p):
+        p=dict(p,mixer=voices.vocal_mixer(p,ops["beatVocals"]))
     if "texture" in ops and p.get("treatment"):
         p=E.set_texture(p,ops["texture"])
     if "studio" in ops and E.production_mix.supported(p):
@@ -119,7 +121,7 @@ def edit(p,ops):
 
 
 def data_for(p):
-    return dict(plan=E.serializable_plan(p), passages=list(compare.passages(p)),
+    return dict(plan=E.serializable_plan(p), vocalParts=sorted(voices.vocal_parts(p)), passages=list(compare.passages(p)),
                 markers=E.section_markers(p), parts=E.serialize_sections(p),
                 layers={k:refrain.LAYERS[k] for k in refrain.available(p)},
                 studio=E.production_mix.supported(p), solo=bool(E.solo_part(p)),
@@ -131,7 +133,8 @@ def render(p,part,sr,stems=False):
     if part and part!="full" and compare.passages(p):
         choices=compare.passages(p)
         region=choices.get(part,choices.get("Hook",next(iter(choices.values()))))
-        raw,ev=E.render_raw(p,sr,progress,region=region)
+        silent=voices.vocal_parts(p) & E.mix_mutes(p)
+        raw,ev=E.render_raw(p,sr,progress,parts=[k for k in E.PARTS if k not in silent],region=region)
         segment=compare.excerpt_plan(p,region)
         units=E.process_stems(segment,raw,ev,sr,sps,False,progress=progress)
         del raw
@@ -146,7 +149,11 @@ def render(p,part,sr,stems=False):
             sr=16000
         if duration*sr>5500000:
             raise ValueError("Choose a shorter arrangement for this phone, or export the beat plan for desktop.")
-        units=E.render_units(p,sr,progress)
+        # Leave the score intact, but skip synthesis and effects for silent singers.
+        silent=voices.vocal_parts(p) & E.mix_mutes(p)
+        frames=int((duration+2.5)*sr)
+        zeros=np.broadcast_to(np.zeros((1,2),np.float32),(frames,2))
+        units=E.render_units(p,sr,progress,reuse={k:zeros for k in silent})
         fx=mixing.transition_track(p,E.sections(p),sps,max(map(len,units.values())),sr)
         progress("Mastering the song",.94)
         audio=E.master_from_processed(p,units,fx,sr,sps)

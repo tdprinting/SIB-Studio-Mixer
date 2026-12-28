@@ -2641,7 +2641,10 @@ def write_midi(plan, path):
     for ch, part in enumerate(("bass", "chords", "melody", "counter")):
         for j, (player, _, notes, swing, _) in enumerate(performance.players(plan, part, ev.get(part, []))):
             instruments.append((4 if j else ch, part, player["sounds"].get(part, ""), notes, swing))
+    silent_voices = voices.vocal_parts(plan) & mix_mutes(plan)
     for ch, part, sid, notes, swing in instruments:
+        if part in silent_voices:
+            notes = []
         program = prog[part]
         if sid.startswith("sf:0:"):
             program = int(sid.split(":")[2])
