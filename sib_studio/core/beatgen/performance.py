@@ -106,8 +106,9 @@ def perform(plan, part, score):
 
 def ringing_line(plan, part, score):
     """Account for a mallet, finger or sustain pedal when spacing other parts."""
+    from . import guitar
     sound = plan["sounds"].get(part)
-    sustained = (sound in ("live:strings", "live:cello", "live:solo")
+    sustained = ((sound in ("live:strings", "live:cello", "live:solo") or guitar.active(plan, part))
                  and plan["design"].get("harmony_performance") == 1)
     if (not score or (not sustained and sound not in _RINGING + _KEYS) or not plan.get("humanize", .2)
             or plan["design"].get("performance") != 2 or part in plan.get("edited_parts", ())):

@@ -31,6 +31,33 @@ def test_rap_intent_and_named_flows_take_precedence_over_mood_defaults():
     assert p["sounds"]["bass"] == "live:upright"
 
 
+@pytest.mark.parametrize("words", ("melodic rap", "dark rap", "a melodic hip-hop instrumental"))
+def test_melodic_rap_establishes_a_full_groove_and_honors_explicit_genres(words):
+    p = E.make_plan(words, seed=4316)
+    assert p["style"] == "melodic_trap" and p["length"] == "auto_song"
+    assert flow.mode(p) == "float" and 120 <= p["bpm"] <= 136 and p["sounds"]["bass"] == "synth:808"
+    assert E.make_plan(words+", 4 bar loop", seed=4316)["length"] == "loop"
+    assert E.make_plan("UK drill with melodic rap", seed=4316)["style"] == "drill"
+    assert E.make_plan("classic boom bap with melodic rap", seed=4316)["style"] == "boombap"
+
+
+def test_alternative_atmospheric_references_and_explicit_rnb_tempo_and_feel():
+    words = "a beat Drake or Travis Scott would use"
+    plans = [E.make_plan(words, seed=i) for i in range(16)]
+    assert {(p["direction"], p["style"]) for p in plans} == {
+        ("night", "rnb"), ("haze", "melodic_trap")}
+    for i,p in enumerate(plans):
+        assert E.make_plan("Travis Scott or Drake type beat", seed=i)["direction"] == p["direction"]
+        assert p["length"] == "auto_song" and E.songcraft.active(p)
+        assert E.make_plan(words+", psychedelic trap", seed=i)["direction"] == "haze"
+        q = E.make_plan(words+", R&B instrumental at 83 bpm", seed=i)
+        assert q["style"] == "rnb" and q["direction"] == "night" and q["bpm"] == 83
+        assert E.make_plan(words+", beat switch", seed=i)["direction"] == "switch"
+    assert E.suggested_length("smooth R&B instrumental") == "auto_song"
+    assert E.suggested_length("smooth R&B instrumental, 8-bar loop") == "loop8"
+    assert E.suggested_length("soulful R&B") == "loop"
+
+
 @pytest.mark.parametrize("idea,style,direction,voice,glide", [
     ("Drake type beat with sliding 808s", "rnb", "night", None, .85),
     ("Drake rap beat with a classic 808", "melodic_trap", "night", "classic", None),
@@ -86,6 +113,51 @@ def test_negative_solo_or_vocal_request_keeps_the_lead_instrument():
     assert not p["design"].get("omit_parts")
     assert p["guitar"]["solo"] == "off"
     assert E.arrange(p)[0]["melody"]
+
+
+@pytest.mark.parametrize("wording", ["lead guitar", "guitar lead", "melody on guitar"])
+def test_excluding_lead_guitar_leaves_the_acoustic_chords_and_the_tune(wording):
+    text = f"Texas shuffle instrumental, acoustic guitar chords, no {wording} or bass"
+    assert E.parse_idea(text)["roles"] == ["guitar"]
+    for seed in (7, 36, 92, 187):
+        p = E.make_plan(text, seed=seed)
+        for q in (p, producer.change_instruments(p, "session"), E.deserialize_plan(E.serializable_plan(p))):
+            assert q["sounds"]["chords"] == "live:guitar"
+            assert q["sounds"]["melody"] not in (*guitar.SOUNDS, "live:pedalsteel", "live:stickgtr")
+            assert q["guitar"]["solo"] == "off"
+            assert q["design"]["omit_parts"] == ["bass"]
+            assert q["design"].get("verse_lead") and not q["design"].get("open_hook")
+        score = E.arrange(p)[0]
+        assert score["melody"] and score["chords"] and not score["bass"]
+
+
+def test_excluding_an_instrument_from_one_job_keeps_the_others_available():
+    text = "country song with lead guitar but no rhythm guitar"
+    p = E.make_plan(text, seed=17)
+    assert p["sounds"]["melody"] == "live:guitar" and p["sounds"]["chords"] not in guitar.SOUNDS
+    p = E.make_plan("country, no piano chords or guitar lead", seed=17,
+                    sounds={"chords": "live:grand", "melody": "live:twang"})
+    assert p["sounds"]["melody"] == "live:twang" and p["sounds"]["chords"] == "live:grand"
+    p = E.make_plan("R&B with Tape Keys melody but no Tape Keys chords or flute replies", seed=46)
+    assert p["sounds"]["melody"] == "synth:tapekeys" and p["sounds"]["counter"] != "live:flute"
+    assert p["sounds"]["chords"] != "synth:tapekeys" and not p["design"].get("omit_parts")
+
+
+def test_negation_scope_includes_the_last_item_and_stops_before_a_new_request():
+    text = "atmospheric rap, no synth brass, pads, hi-hats, or vocals, with a deep 808"
+    parsed = E.parse_idea(text)
+    assert not parsed["roles"] and {"synth:velvet", "synth:halo"} <= set(parsed["excluded_sounds"])
+    assert "synth:808" not in parsed["excluded_sounds"]
+    p = E.make_plan(text, seed=7)
+    assert not voices.active(p) and p["sounds"]["bass"] == "synth:808"
+    assert p["design"]["hat_style"] == "off"
+    assert not any(name in ("hat", "openhat", "pedal") for _, name, _ in E.arrange(p)[0]["drums"])
+    p = E.make_plan("country song, skip the guitar solo, vocals, and bass", seed=17)
+    assert not voices.active(p) and p["guitar"]["solo"] == "off"
+    assert p["design"]["omit_parts"] == ["bass"]
+    for word in ("bass", "guitar", "lead guitar"):
+        parsed = E.parse_idea(f"country song, no drums, piano chords, or {word} during the first verse")
+        assert not any(k in parsed for k in ("excluded_players", "excluded_sounds", "omit_parts", "no_solo"))
 
 
 @pytest.mark.parametrize("phrase", ["without synths", "no synthesizers", "avoid synthesisers"])

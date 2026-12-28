@@ -26,7 +26,7 @@ from . import theory as T
 from . import arrangement, phrases, variation, performance, production, rhythm, texture, motion
 from . import genres, guitar, guitar_solo, rap, voices, singing, refrain, interplay, continuity, production_mix
 from . import beat_switch, country_player, recorded_tone, studio_depth, prompt, sub_bass, hi_hats, backbeat
-from . import chord_palette
+from . import chord_palette, sends
 
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 FLAT = {"Db": 1, "Eb": 3, "Gb": 6, "Ab": 8, "Bb": 10}
@@ -307,9 +307,9 @@ def shift_part_octave(plan, part: str, octaves: int):
 def parse_idea(text, *, infer_mode=False):
     """Pull style, mood, tempo, key, instruments and energy out of plain words."""
     t = " " + (text or "").lower().replace("♯", "#").replace("♭", "b") + " "
-    t = motion.resampled_chords.instrument_text(t)
+    t = sends.player_text(motion.resampled_chords.instrument_text(t))
     out = dict(style=None, mood=None, bpm=None, root=None, scale=None, roles=[], energy=None)
-    t, blocked, omissions = prompt.omissions(t)
+    t, blocked, omissions = prompt.omissions(t, out)
     t = backbeat.style_text(t)
     if blocked:
         out["excluded_sounds"] = sorted(blocked)
@@ -408,6 +408,9 @@ def suggested_length(idea):
                          ("short song", "short"), ("pre hook", "bridge_switch")):
         if phrase in text.replace("-", " "):
             return form
+    if (re.search(r"\b(?:r&b|rnb|r and b|rhythm and blues|neo[ -]soul)\b", text)
+            and re.search(r"\binstrumentals?\b", text)):
+        return "auto_song"
     return "auto_song" if (re.search(r"\b(song|full arrangement|full (?:[\w-]+ ){0,4}(?:beat|instrumental)|intro|bridge|country|nashville|americana|bluegrass|honky[ -]tonk|western swing|texas shuffle|guitar solo|(?:pedal|lap)[ -]steel)\b", text)
                              or production.select(text,0) or rap.reference_lane(text) or voices.backing(text)
                             or rap.atmosphere(text)) else "loop"
@@ -437,7 +440,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     seed = seed if seed is not None else random.randrange(1, 10 ** 9)
     rng = T.new_rng(seed)
     p = parse_idea(direction_text, infer_mode=bool(chart))
-    vocal = voices.request(idea) if not reference and not keep else None
+    vocal = voices.request(idea) if not (reference or keep or p.get("no_voice")) else None
     if vocal:
         p["roles"] = [name for name in p["roles"] if name!="choir"]
     if sketch:
@@ -452,6 +455,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     ref = reference or {}
     locked_sounds = set(sounds or ())
     blocked = () if keep or ref or sketch else p.get("excluded_sounds", ())
+    by_part = None if keep or ref or sketch else p.get("excluded_players")
     if ("synth:808" in blocked and "bass" not in locked_sounds
             and not re.search(r"\b(?:upright|acoustic|double|electric|fingered|live) bass\b", idea or "", re.I)):
         live = palette in ("session", "acoustic") and S.session.installed()
@@ -494,6 +498,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     if feel:
         rap_plan["flow"] = feel
     guitarist = None if ref else guitar.settings(idea,seed,chord_rhythm)
+    if guitarist and p.get("no_solo") and not (keep or sketch):
+        guitarist["solo"] = "off"
     mood = mood or p["mood"] or ("dark" if direction == "night" else profile.mood if profile else st["mood"])
     if bpm is None:
         bpm = p["bpm"]
@@ -611,6 +617,13 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         if (night and not (learned_prog or chord_qualities) and density != "original"
                 and length != "loop" and (not keep or keep["loop_bars"] == 8)):
             prog = after_hours.harmony(prog, scale, seed)
+        if (scale in chord_palette.MODAL_TURNS and (feel or night or switching) and infer
+                and style in ("trap", "melodic_trap", "rnb") and density != "original"
+                and not (learned_prog or chord_qualities or ref or sketch)
+                and (sounds or {}).get("drums") != "kit:ref"
+                and (not keep or (keep.get("design") or {}).get("modal_turns") == 1)):
+            prog = chord_palette.modal_vamp(scale, prog, seed)
+            design["modal_turns"] = 1
     # An expanded four-bar take still has four source bars. A reroll must
     # not silently change the cycle length of all the parts being kept.
     loop_bars = (keep or {}).get("loop_bars", 4 if length == "loop" else 8)
@@ -757,7 +770,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                 if i>=len(roles) and sid not in used and sid not in snd.values():
                     snd.setdefault(part,sid)
         snd = S.session.choose(style, roles, idea or "", rng, snd, acoustic=palette == "acoustic")
-        prompt.recast(snd, blocked, locked_sounds, recorded=True)
+        prompt.recast(snd, blocked, locked_sounds, recorded=True, by_part=by_part)
         if snd["drums"].removeprefix("kit:") in S.session.KITS:
             drum_ev = D.session_dynamics(drum_ev, style, hum_val)
             drum_ev_v = D.session_dynamics(drum_ev_v, style, hum_val)
@@ -783,7 +796,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
             snd["counter"] = S.resolve(role, rng, avoid=(snd["melody"], snd["chords"]))
 
     if not recorded:
-        prompt.recast(snd, blocked, locked_sounds, recorded=False)
+        prompt.recast(snd, blocked, locked_sounds, recorded=False, by_part=by_part)
     roll = (style == "country" and snd["melody"] == "live:banjo" and not (ref or sketch)
             and snd["drums"] != "kit:ref" and density != "original"
             and (not keep or (keep.get("design") or {}).get("country_roll") == 1))
@@ -821,7 +834,6 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         fixed_harmony=bool(progression and progression != "auto"),
         kit_variant=(seed % 2) * 2 + int(not st["has808"] or style == "rnb"),
     )
-    plan["ambience"] = ambience.configure(plan, environment)
     plan["rhythm"] = rhythm.design(plan)
     if production_mix.supported(plan) and (not keep or (keep.get("design") or {}).get("production_mix") == 1):
         design["production_mix"] = 1
@@ -853,7 +865,13 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                 elif (not sketch or not sketch.melody) and snd["melody"]!="live:banjo":
                     plan["melody"] = country.theme(plan)
                     _fit_lines(plan, refit=False)
+        if not (keep or sketch):
+            settings = sends.configure(direction_text, players=snd,
+                                       duck=density != "original" and songcraft.supported(plan))
+            if settings:
+                design["sends"] = settings
         plan["effect"] = motion.choose(plan, sketch=bool(sketch))
+    plan["ambience"] = ambience.configure(plan, environment)
     if sketch:
         plan = sketching.apply(plan, sketch)
         if (rebuild or sketch.recording) and infer and not ref:
@@ -876,12 +894,12 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                 and plan["sounds"]["drums"] != "kit:ref" and "bass" not in plan["design"].get("omit_parts", ())):
             plan["design"]["slide_request"] = 1
         if hi_hats.available(plan) and plan["density"] != "original":
-            hats = hi_hats.request(idea)
+            hats = "off" if p.get("no_hats") else hi_hats.request(idea)
             if hats or songcraft.supported(plan):
                 plan["design"]["hat_style"] = hats or "auto"
             if pitch := hi_hats.pitch_request(idea):
                 plan["design"]["hat_pitch"] = pitch
-            hit = backbeat.request(idea)
+            hit = "off" if p.get("no_backbeat") else backbeat.request(idea)
             if hit or songcraft.supported(plan):
                 plan["design"]["backbeat"] = hit or "written"
         if songcraft.supported(plan):
@@ -913,6 +931,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                 plan["design"]["solo_phrasing"] = 2 if sung else 1
             if night and not plan["rhythm"]["sub"]:
                 plan["design"]["finger_bass"] = 1
+                plan["design"]["bass_cues"] = after_hours.suspension_cues(plan)
             if recorded and palette == "session" and style in ("country", "melodic_trap", "rnb"):
                 plan["design"]["kit_presence"] = 1
             # A chord's fingering is part of the take. Switching between
@@ -1105,6 +1124,8 @@ def _reroll(plan, part, brain, seed=None):
                 new["design"]["reply_seed"] = new["seed"] + delta
                 if phrasing(new) != old:
                     break
+    if part in ("chords", "bass") and "bass_cues" in (new.get("design") or {}) and "bass" not in new["edited_parts"]:
+        new["design"] = dict(new["design"], bass_cues=after_hours.suspension_cues(new))
     return T.set_octaves(new, shifts) if shifts else new
 
 
@@ -1357,6 +1378,8 @@ def update_chord_bar(plan, bar_index: int, degree: int | None = None, quality: s
     else:
         p["counter"] = T.counter_melody(p["root"], p["scale"], prog, p["loop_bars"], p["melody"],
                                         T.new_rng(p["seed"] + 31), octave=5, style=p["style"])
+    if "bass_cues" in (p.get("design") or {}) and "bass" not in edits:
+        p["design"] = dict(p["design"], bass_cues=after_hours.suspension_cues(p, bar=idx))
     return T.set_octaves(p, shifts) if shifts else p
 
 
@@ -2001,7 +2024,7 @@ def performance_changes(old, new):
         # The imported 808 lives with the drum samples. Switching into or
         # out of this kit changes the dry bass, even at identical pitches.
         dirty.add("bass")
-    if old.get("vocal_hook") != new.get("vocal_hook"):
+    if old.get("vocal_hook") != new.get("vocal_hook") or singing.throw_slots(old) != singing.throw_slots(new):
         dirty.add("counter")
     def guest(p):
         return p["vocal_hook"]["sound"] if songcraft.active(p, "trade_leads") else None
@@ -2074,6 +2097,8 @@ def reusable_units(old, new, before, after, changed, cached):
         return {}
     notes_changed = score_changes(before, after)
     dirty = set(changed) | performance_changes(old, new) | notes_changed
+    if sends.controls(old) != sends.controls(new):
+        dirty.update(part for part in sends.PARTS if sends.route(old, part) != sends.route(new, part))
     if production_mix.kit_presence(old) != production_mix.kit_presence(new):
         dirty.add("drums")
     if studio_depth.active(new):
@@ -2458,11 +2483,12 @@ def export_vocal_layers(plan, sr, folder, safe):
     score, bars = arrange(plan)
     notes = singing.perform(plan, score["counter"])[0]
     step = 15. / plan["bpm"]
+    dry = sends.change(plan, dry=["counter"])
     written = []
     for key in keys:
         if key in plan["vocal_hook"].get("muted", ()):
             continue
-        audio = singing.render(plan, notes, step, 16*bars*step, sr, only=key)
+        audio = singing.render(dry, notes, step, 16*bars*step, sr, only=key)
         if np.max(np.abs(audio)) > 1e-6:
             audio = mixing.finish_length(audio, sr, plan, sections(plan), step)
             os.makedirs(folder, exist_ok=True)
@@ -2543,11 +2569,19 @@ def export_stems_pack(plan, stems, mix, sr, folder, mutes=None, processed=None):
         if plan.get("design", {}).get("swing_division") == 8:
             fh.write(f"\nCountry shuffle: {plan['swing']:.0%} swing on eighth notes. "
                      "MIDI already includes the swing; keep playback unquantized.\n")
-        effect = (plan.get("effect") or {}).get("mode")
+        effect = motion.effective(plan)
         if (effect in motion.PART and (not plan.get("treatment") or texture.active(plan))
                 and motion.PART[effect] in proc_stems):
             fh.write(f"\nInstrument effect: {motion.NAMES[effect]} on {labels[motion.PART[effect]]}. "
                      "The audio contains the effect; MIDI contains the played notes.\n")
+        if settings := sends.controls(plan):
+            fh.write("\nReverb: " + sends.ROOMS[settings.get("room", "auto")] + ".\n")
+            for key, label in sends.MASKS.items():
+                if parts := [labels[part] for part in settings.get(key, ()) if part in proc_stems]:
+                    fh.write(label + ": " + ", ".join(parts) + ".\n")
+            for key, label in sends.SWITCHES.items():
+                if key in settings:
+                    fh.write(label + (": On.\n" if settings[key] else ": Off.\n"))
         if songcraft.active(plan, "open_hook"):
             fh.write("\nTo bring back the full guide melody, turn off Sounds → Leave room for a vocal hook.\n")
         if songcraft.active(plan, "trade_leads"):

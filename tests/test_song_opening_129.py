@@ -80,6 +80,31 @@ def test_night_form_keeps_both_verses_and_exposes_all_eight_orders():
         assert "structure" not in E.make_plan("after hours instrumental", seed=2363, **opts)["design"]
 
 
+def test_rnb_shortlist_starts_with_the_call_or_the_verse_and_keeps_the_live_break():
+    p = E.make_plan("R&B instrumental", seed=4310)
+    before = deepcopy(p)
+    assert "structure" not in p["design"]
+    for name in ("Hook", "Space", "Bounce"):
+        take = producer._take(p, name)
+        assert E.sections(take)[1][0] == ("Verse" if name == "Space" else "Hook")
+        assert E.sections(take)[0][1] <= 4
+        assert take["sounds"]["bass"] == "live:bass"
+        assert E.sections(E.deserialize_plan(E.serializable_plan(take))) == E.sections(take)
+        for order in arrangement.STRUCTURES:
+            q = producer.restructure(take, order)
+            form = E.sections(q)
+            assert sum(r == "Verse" for r,*_ in form) == 2
+            assert sum(r == "Hook" for r,*_ in form) == 3
+            assert [n for r,n,_,parts in form if r == "Bridge" and "bass" in parts] == [4]
+            assert q["sounds"] == p["sounds"] and q["progression"] == p["progression"]
+    assert p == before
+    for q in (dict(p, length="loop8"), dict(p, custom_sections=E.serialize_sections(p)),
+              dict(p, edited_parts=["bass"]), dict(p, density="original"), dict(p, reference={"bpm":76})):
+        assert "structure" not in producer._take(q, "Hook")["design"]
+    longer = E.make_plan("R&B instrumental with an eight-bar intro", seed=4310)
+    assert E.sections(producer._take(longer, "Hook"))[0][:2] == ("Intro", 8)
+
+
 def test_custom_sections_loops_sketches_and_references_own_their_openings():
     p = E.make_plan("after hours with no intro", seed=2363)
     q = dict(p, custom_sections=[["Intro", 3, .5, ["chords"]], ["Verse", 4, .75, E.PARTS]])

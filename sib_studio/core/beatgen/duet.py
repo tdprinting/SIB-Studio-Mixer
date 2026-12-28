@@ -36,12 +36,7 @@ def _held_syllables(line, chord):
         before = line[i-1][2] if i else None
         # A fourth over the third can work in a short slur but can beat
         # against an offbeat bass answer for nearly a second at this tempo.
-        choices = [n for n in range(max(58, m-3), min(75, m+3)+1)
-                   if n % 12 in chord and n != before and (dest-n)*(dest-m) > 0
-                   and abs(dest-n) <= max(5, abs(dest-m))
-                   and (before is None or abs(n-before) <= max(5, abs(m-before)))]
-        if choices:
-            line[i] = (t, d, min(choices, key=lambda n: (abs(m-n), abs(dest-n))), v)
+        line[i] = (t, d, phrases.sung_pickup(m, dest, before, chord), v)
     return line
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 from scipy import signal
 
-from . import drums, songcraft
+from . import drums, sends, songcraft
 
 
 def active(plan):
@@ -271,7 +271,7 @@ def _reflections(audio, sr, plan, sections, step):
     small blocks, preserving both the filter history and modulation phase.
     """
     key = songcraft.profile(plan)
-    wet = {"float": .37, "late": .43, "push": .24, "swing": .30}[key]
+    wet = {"float": .37, "late": .43, "push": .24, "swing": .30}[key] * sends.route(plan, "chords").level
     if plan.get("density") == "open":
         wet *= .82
     sos = signal.butter(2, [310, min(.45*sr, 4600)], btype="bandpass",
@@ -309,13 +309,18 @@ def print_space(audio, sr, plan, part, score, sections):
             or not score.get(part) or not len(audio)):
         return audio
     step = 15.*sr/plan["bpm"]
+    send = sends.route(plan, part)
     if part == "melody":
+        if not send.echo:
+            return audio
         y = audio.copy()
         _phrase_end(y, sr, plan, score, step, sections)
         return y
-    if plan["style"] == "country":
+    if plan["style"] == "country" or not (send.reverse or send.level):
         return audio
     y = audio.copy()
-    _swell(y, sr, plan, sections, step)
-    _reflections(y, sr, plan, sections, step)
+    if send.reverse:
+        _swell(y, sr, plan, sections, step)
+    if send.level:
+        _reflections(y, sr, plan, sections, step)
     return y

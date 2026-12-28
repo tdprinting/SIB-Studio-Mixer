@@ -39,8 +39,13 @@ def double_time(plan, bar):
 
 def harmony(plan, bar):
     """A related chord center for the new backbeat. Recall the hook in its home key."""
-    if (bar.role != "Verse" or not bar.visit or bar.i % 8 >= 4 or not double_time(plan, bar)
-            or plan["scale"] not in ("major", "minor")):
+    if bar.role != "Verse" or not bar.visit or bar.i % 8 >= 4 or not double_time(plan, bar):
+        return None
+    if plan["scale"] not in ("major", "minor"):
+        from . import chord_palette
+        if (plan["design"].get("modal_turns") == 1 and plan["scale"] in chord_palette.MODAL_TURNS
+                and not {"bass", "drums"}.intersection(plan.get("edited_parts", ()))):
+            return chord_palette.modal_turn(plan, bar)
         return None
     # All routes use the original scale. Let the new bass establish the
     # change before moving the two upper voices over the last two bars.

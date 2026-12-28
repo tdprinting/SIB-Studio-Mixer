@@ -8,6 +8,16 @@
 SIB Studio Mixer is a Windows and macOS recording and mixing studio. Write a beat, record vocals and harmonies,
 and fit them together with editable effects. Auto-Match adapts vocal EQ to the beat while leaving the beat untouched.
 
+## SIB Studio on iPhone
+
+[Open SIB Studio Mixer in Safari](https://tdprinting.github.io/SIB-Studio-Mixer/).
+Tap **Share → Add to Home Screen** to install. Choose **Generate beat** to preview four bars, then
+**Render full song** in Session. **Save** keeps an editable copy in the current device library.
+**Share** exports a WAV, MIDI, beat plan or stem pack. Export important work to Files for backup.
+
+Mobile runs the 1.29 beat engine locally. For travel, open **Offline** and download the instruments
+over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.
+
 ## New in 1.28
 
 In **Write → Beat Maker**, use **Rap flow** with **Balanced** or **Spacious** density.

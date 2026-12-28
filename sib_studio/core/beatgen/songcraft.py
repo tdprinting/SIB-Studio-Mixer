@@ -342,6 +342,19 @@ def _instrumental(plan, bar, chord, line, scale, previous):
         # Let the room finish the call. The first two attacks remain the cue.
         t, _, m, v = notes[1]
         notes = [notes[0], (t, min(6.6, limit-t-.2), phrases.nearest(m, chord, 55, 81), v)]
+    if i == 6 and plan["design"].get("modal_turns") == 1 and "chords" not in plan.get("edited_parts", ()):
+        # Transposing the answer can turn a small return into a tritone
+        # down to the flat ninth and back. Use a chord member within a
+        # fourth of the outer notes. Leave passing steps and grace notes alone.
+        for j in range(1, len(notes)-1):
+            t, d, m, v = notes[j]
+            outer = notes[j-1][2]
+            if (outer == notes[j+1][2] and abs(outer-m) >= 4 and d >= 1.5
+                    and m % 12 not in chord and (m-1) % 12 in chord):
+                choices = [k for k in range(max(55, outer-5), min(81, outer+5)+1)
+                           if k % 12 in chord and (k-outer)*(m-outer) > 0]
+                if choices:
+                    notes[j] = (t, d, min(choices, key=lambda k: abs(m-k)), v)
     notes = _same_note(notes, chord, scale, not drive)
     if country or i in (2, 4, 6, 7):
         notes = _connect(notes, chord, scale, previous, 60 if sound == "live:harmonica" else 55,
@@ -455,6 +468,43 @@ def _country_reply(plan, bar, chord, line, player, scale, sung):
     return _release(result, stop, swing)
 
 
+def modal_pickups(plan, notes):
+    """Write sustained modal pickups into the source take before arranging harmonies.
+
+    Keep the opening, the piano roll and every chorus in agreement. Use
+    the chord as written so a different bass performance can't move a
+    singer. A short Phrygian second still has its characteristic pull.
+    """
+    if (not notes or not supported(plan) or plan.get("density") == "original"
+            or {"chords", "counter"}.intersection(plan.get("edited_parts", ()))):
+        return notes
+    harmony = phrases.harmony(plan["chords"], plan["loop_bars"])
+    swing = drums.swing_for(plan)
+    out = list(notes)
+    for i in range(len(out)-1):
+        t, d, m, v = out[i]
+        u, length, dest, velocity = out[i+1]
+        if t//16 != u//16 or dest == m:
+            continue
+        chord = harmony[int(t//16)]
+        if m % 12 in chord or (m-1) % 12 not in chord:
+            continue
+        held = drums.apply_swing(t+d, swing)-drums.apply_swing(t, swing)
+        if held < max(1.8, .24*plan["bpm"]/15):
+            continue
+        previous = out[i-1][2] if i and out[i-1][0]//16 == t//16 else None
+        if dest == m-1:
+            # Sing the appoggiatura, then settle into the sustained vowel
+            # sooner. Keep the downbeat, the breath and the final release.
+            if previous is None and abs(t+d-u) < .001 and (i+2 == len(out) or out[i+2][0]//16 != t//16):
+                short = min(d, 1.5 if plan["bpm"] >= 120 else 1.)
+                out[i] = (t, short, m, v)
+                out[i+1] = (round(t+short, 5), round(length+d-short, 5), dest, velocity)
+            continue
+        out[i] = (t, d, phrases.sung_pickup(m, dest, previous, chord), v)
+    return out
+
+
 def vocal_approach(plan, notes, chord, degree):
     """Land a long sung pickup on a consonance before the next syllable.
 
@@ -473,13 +523,14 @@ def vocal_approach(plan, notes, chord, degree):
     # A held offbeat on a shuffle can last almost half as long again as
     # written. The singer swings both ends of each syllable. Keep short
     # turns intact even when the previous syllable had a longer hold.
-    swung_eighths = (plan.get("design") or {}).get("swing_division") == 8
-    swing = drums.swing_for(plan) if swung_eighths else 0.
+    modal = plan["design"].get("modal_turns") == 1
+    played = modal or plan["design"].get("swing_division") == 8
+    swing = drums.swing_for(plan) if played else 0.
     for i, (t, d, m, v, role) in enumerate(notes):
         if role not in ("lead", "reply") or (m-root) % 12 != 1:
             continue
-        held = drums.apply_swing(t+d, swing)-drums.apply_swing(t, swing) if swung_eighths else d
-        if held < max(2.4, .24*plan["bpm"]/15):
+        held = drums.apply_swing(t+d, swing)-drums.apply_swing(t, swing) if played else d
+        if held < max(1.8 if modal else 2.4, .24*plan["bpm"]/15):
             continue
         # Retain the cadence, the direction into it and any existing third
         # or sixth. Do not turn two slurred syllables into a repeated note.
@@ -491,13 +542,32 @@ def vocal_approach(plan, notes, chord, degree):
                  if i != j and min(u+w, t+d)-max(u, t) > .05]
         options = [k for k in range(max(56, m-3), min(77, m+3)+1) if k % 12 in chord
                    and (dest-k)*(dest-m) > 0 and abs(dest-k) <= max(5, abs(dest-m))
-                   and (not swung_eighths or previous is None or
+                   and (not played or previous is None or
                         k != previous and abs(k-previous) <= max(5, abs(m-previous)))
                    and all((k-n)*(m-n) > 0 and abs(k-n) in (3, 4, 5, 7, 8, 9) for n in stack)]
         if options:
             pitch = min(options, key=lambda k: (abs(k-m)+max(0, abs(dest-k)-3), abs(dest-k)))
             result[i] = (t, d, pitch, v, role)
     return result
+
+
+def _harmony_window(note, held, swing):
+    """Let a backing singer enter after a passing fret or lift before a held one."""
+    t, d, pitch, v, role = note
+    clashes = [(a, length) for a, length, k in held if abs(k-pitch) in (1, 13)]
+    # Choose boundaries on the written clock. The guitar swings only its
+    # pick, while both ends of a sung vowel follow the swing curve.
+    ticks = [t, *(i/4 for i in range(int(t*4)+1, int((t+d)*4)+1) if i/4 < t+d), t+d]
+    clock = [(u, drums.apply_swing(u, swing)) for u in ticks]
+    windows = []
+    for start, end in interplay._rests(clashes, clock[-1][1], .25):
+        inside = [(u, at) for u, at in clock if start <= at <= end]
+        if len(inside) > 1 and inside[-1][1]-inside[0][1] >= 1.1:
+            windows.append((inside[-1][1]-inside[0][1], inside[0][0], inside[-1][0]))
+    if not windows:
+        return t, 0., pitch, v, role
+    _, first, last = max(windows)
+    return first, round(last-first, 5), pitch, v, role
 
 
 def behind_solo(plan, notes, chord, lead, feature, *, degree=None):
@@ -549,7 +619,9 @@ def behind_solo(plan, notes, chord, lead, feature, *, degree=None):
                 return (abs(n-m) + sum(3 if n == k else 1 if abs(n-k) == 2 else 0 for k in sounding)
                         + sum(2 if n == k else .5*abs(n-k) for k in neighbors))
             result[i] = (t, d, min(choices, key=cost), v, role)
-    return result
+        elif feature and role in ("low", "high") and plan["design"].get("harmony_performance") == 1:
+            result[i] = _harmony_window(result[i], held, sw)
+    return [n for n in result if n[1] > 0]
 
 
 def accompaniment(plan, score, chart):
@@ -917,7 +989,11 @@ def vocal_replies(plan, score, chart):
     swing = drums.swing_for(plan)
     result = []
     key = profile(plan)
-    for t, d, m, v in track:
+    projected = track
+    if not answer and plan["design"].get("ring_clearance") == 1:
+        from . import performance
+        projected = performance.ringing_line(plan, "melody", track)
+    for j, (t, d, m, v) in enumerate(track):
         index = int(t//16)
         bar = chart[index][0]
         lines = singing[index]
@@ -929,18 +1005,20 @@ def vocal_replies(plan, score, chart):
             # Keep the quiet riff underneath a sung pickup. Release it before
             # a voice moves a semitone away; if the singer is already there,
             # leave that syllable exposed. Check all the harmony singers too.
+            extra = projected[j][1]-d
             end = on+d
             for attack, length, pitch in lines:
                 start = drums.apply_swing(attack, swing)
-                finish = drums.apply_swing(attack+length, swing) if answer else start+length
-                if (abs(pitch-m) in (1, 13) and min(end, finish)-max(on, start) > .85
+                finish = drums.apply_swing(attack+length, swing)
+                if (abs(pitch-m) in (1, 13) and min(end+extra, finish)-max(on, start) > .85
                         or not answer and pitch == m and abs(on-start) < .4):
                     if answer and start <= on:
                         # In call-and-response mode the instrumentalist still
                         # leads. Keep a short pick on an existing vowel.
                         end = min(end, on+.76)
                         continue
-                    end = min(end, start-.26)
+                    end = min(end, start-.26-extra)
+                    extra = 0.
             if end == on+d:
                 result.append((t, d, m, v))
             elif end-on >= .65:

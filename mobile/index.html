@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e0e11"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SIB Studio"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; media-src blob: 'self'; img-src 'self' blob: data:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">
+<link rel="manifest" href="app.webmanifest"><link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<title>SIB Studio Mixer</title><link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<header><div class="brand"><img src="icon.png" width="46" height="46" alt="SIB Studio Mixer"><span>Studio Mixer</span></div>
+<div class="row"><button data-tab="settings" class="icon" id="downloads" aria-label="Offline studio" data-icon="download"></button>
+<button class="icon" id="open" aria-label="Open project" data-icon="folder"></button></div></header>
+<main>
+<div id="status" role="status" hidden><div class="row apart"><span id="message"></span><button id="cancel">Cancel</button></div><progress max="100" value="1"></progress></div>
+<div id="alert" role="alert" hidden></div>
+<section id="make" class="tab">
+<h1>Beat maker</h1>
+<div class="hero"><canvas id="art" aria-hidden="true"></canvas><div class="heroTop"><span id="tag">PRESET 01</span><button class="glass" id="dice" data-icon="shuffle">Surprise me</button></div>
+<div class="preset"><select id="preset" aria-label="Producer presets"></select><span id="presetName"></span><span data-icon="down"></span></div>
+<div id="meta"></div></div>
+<form id="compose">
+<div class="row apart"><label for="idea" class="heading">Your idea</label><button type="button" id="blank" class="text">Clear</button></div>
+<textarea id="idea" rows="3" placeholder="Describe the instruments, groove and mood…"></textarea>
+<div class="fields" id="primary"></div>
+<button type="submit" class="main" id="generate" data-icon="spark" disabled>Generate beat</button>
+<p class="hint">Start with four bars. Render the full song in Session.</p>
+<div class="row apart action"><label class="switch"><input type="checkbox" id="takes"> Offer 3 takes</label><span id="cost">On-device audio</span></div>
+<details id="capture"><summary data-icon="mic">Start with your audio</summary>
+<p>Hum, beatbox, play an instrument or tap a rhythm. A short, clear phrase works best.</p>
+<div class="fields"><label class="wide">How to use it<select id="source"><option value="replay">Replay melody with new instruments</option><option value="sample">Play my original instrument</option><option value="hum">Follow my humming</option><option value="beatbox">Follow my beatbox</option></select></label></div>
+<div class="row equal"><button id="record" data-icon="mic" type="button">Record</button><button id="clip" type="button" data-icon="folder">Audio file</button></div>
+<input hidden type="file" id="clipFile" accept="audio/*,.m4a,.wav,.mp3,.flac">
+<audio controls id="inputAudio" hidden></audio><p id="captureInfo"></p>
+<div class="row equal" id="pads"><button type="button" data-hit="kick">Kick</button><button type="button" data-hit="snare">Snare</button><button type="button" data-hit="hat">Hat</button></div>
+<div class="row apart"><span id="padInfo">Tap to start finger drumming</span><button id="resetCapture" type="button" class="text">Reset input</button></div></details>
+<details><summary data-icon="sliders">Producer controls</summary><div class="fields" id="advanced"></div></details>
+<details><summary data-icon="keys">Instruments & vocals</summary><div class="fields" id="band"></div></details>
+</form></section>
+<section id="session" class="tab" hidden>
+<h1>Session</h1><div id="empty" class="empty"><span data-icon="wave"></span><h2>Your studio is ready</h2><p>Generate a beat or open a project from Files.</p>
+<button class="main" data-tab="make">Make a beat</button></div>
+<div id="loaded" hidden>
+<div id="takeTabs" class="row equal"></div>
+<div class="player"><div id="playTag"></div><h2 id="title"></h2><p id="subtitle"></p>
+<div class="waveform"><canvas id="wave"></canvas><input type="range" id="seek" aria-label="Seek" min="0" max="1000" value="0"></div>
+<div class="row apart clock"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+<div class="row transport"><button class="icon" data-icon="restart" id="restart" aria-label="Restart"></button><button class="circle" id="play" data-icon="play" aria-label="Play"></button><button class="icon" id="loop" data-icon="loop" aria-label="Loop" aria-pressed="false"></button></div>
+<audio id="player" preload="auto" playsinline></audio></div>
+<div id="locations" class="chips"></div><div id="songActions"></div>
+<div class="row equal"><button id="save" data-icon="save">Save</button><button id="share" data-icon="share">Share</button></div>
+<div id="project"></div><div id="edits"></div>
+</div></section>
+<section id="library" class="tab" hidden><h1>Library</h1><button class="main" id="browse" data-icon="folder">Open files or ZIP</button>
+<p>Open a .sibbeat.json, an audio mix, or a .sibproj with its Audio files. You can also ZIP the whole project folder.</p>
+<h2>On this device</h2><div id="saved"></div><p id="storage"></p></section>
+<section id="settings" class="tab" hidden><h1>Offline studio</h1>
+<div class="panel"><h2>Install on iPhone</h2><p>In Safari, tap Share → Add to Home Screen. Turn on Open as Web App if shown and tap Add.</p>
+<h2>Instrument library</h2><p id="cacheState">The engine and instruments download as you use them. On Wi-Fi, save the full library for travel.</p>
+<button id="offline" data-icon="download">Download everything</button></div>
+<div class="panel"><h2>About SIB</h2><p id="credits"></p>
+<p><a href="Session-credits.txt">Instrument credits</a> · <a href="Cabinet-credits.txt">Cabinet IR</a> · <a href="notices.txt">Software</a></p></div>
+</section>
+</main>
+<nav><button data-tab="make" data-icon="wave">Create</button><button data-tab="session" data-icon="sliders">Session</button><button data-tab="library" data-icon="stack">Library</button><button data-tab="settings" data-icon="download">Offline</button></nav>
+<input type="file" id="files" multiple hidden>
+<dialog id="sheet"><div class="row apart"><h2 id="sheetTitle">Export</h2><button class="icon" data-icon="close" aria-label="Close" id="dismiss"></button></div><div id="options"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="runtime/fflate.js"></script><script type="module" src="app.js"></script>
+</body></html>

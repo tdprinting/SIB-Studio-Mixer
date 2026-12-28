@@ -82,6 +82,46 @@ def test_held_duet_vowels_leave_the_third_and_featured_guitar_clear(seed, bar, e
         assert any(d < 1 and m == 68 for _,d,m in line)
 
 
+@pytest.mark.parametrize("text,seed,bar,part,pitches", [
+    ("R&B song with a wordless duet and electric bass", 92145, 16, "counter", [70, 71, 70, 68]),
+    ("R&B at 78 bpm with wordless vocals", 92186, 34, "melody", [63, 68, 67]),
+    ("soulful R&B at 86 bpm with guitar and piano", 92163, 16, "melody", [63, 66, 65]),
+])
+def test_bass_waits_for_a_held_suspension_without_changing_the_hook(text, seed, bar, part, pitches):
+    p = E.make_plan(text, seed=seed, length="auto_song", flow="auto")
+    before = dict(p, design={k: v for k,v in p["design"].items() if k != "bass_cues"})
+    a, b = (E.arrange(q)[0] for q in (before, p))
+    assert E.score_changes(a, b) == {"bass"}
+    assert [m for t,d,m,v in b[part] if t//16 == bar] == pitches
+    assert [(t,v) for t,d,m,v,g in b["bass"]] == [(t,v) for t,d,m,v,g in a["bass"]]
+
+    def overlap(score):
+        def played(k):
+            notes, sw, _ = performance.perform(p, k, score[k])
+            return [(drums.apply_swing(t, sw), d, m) for t,d,m,v,*_ in notes if (t+.3)//16 == bar]
+        return max([0.] + [min(t+d, u+w)-max(t, u) for t,d,m in played(part) for u,w,k in played("bass")
+                           if (m-k) % 12 == 1])
+
+    assert overlap(a) * 15 / p["bpm"] > .43 and not overlap(b)
+    assert E.arrange(E.deserialize_plan(E.serializable_plan(p)))[0] == b
+
+
+def test_bass_cues_stay_with_the_player_through_melody_edits_and_rerolls(monkeypatch):
+    p = E.make_plan("R&B song with a wordless duet and electric bass", seed=92145, length="auto_song")
+    cues = deepcopy(p["design"]["bass_cues"])
+    assert cues
+    bass = E.arrange(p)[0]["bass"]
+    monkeypatch.setattr("random.randrange", lambda *a: 12341)
+    for part in ("melody", "counter"):
+        q = E.reroll(p, part)
+        assert q["design"]["bass_cues"] == cues and E.arrange(q)[0]["bass"] == bass
+    q = E.update_chord_bar(p, 0, degree=2)
+    assert [row for row in q["design"]["bass_cues"] if row[0]] == [row for row in cues if row[0]]
+    new = E.reroll(q, "bass")
+    assert new["design"]["bass_cues"] == after_hours.suspension_cues(q)
+    assert p["design"]["bass_cues"] == cues
+
+
 @pytest.mark.parametrize("idea,seed,root,pickup", [
     ("R&B instrumental", 2375, 40, 38), ("R&B instrumental", 2422, 40, 38),
     ("R&B song with a wordless duet and electric bass", 2403, 39, 37),

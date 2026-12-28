@@ -7,11 +7,11 @@ import re
 import numpy as np
 from scipy import signal
 
-from . import studio_depth
+from . import sends, studio_depth
 
 
 def requested(text):
-    text = " ".join((text or "").lower().split())
+    text = sends.global_effects(text)
     if re.search(r"\b(?:without|no|skip|avoid|remove) (?:any |the )?(?:octave )?shimmer(?:ing)?\b"
                  r"|\b(?:no reverb|dry chords|dry keys)\b", text):
         return False

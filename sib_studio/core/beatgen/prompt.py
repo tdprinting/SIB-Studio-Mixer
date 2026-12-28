@@ -81,56 +81,125 @@ _ONLY = re.compile(
     r"with (?:an? )?(?:(?:one|two|four|eight|[1248])[ -]bars?|short|long|quick) intro)\b|"
     r",\s*(?!(?:with |and )?(?:a |an )?(?:vocal|singer|guitar|piano|keys|strings|lead|fiddle))))", re.I)
 
-_OMIT = re.compile(
-    r"\b(?:no|without|skip|avoid|leave out|remove)\s+(?:(?:a|an|the|any)\s+)?"
-    r"(?P<items>(?:{item})(?:(?:\s*,\s*|\s+(?:and|or)\s+)(?:{item}))*)".format(
-        item=(rf"\b(?:{_PATCH}|synth[ -]leads?|lead synths?|synth bass|synth(?:esi[sz]er)?s?|"
-              r"808s?(?: bass)?|sub[ -]?bass|drums?(?: kit)?|bass(?: line|line| guitar)?|"
-              r"lead(?: melody| line)?|melody|counter[ -]?melody|chords|chord part|"
-              r"(?:electric |acoustic )?guitars?|(?:pedal|lap)[ -]steel(?: guitar)?|"
-              rf"{_FELT}|grand piano|pianos?|fiddles?|banjos?|harmonicas?|strings|flutes?|pads?)\b"
-              r"(?!\s+(?:solo\w*|singer\w*|vocal\w*|break\w*|fill\w*|guitar\w*|synth\w*|"
-              r"slides?|glides?|sliding|gliding|portamento|(?:in|during) (?:the )?"
-              r"(?:intro|verses?|hooks?|chorus|bridge|outro))\b)")),
-    re.I)
+_NEGATIVE = re.compile(r"\b(?:no|without|skip|avoid|leave out|remove|mute)\s+", re.I)
+_NEXT = re.compile(r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|&)\s+)", re.I)
+_LOCAL = re.compile(r"\s+(?:in|during|for|on|throughout) (?:the )?(?:first |last |second |final )?"
+                    r"(?:intro|verses?|pre[ -]?hooks?|hooks?|chorus(?:es)?|bridge|outro)\b", re.I)
+PLAYER = (rf"(?:{_PATCH}|{_FELT}|(?:electric |acoustic |clean |nylon |jazz |steel[ -]string )?guitars?|"
+          r"(?:pedal|lap)[ -]steel(?: guitar)?|steel guitar|grand piano|electric piano|pianos?|"
+          r"keys|rhodes|stage ?73|fiddles?|banjos?|harmonicas?|strings|flutes?|pads?|organs?|"
+          r"harps?|cellos?|sax(?:ophones?)?|brass|trumpets?|bells?)")
+LEAD_PLAYER = re.compile(rf"\blead (?={PLAYER}\b|synths?\b)", re.I)
+_JOB_WORD = r"(?:lead(?: melody| line)?|melody|counter[ -]?melody|repl(?:y|ies)|answers?|rhythm|chords?|chord part)"
+_OMIT_ITEM = re.compile(
+    r"(?:(?:a|an|the|any)\s+)?(?:"
+    r"(?P<solo>(?:(?:lead |acoustic |electric |pedal steel )?guitar |(?:pedal|lap)[ -]steel )?solos?)|"
+    r"(?P<voice>(?:lead |female |male |wordless )*(?:vocals?|voices?|singers?|singing|duet))|"
+    r"(?P<hats>(?:hi(?:gh)?[ -]?)?hats?)|(?P<backbeat>back[ -]?beat)|"
+    r"(?P<synth>synth[ -]leads?|lead synths?|synth bass)|"
+    r"(?P<low>808s?(?: bass)?|sub[ -]?bass)|"
+    rf"(?P<job>{_JOB_WORD})\s+(?:(?:on|by|played on) (?:the |an? )?)?(?P<by>{PLAYER})|"
+    rf"(?P<sound>{PLAYER})(?:\s+(?:(?:on|as|playing) (?:the )?)?(?P<part>{_JOB_WORD}))?|"
+    r"(?P<all_synths>synth(?:esi[sz]er)?s?)|"
+    r"(?P<mute>drums?(?: kit)?|bass(?: line|line| guitar)?|lead(?: melody| line)?|melody|"
+    r"counter[ -]?melody|chords|chord part))\b"
+    r"(?!\s+(?:solo\w*|singer\w*|vocal\w*|break\w*|fill\w*|guitar\w*|synth\w*|"
+    r"chops?|rolls?|slides?|glides?|sliding|gliding|portamento)\b)", re.I)
 
 _EXCLUDE = {
     "guitar": ("guitar", "clean", "jazzgtr", "steelgtr", "nylon", "twang", "stickgtr", "pedalsteel"),
     "electric guitar": ("clean", "jazzgtr", "twang", "pedalsteel"),
     "acoustic guitar": ("guitar", "nylon", "steelgtr", "stickgtr"),
+    "clean guitar": ("clean",), "nylon guitar": ("nylon",), "jazz guitar": ("jazzgtr",),
+    "steel-string guitar": ("steelgtr",), "steel string guitar": ("steelgtr",),
     "piano": ("grand", "piano", "felt", "stage73", "fmkeys"),
+    "electric piano": ("stage73", "fmkeys"), "stage73": ("stage73",), "stage 73": ("stage73",),
     "fiddle": ("solo",), "flute": ("flute",), "harmonica": ("harmonica",),
     "banjo": ("banjo",), "strings": ("strings", "pizz", "cello", "solo"),
+    "organ": ("organ",), "harp": ("harp",), "cello": ("cello",), "sax": ("sax",),
+    "brass": ("brass", "trumpet", "horn"), "trumpet": ("brass", "trumpet"), "bell": ("vibes",),
 }
 
 
-def omissions(text):
+def player_sounds(item):
+    """Sound IDs covered by a named performer, including portable alternatives."""
+    if item in synth_palette.WORDS:
+        return {"synth:"+synth_palette.WORDS[item]}
+    if re.fullmatch(_FELT, item):
+        return {"live:felt"}
+    if item == "grand piano":
+        return {"live:grand", "live:felt", "synth:piano", "sf:0:0"}
+    if item.startswith(("pedal", "lap", "steel guitar")):
+        return {"live:pedalsteel"}
+    name = {"keys": "piano", "rhodes": "electric piano", "strings": "strings", "brass": "brass",
+            "saxophone": "sax", "saxophones": "sax"}.get(item, item.removesuffix("s"))
+    blocked = {"live:"+x for x in _EXCLUDE.get(name, ())}
+    if name in ("guitar", "acoustic guitar", "nylon guitar"):
+        blocked.add("synth:nylon")
+    if name == "guitar":
+        blocked.update("sf:0:"+str(n) for n in range(24,32))
+    if name == "piano":
+        blocked.update(("synth:tapekeys", "synth:epiano", "synth:piano", "dexed:7"))
+        blocked.update("sf:0:"+str(n) for n in range(6))
+    elif name == "electric piano":
+        blocked.update(("synth:tapekeys", "synth:epiano", "sf:0:4", "sf:0:5"))
+    elif name == "pad":
+        blocked.update(("synth:pad", "synth:drift", "synth:halo", "surge:pad"))
+    elif name == "brass":
+        blocked.add("synth:velvet")
+    elif name == "bell":
+        blocked.update(("synth:bell", "synth:prism"))
+    return blocked
+
+
+def omissions(text, intent=None):
     """Take negatives out of the player list; keep solo and vocal cues intact."""
     blocked, parts = set(), set()
+    if intent is None:
+        intent = {}
+    per_part = {}
     no_synths = False
     if re.search(r"\bdrumless\b", text, re.I):
         parts.add("drums")
     if re.search(r"\bbassless\b", text, re.I):
         parts.add("bass")
 
-    def remove(match):
-        nonlocal no_synths
-        # A qualifier can apply to a whole list ("no drums or bass in the
-        # intro"). Never turn the first term of that list into a global mute.
-        if re.match(r"(?:\s*,\s*|\s+(?:and|or)\s+)(?:drums?|bass|chords|(?:lead |counter )?melody)"
-                    r"\s+(?:in|during) (?:the )?(?:intro|verses?|hooks?|chorus|bridge|outro)\b",
-                    text[match.end():], re.I):
-            return match[0]
-        for item in re.split(r"\s*,\s*|\s+(?:and|or)\s+", match["items"].lower()):
-            if item in synth_palette.WORDS:
-                blocked.add("synth:"+synth_palette.WORDS[item])
-            elif re.fullmatch(_FELT, item):
-                blocked.add("live:felt")
-            elif item == "grand piano":
-                blocked.update(("live:grand", "live:felt", "synth:piano", "sf:0:0"))
-            elif item.startswith(("808", "sub")) or item == "synth bass":
+    clean = list(text)
+    for prefix in _NEGATIVE.finditer(text):
+        at = prefix.end()
+        items = []
+        while match := _OMIT_ITEM.match(text, at):
+            items.append(match)
+            link = _NEXT.match(text, match.end())
+            if not link:
+                break
+            at = link.end()
+        # A section qualifier applies to the entire list. Keep it out of
+        # the global mutes and never cast a negated instrument as a request.
+        if not items:
+            continue
+        stop = items[-1].end()
+        clean[prefix.start():stop] = " " * (stop-prefix.start())
+        if _LOCAL.match(text, stop):
+            continue
+        for match in items:
+            item = match[match.lastgroup].lower()
+            if match["sound"] or match["by"]:
+                name = (match["sound"] or match["by"]).lower()
+                job = (match["job"] or match["part"] or "").lower()
+                if not job:
+                    blocked.update(player_sounds(name))
+                    continue
+                part = ("chords" if job.startswith(("chord", "rhythm")) else
+                        "melody" if job.startswith(("lead", "melody")) else "counter")
+                per_part.setdefault(part, set()).update(player_sounds(name))
+                if part == "melody" and "guitar" in name:
+                    intent["no_solo"] = True
+            elif match.lastgroup in ("voice", "solo", "hats", "backbeat"):
+                intent["no_"+match.lastgroup] = True
+            elif match["low"] or item == "synth bass":
                 blocked.add("synth:808")
-            elif item.startswith(("synth", "lead synth")):
+            elif match["synth"] or match["all_synths"]:
                 blocked.update(_LEADS)
                 if "lead" not in item:
                     no_synths = True
@@ -147,23 +216,9 @@ def omissions(text):
                 parts.add("counter")
             elif item.startswith("lead") or item == "melody":
                 parts.update(("melody", "melody_soft"))
-            elif item.startswith(("pedal", "lap")):
-                blocked.add("live:pedalsteel")
-            else:
-                name = item if item == "strings" else item.removesuffix("s")
-                blocked.update("live:"+x for x in _EXCLUDE.get(name, ()))
-                if name in ("guitar", "acoustic guitar"):
-                    blocked.add("synth:nylon")
-                if name == "guitar":
-                    blocked.update("sf:0:"+str(n) for n in range(24,32))
-                if name == "piano":
-                    blocked.update(("synth:tapekeys", "synth:epiano", "synth:piano"))
-                    blocked.update("sf:0:"+str(n) for n in range(6))
-                if name == "pad":
-                    blocked.update(("synth:pad", "synth:drift", "synth:halo", "surge:pad"))
-        return " " * len(match[0])
-
-    clean = _OMIT.sub(remove, text)
+    clean = "".join(clean)
+    if per_part:
+        intent["excluded_players"] = {k: sorted(v) for k, v in per_part.items()}
     # Keep these names in the remaining prompt: "only drums and a deep
     # 808" still specifies the sound the rhythm section should use.
     if match := _ONLY.search(clean):
@@ -182,26 +237,27 @@ def omissions(text):
     return clean, blocked, parts
 
 
-def recast(sounds, blocked, pinned, *, recorded):
+def recast(sounds, blocked, pinned, *, recorded, by_part=None):
     """Apply exclusions after automatic players, before fingering and phrasing."""
-    if not blocked:
+    if not blocked and not by_part:
         return
     for part in ("chords", "melody", "counter"):
-        if part in pinned or sounds.get(part) not in blocked:
+        avoid = set(blocked).union((by_part or {}).get(part, ()))
+        if part in pinned or sounds.get(part) not in avoid:
             continue
         if recorded:
-            options = ("grand", "stage73", "strings", "organ", "harp") if part == "chords" else (
+            options = ("grand", "stage73", "strings", "organ", "harp", "clavi") if part == "chords" else (
                 "solo", "grand", "harmonica", "vibes", "harp", "glass", "marimba")
             choices = ["live:"+name for name in options]
         else:
             choices = ["synth:"+name for name in ("epiano", "pad", "pluck", "bell", "arp")]
-            if all(sid in blocked for sid in choices):
+            if all(sid in avoid for sid in choices):
                 # The portable fallback still needs a playable voice when
                 # neither the recorded bank nor an external plugin is present.
                 choices = ["synth:nylon", "synth:piano", "synth:bell"]
-                if all(sid in blocked for sid in choices):
+                if all(sid in avoid for sid in choices):
                     continue
-        choices = [sid for sid in choices if sid not in blocked]
+        choices = [sid for sid in choices if sid not in avoid]
         sounds[part] = next((sid for sid in choices if sid not in sounds.values()), choices[0])
 
 

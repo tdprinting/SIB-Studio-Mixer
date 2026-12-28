@@ -88,12 +88,15 @@ def test_explicit_slide_does_not_override_the_slider_or_a_written_line():
         assert E.arrange(q) == E.arrange(old)
 
 
-@pytest.mark.parametrize("idea,seed", [
-    ("UK drill with a sliding 808", 6501),
-    ("hard trap with a beat switch and a gliding 808", 6527),
+@pytest.mark.parametrize("idea,seed,bpm,root,scale", [
+    ("UK drill with a sliding 808", 959205745, 139, 3, "minor"),
+    ("hard trap with a beat switch and a gliding 808", 400927144, 147, 9, "phrygian"),
 ])
-def test_last_swung_kick_before_a_fill_can_play_without_a_tiny_sub_note(idea, seed):
-    p = producer.shortlist(idea=idea, seed=seed, length="loop", swing=.45)[1]
+def test_last_swung_kick_before_a_fill_can_play_without_a_tiny_sub_note(idea, seed, bpm, root, scale):
+    # Use the original Space drafts. Changes to Auto Producer's ranking
+    # should not remove the late pickup from this regression.
+    p = producer._take(E.make_plan(idea, seed=seed, length="loop", swing=.45, flow="auto",
+                                   bpm=bpm, root=root, scale=scale), "Space")
     assert p["take"] == "Space"
     old = deepcopy(p)
     del old["design"]["sub_gates"]

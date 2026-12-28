@@ -13,7 +13,8 @@ def atmosphere(text):
         return None
     if re.search(r"\b(?:psychedelic|hazy|spacey|spaced[ -]out|trippy)\b", text, re.I):
         return "late"
-    if re.search(r"\b(?:late[ -]night|moody|nocturnal|intimate|atmospheric)\b", text, re.I):
+    if re.search(r"\b(?:late[ -]night|moody|nocturnal|intimate|atmospheric|"
+                 r"(?:melodic|dark) (?:rap|hip[ -]?hop))\b", text, re.I):
         return "float"
 
 

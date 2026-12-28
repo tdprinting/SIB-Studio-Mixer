@@ -36,7 +36,9 @@ def configure(plan, scene="auto", level="normal", variation=0):
             palette = {"country": ("night", "wind", "fire"), "rnb": ("rain", "surf", "city"),
                        "lofi": ("rain", "fire", "surf"), "boombap": ("city", "rain", "fire"),
                        "westcoast": ("surf", "city", "wind")}.get(plan["style"], ("city", "wind", "rain"))
-            reduced = (plan.get("design") or {}).get("reduced_band") == 1
+            from . import sends
+            reduced = ((plan.get("design") or {}).get("reduced_band") == 1
+                       or set(sends.PARTS) <= set(sends.controls(plan).get("dry", ())))
             scene = palette[(seed//19) % len(palette)] if not reduced and (requested or allow and seed % 5 == 0) else "off"
             if not requested and scene != "off":
                 level = "low"

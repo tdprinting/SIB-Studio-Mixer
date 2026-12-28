@@ -65,6 +65,22 @@ def choose_structure(plan):
     return random.Random(plan["seed"] ^ 0x730B).choice(choices)
 
 
+def rnb_take(plan, label):
+    """Give the slow band's three auditions different entrances and breaks."""
+    if (plan.get("style") != "rnb" or plan.get("direction") is not None
+            or plan.get("length") != "auto_song" or plan.get("custom_sections")
+            or (plan.get("design") or {}).get("night_pocket") != 1
+            or not songcraft.active(plan) or plan.get("edited_parts")):
+        return plan
+    # At 70 BPM an eight-bar introduction plus a verse and a lift can
+    # delay the first chorus for over a minute. Open Hook on the tune,
+    # leave an early verse in Space, and vary the re-entry in Bounce.
+    orders = {"Hook": ("head", "tease", "answer"), "Space": ("middle", "late", "lift"),
+              "Bounce": ("short", "tease", "head")}
+    order = random.Random(plan["arrangement_seed"] ^ 0xB147).choice(orders[label])
+    return dict(plan, design=dict(plan["design"], structure=order))
+
+
 def _structure(plan, sections, lift):
     name = (plan.get("design") or {}).get("structure")
     if name not in STRUCTURES or plan.get("reference"):
@@ -123,6 +139,11 @@ def auto_form(plan):
                 space = next(s for s in directed if s[0] == "Bridge")
                 return _structure(plan, [intro, a, hook, b, chorus, space, chorus, outro], lift)
             return directed
+        if plan["style"] == "rnb" and d.get("night_pocket") == 1 and d.get("structure") in STRUCTURES:
+            # Keep this bassist on the bridge. The After hours form has
+            # its own drumless, bass-free break in production.structure.
+            intro = ("Intro", min(4, intro[1]), *intro[2:])
+            return _structure(plan, [intro, a, hook, b, chorus, bridge, chorus, outro], lift)
         turnaround = ("Pre-Hook", 4, .64, {"chords","melody_soft","counter"})
         # Different routes to the same three hook statements. The section
         # editor and fixed forms keep their own order and lengths.
@@ -198,6 +219,13 @@ def _harmony(plan, bar, src):
         variation = beat_switch.harmony(plan, bar)
         if variation is not None:
             return variation
+    if (bar.role in ("Bridge", "Pre-Hook", "Outro")
+            and (plan.get("design") or {}).get("modal_turns") == 1
+            and plan["scale"] in chord_palette.MODAL_TURNS and songcraft.active(plan)
+            and not {"bass", "drums"}.intersection(plan.get("edited_parts", ()))):
+        turn = chord_palette.modal_turn(plan, bar)
+        if turn is not None:
+            return turn
     minor = plan["scale"] not in ("major",)
     if rap.steady(plan):
         if bar.role=="Bridge" and plan["scale"] in ("minor","major"):

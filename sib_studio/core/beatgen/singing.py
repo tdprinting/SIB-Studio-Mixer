@@ -10,7 +10,7 @@ from zipfile import ZipFile
 import numpy as np
 import soundfile as sf
 
-from . import phrases, refrain, vocal_phrasing, duet, live_vocals, flow, vocal_takes
+from . import phrases, refrain, vocal_phrasing, duet, live_vocals, flow, vocal_takes, sends
 from .drums import apply_swing, swing_for
 
 
@@ -407,6 +407,19 @@ def _breathe(out, pos, sr, key, strength):
     out[end-n:end] += (data*(.118*strength))[:,None]
 
 
+def throw_slots(plan):
+    """The singer prints a few of her own syllables into the raw Counter take."""
+    hook = plan.get("vocal_hook") or {}
+    feel = flow.mode(plan)
+    if (not feel or hook.get("mode") not in MELODIC or not hook.get("live") or "lead" in hook.get("muted", ())
+            or not vocal_phrasing.supports(plan, "live")):
+        return ()
+    bus = sends.route(plan, "counter")
+    if not bus.octave and feel != "swing":
+        return ()
+    return tuple(i for i in range(4) if (kind := flow.throw_kind(feel, i)) and getattr(bus, kind))
+
+
 def render(plan, events, step, seconds, sr, only=None, *, window=None):
     """The singer, backing voices and chopped answers share the Counter stem."""
     out = np.zeros((int((seconds+2.5)*sr), 2), np.float32)
@@ -416,6 +429,7 @@ def render(plan, events, step, seconds, sr, only=None, *, window=None):
     expressive = (plan["vocal_hook"].get("syllables")
                   and vocal_phrasing.supports(plan, "syllables"))
     live = plan["vocal_hook"].get("live") and vocal_phrasing.supports(plan, "live")
+    throws = throw_slots(plan)
     performed = vocal_takes.active(plan)
     muted = set(plan["vocal_hook"].get("muted", ())) & set(refrain.available(plan))
     source = []
@@ -511,7 +525,7 @@ def render(plan, events, step, seconds, sr, only=None, *, window=None):
                 if line[-1][0]+line[-1][1] <= start:
                     continue
                 y, pos = y[-pos:], 0
-            elif feel and role == "lead" and live:
+            elif role == "lead" and int(t//16) % 4 in throws:
                 flow.throw(out, y, pos, feel, sr, step, int(t//16))
             out[pos:pos+len(y), 0] += y*(level*(1.-pan)**.5)
             out[pos:pos+len(y), 1] += y*(level*(1.+pan)**.5)

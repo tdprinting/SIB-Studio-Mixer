@@ -17,7 +17,11 @@ def floating(seed):
     (2363, 27, True), (2387, 41, True), (2396, 41, True), (2387, 25, False),
 ))
 def test_keys_leave_room_for_the_harp_or_vibes_after_a_written_release(seed, bar, earlier_order):
-    p = E.make_plan("Drake type beat", seed=seed, length="auto_song", flow="auto")
+    # The release depends on the actual player. Keep these two original
+    # ensembles fixed as more instruments join the automatic selection.
+    players = (("harp", "stage73", "clean") if seed == 2387 else ("vibes", "nylon", "stage73"))
+    sounds = {k: "live:"+role for k, role in zip(("melody", "chords", "counter"), players)}
+    p = E.make_plan("Drake type beat", seed=seed, length="auto_song", flow="auto", sounds=sounds)
     if earlier_order:
         # Keep the long intro and two-hook form that originally exposed
         # these releases. The same seed now also has a shorter arrangement.

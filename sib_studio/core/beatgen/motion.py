@@ -8,7 +8,7 @@ import re
 import numpy as np
 import soundfile as sf
 from scipy import signal
-from . import rap, resampled_chords, shimmer, tape_chops, texture
+from . import rap, resampled_chords, sends, shimmer, tape_chops, texture
 
 NAMES = {"off":"No extra effect", "tape":"Tape drift", "dub":"Dub echo",
          "rotate":"Rotary speaker", "reverse":"Reverse pickup",
@@ -49,6 +49,29 @@ def assign(idea, roles):
     return roles
 
 
+def allowed(plan, mode):
+    """Keep the chosen effect parked while its return or player is dry."""
+    if mode not in PART:
+        return mode == "off"
+    send = sends.route(plan, PART[mode])
+    if send.dry:
+        return False
+    if mode in ("dub", "dusk", "slap"):
+        return send.echo
+    if mode in ("reverse", "backwards"):
+        return send.reverse
+    if mode == "shimmer":
+        return bool(send.level) and send.octave
+    if mode in ("halfspeed", "octave"):
+        return send.octave and (mode != "octave" or send.echo)
+    return True
+
+
+def effective(plan):
+    mode = (plan.get("effect") or {}).get("mode", "off")
+    return mode if allowed(plan, mode) else "off"
+
+
 def choose(plan, avoid=(), *, sketch=False):
     route = (plan.get("treatment") or {}).get("route")
     options = POOLS.get(route or plan.get("style"),_DEFAULT_POOL)
@@ -67,7 +90,7 @@ def choose(plan, avoid=(), *, sketch=False):
             options = ("cab",)
         elif lead in ("live:clean","live:jazzgtr"):
             options = (*options, "cab", "cab")
-    text = plan.get("idea") or ""
+    text = sends.global_effects(plan.get("idea"))
     asked = tape_chops.requested(text)
     auto = (asked is None and plan.get("palette") != "acoustic"
             and not (sketch or plan.get("sketch") or plan.get("reference"))
@@ -103,6 +126,8 @@ def choose(plan, avoid=(), *, sketch=False):
         # Assign an automatic effect only where its source can be heard.
         # A drums-and-bass take has no instrumental send.
         options = tuple(name for name in options if PART.get(name) not in omitted) or ("off",)
+    if sends.controls(plan):
+        options = tuple(name for name in options if allowed(plan, name)) or ("off",)
     pool = [name for name in options if name not in recent] or list(options)
     rng = random.Random(plan["seed"] ^ 0xF137)
     mode = rng.choice(pool)
@@ -329,7 +354,7 @@ def _cabinet(a, sr, fx):
 
 def process(a,sr,plan,part, *, score=None):
     fx=plan.get("effect") or {}
-    mode=fx.get("mode","off")
+    mode=effective(plan)
     if PART.get(mode)!=part or (plan.get("treatment") and not texture.active(plan)):
         return a
     if mode == "slices":

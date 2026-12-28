@@ -1,0 +1,306 @@
+import {$,all,el,btn,label,select,tabs,icon,repaint,showWave,update,error,toast,sheet,close,pretty} from './ui.js'
+import {preview,unpack,filename,projectDir,sources,resolveMedia,mono} from './audio.js'
+import {library,save,saveAudio,loadAudio,offline,share} from './storage.js'
+import {editor} from './editor.js'
+
+const player=$('#player'),keys=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
+let C,worker,cancelJob,session,clip,rec,recTimer,pads=[],padStart,history=[],pendingFiles=[],busy=false
+const auto={'':'Auto'},list=x=>Object.fromEntries(x.map(k=>[k,pretty(k)]))
+const guard=fn=>async(...args)=>{try{return await fn(...args)}catch(e){error(e)}}
+function show(tab){
+ tabs(tab)
+ if(tab==='session')update()
+ if(tab==='library')library(load).catch(error)
+ if(tab==='make')repaint()
+}
+all('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab))
+$('#open').onclick=$('#browse').onclick=()=>$('#files').click()
+$('#offline').onclick=offline
+function progress(text,amount){
+ $('#message').textContent=text
+ $('#status progress').value=amount*100
+}
+function work(state){
+ busy=state;$('#status').hidden=!state;$('#generate').disabled=state
+ if(state){$('#alert').hidden=true;player.pause();$('#inputAudio').pause();progress('Preparing the studio',.01);window.scrollTo(0,0)}
+}
+async function request(data){
+ if(busy)throw Error('Wait for the current render or cancel it first.')
+ work(true)
+ try{
+  return await new Promise((ok,no)=>{
+   worker??=new Worker('worker.js')
+   cancelJob=()=>{worker?.terminate();worker=null;no(Error('Render cancelled. Your previous take is still available.'))}
+   worker.onerror=e=>{worker.terminate();worker=null;no(Error(e.message||'The audio engine stopped. Retry a shorter section.'))}
+   worker.onmessage=({data:m})=>{
+     if(m.message)progress(m.message,m.progress)
+     if(m.error)no(Error(m.error))
+     if(m.result)ok(m.result)
+   }
+   worker.postMessage(data,data.audio?[data.audio]:[])
+  })
+ }finally{work(false);cancelJob=null}
+}
+$('#cancel').onclick=()=>cancelJob?.()
+const control=(parent,id,title,choices,initial)=>{
+ const s=select(id,choices,initial);$(parent).append(label(title,s));return s
+}
+function input(parent,id,title,type,min,max,step,initial){
+ const c=el('input');Object.assign(c,{id,type,min,max,step,value:initial})
+ const l=label(title,c)
+ if(type==='range'){
+  const out=el('span');out.style.float='right';l.prepend(out)
+  c.oninput=()=>out.textContent=+c.value<0?'Auto':c.value+'%';c.oninput()
+ }else{c.placeholder='Auto';c.inputMode='numeric'}
+ $(parent).append(l);return c
+}
+const val=id=>$('#'+id)?.value
+function metadata(){
+ const name=C.presets[+val('preset')]?.name||'Custom beat'
+ $('#presetName').textContent=name.split(' · ').at(-1)
+ $('#tag').textContent=val('preset')===''?'CUSTOM':'PRESET '+String(+val('preset')+1).padStart(2,'0')
+ if(!val('preset'))$('#presetName').textContent='Custom beat'
+ $('#meta').textContent=[C.styles[val('style')]||'Auto genre',val('bpm')?val('bpm')+' BPM':'Auto tempo',val('mood')?pretty(val('mood')):'Auto mood'].join('  ·  ')
+ repaint()
+}
+function preset(i){
+ $('#preset').value=i
+ const p=i===''?{}:C.presets[+i]
+ for(const [id,init] of Object.entries({idea:'',bpm:'',mood:'',style:'',length:'auto_song',humanize:26,glide:-1,drive:-1,swing:-1,energy:100,root:'',scale:'',seed:'',flow:'auto',density:'balanced',environment:'auto',progression:'auto',chord_rhythm:'auto',direction:'',palette:'session',fills:'auto',bass:'auto',voice:'',lead:'',kit:'',harmony:'',low:'',reply:''})){
+  const control=$('#'+id)
+  control.value=p[id]??init
+  if(control.type==='range')control.oninput()
+ }
+ metadata()
+}
+async function init(){
+ C=await(await fetch('catalog.json')).json()
+ $('#credits').textContent='SIB Studio Mixer '+C.version+' · Tevin Dahl and Erik Lewis. '+C.credit
+ C.presets.forEach((p,i)=>$('#preset').add(new Option(p.name,String(i))))
+ $('#preset').add(new Option('Custom beat',''))
+ control('#primary','style','Genre',{...auto,...C.styles})
+ input('#primary','bpm','Tempo · BPM','number',40,220,1,'')
+ control('#primary','mood','Mood',{...auto,...list(C.moods)})
+ control('#primary','length','Length',C.forms)
+ for(const [id,title,choices] of [
+  ['flow','Rap flow',C.flows],['density','Density',C.density],['root','Key',{...auto,...keys}],['scale','Scale',{...auto,...list(C.scales)}],
+  ['fills','Drum fills',C.fills],['bass','Bass movement',C.bass],['direction','Direction',{...auto,...C.directions}],
+  ['environment','Ambience',C.ambience],['progression','Progression',Object.fromEntries(Object.entries(C.progressions).map(([k,v])=>[k,v[0]]))],
+  ['chord_rhythm','Chord rhythm',list(['auto','sustain','stabs','syncopated','pulse','broken','arp'])]])control('#advanced',id,title,choices)
+ for(const [id,title,min,max,v] of [['energy','Energy',50,150,100],['humanize','Humanize',0,100,26],['glide','808 glide',-1,100,-1],['drive','808 punch',-1,100,-1],['swing','Swing',-1,50,-1]])input('#advanced',id,title,'range',min,max,1,v)
+ input('#advanced','seed','Seed','number',0,999999999,1,'')
+ const music={...auto,...C.sounds,...Object.fromEntries(C.synths.map(k=>['synth:'+k,pretty(k)]))}
+ for(const [id,title,choices] of [['voice','Vocal style',{...auto,...C.vocals}],['kit','Drum kit',{...auto,...C.kits}],['lead','Melody',music],['harmony','Chords',music],['low','Bass',{...auto,'synth:808':'808','synth:sub':'Sub','live:upright':'Upright','live:bass':'Electric','live:softbass':'Soft bass'}],['reply','Counter melody',music],['palette','Palette',{session:'Recorded band',acoustic:'Acoustic',classic:'Classic'}]])control('#band',id,title,choices)
+ $('#preset').onchange=()=>preset(val('preset'))
+ $('#dice').onclick=()=>preset(String((+val('preset')+1+Math.floor(Math.random()*(C.presets.length-1)))%C.presets.length))
+ $('#blank').onclick=()=>{preset('');$('#idea').focus()}
+ $('#compose').oninput=metadata
+ preset('0')
+ $('#generate').disabled=false
+ show('make')
+ if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>toast('Offline mode needs HTTPS.'))
+}
+init().catch(error)
+function values(){
+ const options={}
+ for(const k of ['idea','flow','style','mood','length','scale','density','environment','progression','chord_rhythm','palette','direction'])if(val(k))options[k]=val(k)
+ for(const k of ['root','bpm','seed'])if(val(k)!=='')options[k]=+val(k)
+ for(const k of ['glide','humanize','drive','swing','energy'])if(+val(k)>=0)options[k==='drive'?'bass_drive':k]=+val(k)/100
+ const sounds={}
+ for(const [k,s] of Object.entries({kit:'drums',lead:'melody',harmony:'chords',low:'bass',reply:'counter'}))if(val(k))sounds[s]=val(k)
+ if(Object.keys(sounds).length)options.sounds=sounds
+ const edit={}
+ for(const k of ['bass','fills','voice'])if(val(k)&&val(k)!=='auto')edit[k]=val(k)
+ return {options,edit}
+}
+const submit=guard(async()=>{
+ if(rec?.state==='recording')return toast('Stop the recording first.')
+ const audio=clip?await mono(clip):{}
+ const data=await request({action:'compose',...values(),...audio,source:clip?val('source'):null,pads,takes:$('#takes').checked,part:'Hook'})
+ history=[];playResult(data,0,'Hook')
+})
+$('#compose').onsubmit=e=>{e.preventDefault();submit()}
+function takeTitle(p){return p.title||C.styles[p.style]||'SIB beat'}
+function transport(blob,title,detail,tag,loop){
+ const old=player.src
+ player.pause()
+ player.src=URL.createObjectURL(blob)
+ if(old.startsWith('blob:'))URL.revokeObjectURL(old)
+ $('#empty').hidden=true;$('#loaded').hidden=false
+ $('#title').textContent=title;$('#subtitle').textContent=detail;$('#playTag').textContent=tag
+ $('#project').replaceChildren()
+ player.loop=loop;$('#loop').setAttribute('aria-pressed',loop)
+ show('session');showWave(blob)
+ player.play().catch(()=>toast('Tap Play to listen.'))
+}
+function playResult(data,index,part,group){
+ const info=data.takes[0],p=info.plan,takes=group||data.takes
+ takes[index]=info
+ if(part!=='full'&&!info.passages.includes(part))part=info.passages[0]||'full'
+ const audio=new Blob([data.bytes],{type:'audio/wav'})
+ const title=takeTitle(p)
+ session={name:title,audio,info,takes,index,part}
+ const holder=$('#takeTabs');holder.replaceChildren()
+ if(takes.length>1)takes.forEach((t,i)=>{
+  const b=btn(t.plan.take||'Take '+(i+1),()=>rerender({},part,i))
+  b.setAttribute('aria-pressed',index===i);holder.append(b)
+ })
+ transport(audio,title,[C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' · '),part==='full'?'FULL MIX':'4 BARS  /  '+part.toUpperCase(),part!=='full'||p.length.startsWith('loop')&&!p.custom_sections)
+ editor(info,C,(ops,section=part)=>rerender(ops,section,index,true),section=>rerender({},section),part,history.length?undo:null)
+}
+const rerender=guard(async(ops,part,index=session.index,edited=false)=>{
+ const prev=session,plan=prev.takes[index].plan
+ const data=await request({action:'render',plan,part,edit:ops})
+ if(edited){history.push({index,plan,part:prev.part});if(history.length>10)history.shift()}
+ playResult(data,index,part,prev.takes)
+})
+const undo=guard(async()=>{
+ const entry=history.at(-1)
+ const result=await request({action:'render',plan:entry.plan,part:entry.part})
+ history.pop();playResult(result,entry.index,entry.part,session.takes)
+})
+player.onplay=()=>{icon($('#play'),'pause');$('#play').setAttribute('aria-label','Pause')}
+player.onpause=()=>{icon($('#play'),'play');$('#play').setAttribute('aria-label','Play')}
+player.ontimeupdate=player.onloadedmetadata=update
+player.onerror=()=>error(Error('Safari could not play this file. Try WAV or AAC.'))
+$('#play').onclick=()=>player.paused?player.play().catch(error):player.pause()
+$('#restart').onclick=()=>{player.currentTime=0;player.play().catch(error)}
+$('#loop').onclick=()=>{player.loop=!player.loop;$('#loop').setAttribute('aria-pressed',player.loop)}
+$('#seek').oninput=e=>{if(player.duration)player.currentTime=player.duration*+e.target.value/1000}
+
+function raw(audio,name,description,project=null){
+ session={audio,name,part:'full'}
+ for(const k of ['#takeTabs','#locations','#edits','#songActions'])$(k).replaceChildren()
+ transport(audio,name,description,project?'PROJECT PREVIEW':'AUDIO',false)
+ if(project){
+  const target=$('#project')
+  project.tracks.forEach(t=>target.append(el('p',t.name+' · '+t.clips.length+' clips'+(t.mute?' · Muted':t.solo?' · Solo':''))))
+  if(project.lyrics?.text)target.append(el('pre',project.lyrics.text))
+ }
+}
+async function openBeat(plan){
+ const part=plan.length?.startsWith('loop')?'full':'Hook'
+ const result=await request({action:'render',plan,part})
+ history=[];playResult(result,0,part)
+}
+const openFiles=guard(async selected=>{
+ if(!selected.length||busy)return
+ $('#alert').hidden=true
+ const files=await unpack(selected)
+ const beats=files.filter(f=>/\.sibbeat\.json$/i.test(f.name)),doc=files.find(f=>/\.sibproj$/i.test(f.name))
+ if(doc){
+  const p=JSON.parse(await doc.text()),folder=projectDir(doc)
+  if(!Array.isArray(p.tracks)||!p.files)throw Error('This is not a SIB desktop session.')
+  const printed=resolveMedia(files,'SIB preview.wav',folder)
+  if(printed)return raw(printed,p.name,'Desktop print · effects included',p)
+  const missing=[...new Set(sources(p).map(({c})=>p.files[c.file_id]?.path).filter(s=>!s||!resolveMedia(files,s,folder)))]
+  if(missing.length){
+   pendingFiles=files
+   sheet('Add project audio',el('p','The .sibproj stores edits separately from the recordings. Select the matching files from Audio, or open a ZIP containing the project and Audio folder.'),el('p',missing.slice(0,8).join(' · ')),
+    btn('Select matching audio',()=>{close();$('#files').click()},'main'),btn('Cancel',()=>{pendingFiles=[];close()}))
+   return
+  }
+  work(true);$('#cancel').hidden=true
+  try{raw(await preview(p,files,folder,progress),p.name,'Clip preview · levels, fades and pan · desktop effects bypassed',p)}
+  finally{work(false);$('#cancel').hidden=false}
+ }else if(beats.length>1){
+   sheet('Choose a beat',...beats.map(f=>btn(f.name,()=>{close();openFiles([f])})))
+ }else if(beats.length||files.find(f=>/\.json$/i.test(f.name))){
+   const f=beats[0]||files.find(f=>/\.json$/i.test(f.name))
+   if(f.size>25e6)throw Error('This plan is too large for mobile. Use a WAV preview.')
+   await openBeat(JSON.parse(await f.text()))
+ }else if(files.length){
+   const f=files[0]
+   raw(f,f.name,'From Files')
+ }else throw Error('No SIB project, beat plan or audio found.')
+})
+$('#files').onchange=e=>{
+ const list=[...e.target.files]
+ e.target.value=''
+ if(!list.length)return
+ const files=list.some(f=>/\.(zip|sibproj|json)$/i.test(f.name))?list:[...pendingFiles,...list]
+ pendingFiles=[];openFiles(files)
+}
+$('#save').onclick=()=>{
+ const field=el('input');field.value=session.name;field.maxLength=90
+ sheet('Save to library',label('Title',field),el('p','Keeps the current audio and the editable beat when available. Export to Files for a separate copy.'),
+ btn('Save on this device',guard(async()=>{
+   close()
+   const s=session,name=filename(field.value)
+   const plan=s.info?{...s.info.plan,title:name}:null
+   const id=await save({name,plan,part:s.part,type:s.audio.type})
+   await saveAudio(id,s.audio)
+   s.name=name;if(plan)s.info.plan=plan
+   $('#title').textContent=name;toast('Saved to Library')
+ }),'main'))
+}
+const load=guard(async item=>{
+ const file=await loadAudio(item.id)
+ if(!file){if(item.plan)return openBeat(item.plan);throw Error('Audio unavailable. Reopen the original file.')}
+ if(item.plan){
+  const result=await request({action:'inspect',plan:item.plan})
+  history=[];playResult({...result,bytes:file.data},0,item.part)
+ }else raw(new Blob([file.data],{type:item.type}),item.name,'On this device')
+})
+function send(file){close();return share(file)}
+$('#share').onclick=()=>{
+ const s=session,base=filename(s.name),p=s.info?.plan
+ const ext=s.audio.type==='audio/wav'||s.audio.type==='audio/x-wav'?'.wav':(/\.[a-z0-9]{2,5}$/i.exec(s.audio.name||s.name)?.[0]||'.wav')
+ const buttons=[btn(s.part==='full'?'Share audio or save to Files':'Share four-bar preview',()=>send(new File([s.audio],base.replace(/\.(m4a|mp3|wav|aac|flac)$/i,'')+(s.part==='full'?'':' - Preview')+ext,{type:s.audio.type||'audio/wav'})))]
+ if(p){
+  if(s.part!=='full')buttons.unshift(btn('Render full mix to share',()=>{close();rerender({},'full')},'main'))
+  buttons.push(btn('Editable SIB beat',()=>send(new File([JSON.stringify(p,null,1)],base+'.sibbeat.json',{type:'application/json'}))))
+  for(const [action,label,extension,mime] of [['midi','MIDI file','.mid','audio/midi'],['stems','Stems, mix, MIDI & project','.zip','application/zip']]){
+    buttons.push(btn(label,guard(async()=>{
+     close()
+     const data=await request({action,plan:p,part:'full',sr:16000})
+     const file=new File([data.bytes],base+extension,{type:mime})
+     sheet(label,el('p',file.name+' · '+(file.size/1e6).toFixed(1)+' MB'),btn('Share or save to Files',()=>send(file),'main'))
+    })))
+  }
+  if(p.vocal_hook)buttons.push(el('p',C.credit))
+ }
+ sheet('Export',...buttons)
+}
+function attach(file){
+ clip=file
+ const a=$('#inputAudio')
+ if(a.src)URL.revokeObjectURL(a.src)
+ a.hidden=!file
+ if(file){a.src=URL.createObjectURL(file);$('#captureInfo').textContent=file.name||'Recording'}
+ else{a.pause();a.removeAttribute('src');$('#captureInfo').textContent=''}
+}
+$('#clip').onclick=()=>$('#clipFile').click()
+$('#clipFile').onchange=e=>{if(e.target.files[0])attach(e.target.files[0]);e.target.value=''}
+$('#record').onclick=guard(async()=>{
+ if(rec?.state==='recording'){rec.stop();return}
+ player.pause();$('#inputAudio').pause()
+ const stream=await navigator.mediaDevices.getUserMedia({audio:true})
+ const chunks=[]
+ try{
+  rec=new MediaRecorder(stream)
+  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
+  rec.onstop=()=>{
+   stream.getTracks().forEach(t=>t.stop());clearTimeout(recTimer)
+   attach(new Blob(chunks,{type:rec.mimeType}))
+   $('#record').textContent='Record';icon($('#record'),'mic')
+  }
+  rec.start();$('#record').textContent='Stop recording'
+  recTimer=setTimeout(()=>{if(rec.state==='recording')rec.stop()},60000)
+ }catch(e){stream.getTracks().forEach(t=>t.stop());throw e}
+})
+let context
+for(const b of all('[data-hit]'))b.onpointerdown=e=>{
+ e.preventDefault()
+ const now=performance.now(),type=b.dataset.hit
+ if(!pads.length||now-padStart>16000){pads=[];padStart=now}
+ pads.push([(now-padStart)/1000,type,100]);$('#padInfo').textContent=pads.length+' hits captured'
+ context??=new AudioContext();context.resume()
+ const osc=context.createOscillator(),g=context.createGain(),t=context.currentTime
+ osc.type=type==='kick'?'sine':'triangle'
+ osc.frequency.setValueAtTime({kick:145,snare:400,hat:7000}[type],t)
+ osc.frequency.exponentialRampToValueAtTime(type==='kick'?42:180,t+.08)
+ g.gain.setValueAtTime(.21,t);g.gain.exponentialRampToValueAtTime(.001,t+.12)
+ osc.connect(g).connect(context.destination);osc.start();osc.stop(t+.13)
+}
+$('#resetCapture').onclick=()=>{pads=[];attach(null);$('#padInfo').textContent='Tap to start finger drumming'}

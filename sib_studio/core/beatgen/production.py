@@ -65,7 +65,16 @@ def select(idea, seed):
         return "night"
     if re.search(r"\bdrake\b", text):
         if "travis scott" in text:
-            return "switch" if "switch" in text and not steady else "haze"
+            if "switch" in text and not steady:
+                return "switch"
+            if re.search(r"\b(?:r&b|rnb|r and b|slow jam|neo[ -]soul)\b", text):
+                return "night"
+            # "Or" allows two different starting points. Pick once for the
+            # session; all three auditions share that tempo and direction.
+            if (re.search(r"\b(?:drake\s+or\s+travis scott|travis scott\s+or\s+drake)\b", text)
+                    and not re.search(r"\b(?:psychedelic|hazy|trippy|hard trap)\b", text)):
+                return rng.choice(("night", "haze"))
+            return "haze"
         if re.search("dancehall|island|tropical|passionfruit|one dance", text):
             return "coast"
         return "night"

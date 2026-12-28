@@ -191,6 +191,35 @@ def finger_bass(plan):
             and active(plan) and not plan["rhythm"]["sub"] and plan["rhythm"]["bass"] == "auto")
 
 
+def suspension_cues(plan, bar=None):
+    """Write the bassist's cues once, when the harmony and bass take are chosen.
+
+    A held fourth resolving into the third is part of the tune. Save the
+    relevant pitches and times with the bass so later melody or vocal edits
+    don't move a player's fretting hand. A chord card replaces one bar only.
+    """
+    prior = plan["design"].get("bass_cues", ())
+    cues = [row for row in prior if row[0] != bar] if bar is not None else []
+    omitted = () if plan.get("custom_sections") else plan["design"].get("omit_parts", ())
+    for name in ("melody", "counter"):
+        if name in omitted or name in plan.get("edited_parts", ()):
+            continue
+        line = plan[name]
+        for (t, d, pitch, _), (u, _, dest, _) in zip(line, line[1:]):
+            index = int(t//16)
+            if bar is not None and index != bar:
+                continue
+            if (pitch != dest+1 or u//16 != index or u > t+d+1.
+                    or d*15/plan["bpm"] < .29):
+                continue
+            prog = plan["progression"]
+            root = theory.degree_pitch(plan["root"], plan["scale"], prog[index % len(prog)])
+            if (dest-root) % 12 not in (3, 4, 7):
+                continue
+            cues.append([index, t%16, d, dest%12, name == "counter" and bool(plan.get("vocal_hook"))])
+    return sorted(cues)
+
+
 def finger_line(plan, bar, low, chord, dest, kit):
     """Damp repeats, answer the root and stay within a string crossing of the next chord."""
     if not low or any(g is not None for *_, g in low):
@@ -201,7 +230,12 @@ def finger_line(plan, bar, low, chord, dest, kit):
         # away, especially in the unaccompanied bridge. Keep the approach on
         # the incoming string without moving the root or changing its pitch class.
         t, d, m, v, g = low[-1]
-        if t >= 9 and m-target > 12 and abs(m-12-low[-2][2]) <= 12:
+        # A leading tone can also sit one semitone above the bottom of a
+        # sustained bridge voicing. Play the step into the next root below it.
+        near = (plan["design"].get("modal_turns") == 1 and bar.role == "Bridge" and chord
+                and "chords" not in plan.get("edited_parts", ()) and 10 <= m-target <= 11
+                and m >= 41 and (m-1) % 12 in chord and (m+1) % 12 not in chord)
+        if t >= 9 and (m-target > 12 or near) and abs(m-12-low[-2][2]) <= 12:
             low = [*low[:-1], (t, d, m-12, v, g)]
     if not kit or bar.role not in ("Verse", "Hook", "Loop", "Loop A", "Loop B"):
         return low
@@ -215,6 +249,16 @@ def finger_line(plan, bar, low, chord, dest, kit):
     ghost = any(k == "deadpluck" for _, k, _ in kit)
     short = plan.get("take") == "Bounce" or r["touch"] == "staccato"
     quiet = plan.get("take") == "Space" or plan.get("density") == "open"
+    cues = plan["design"].get("bass_cues")
+    avoid = []
+    if cues and bar.role != "Verse":
+        from . import drums
+        swing = drums.swing_for(plan)
+        for index, t, d, pitch, vocal in cues:
+            if index == i % plan["loop_bars"]:
+                start = drums.apply_swing(t, swing)
+                end = drums.apply_swing(t+d, swing) if vocal else start+d
+                avoid.append((start, end, pitch))
     played = []
     for j, (t, d, m, v, g) in enumerate(low):
         last = j == len(low)-1
@@ -228,6 +272,13 @@ def finger_line(plan, bar, low, chord, dest, kit):
                      if k % 12 in chord and (k+1) % 12 not in chord
                      and (k-root) % 12 in (0, 3, 4, 7)
                      and abs(k-previous) <= 12 and abs(goal-k) <= 12]
+            if avoid:
+                # Let the third arrive with its resolution. A fifth or an
+                # octave can still answer the kick under a long suspension.
+                at = drums.apply_swing(t, swing)
+                hold = {pc for start, end, pc in avoid
+                        if min(end, at+d)-max(start, at) >= max(1.5, .28*plan["bpm"]/15)}
+                tones = [k for k in tones if k % 12 not in hold or k % 12 == root % 12] or tones
             if tones:
                 accent = (turn + i % 2 + j-1 + (i//2 % 2)*(seed//13)) % 4
                 step = (0, 4, 7, 12 if short and not quiet else -5)[accent]

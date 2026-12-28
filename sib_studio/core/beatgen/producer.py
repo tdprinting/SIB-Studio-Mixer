@@ -377,7 +377,7 @@ def _features(plan, *, preview=None):
 
 def _take(draft, label):
     """Prepare the actual performance before ranking it against other takes."""
-    p = dict(draft, take=label)
+    p = engine.arrangement.rnb_take(dict(draft, take=label), label)
     if (label == "Bounce" and (p.get("design") or {}).get("backbeat") == "written"
             and p["density"] != "original" and engine.backbeat.available(p)
             and not engine.backbeat.request(p.get("idea")) and p.get("palette") == "session"):
@@ -400,6 +400,8 @@ def _take(draft, label):
                 p["counter"] = theory.counter_melody(
                     p["root"], p["scale"], p["progression"], p["loop_bars"], p["melody"],
                     theory.new_rng(p["seed"]), style=p["style"])
+        if "bass_cues" in (p.get("design") or {}):
+            p["design"] = dict(p["design"], bass_cues=engine.after_hours.suspension_cues(p))
     elif label == "Bounce" and "bass" not in p.get("edited_parts", ()):
         for part in ("bass", "bass_verse"):
             p[part] = [(s, round(d * .76, 3) if g is None else d, m, min(127, v + (8 if s % 4 else 0)), g)
@@ -551,7 +553,7 @@ def change_instruments(plan, palette):
         if engine.country.enabled(plan) and engine.songcraft.active(plan):
             roles = engine.country.roles(roles, plan["guitar"])
         if engine.songcraft.supported(plan):
-            roles = sounds.session.arrange_roles(roles, vocal=bool(engine.voices.request(idea)),
+            roles = sounds.session.arrange_roles(roles, vocal=not parsed.get("no_voice") and bool(engine.voices.request(idea)),
                                                  solo=plan["guitar"]["solo"] == "on")
         roles = sounds.session.assign_parts(roles, parsed.get("players", {}), pinned,
                                             (plan.get("design") or {}).get("omit_parts", ()))
@@ -564,6 +566,6 @@ def change_instruments(plan, palette):
     excluded = parsed.get("excluded_sounds", ())
     if choices["bass"] in excluded:
         choices["bass"] = "live:bass"
-    engine.prompt.recast(choices, excluded, (), recorded=True)
+    engine.prompt.recast(choices, excluded, (), recorded=True, by_part=parsed.get("excluded_players"))
     initial = plan.get("_original_sounds", (dict(plan["sounds"]), plan.get("palette", "classic")))
     return dict(plan, sounds=choices, palette=palette, _original_sounds=initial)

@@ -4,6 +4,8 @@ from __future__ import annotations
 import numpy as np
 from scipy import signal
 
+from . import sends
+
 
 def active(plan):
     config = plan.get("treatment")
@@ -163,7 +165,7 @@ def sub(midi, duration, velocity, sr, glide, drive, config):
     return np.broadcast_to(y.astype(np.float32)[:,None],(n,2))
 
 
-def _bloom(a, sr, seconds, seed):
+def _bloom(a, sr, seconds, seed, *, partitioned=False):
     """Diffuse the played tone into two different, dark stereo tails."""
     mono = a.mean(axis=1)
     rng = np.random.default_rng(seed % 2**32)
@@ -173,6 +175,9 @@ def _bloom(a, sr, seconds, seed):
     ir = _filter(_filter(ir,sr,240,"highpass"),sr,2400,"lowpass")
     ir /= np.sqrt(np.sum(window**2))
     # Early diffuse reflections behind the dry center image.
+    if partitioned and len(a) >= 262144:
+        from .. import render_dsp
+        return render_dsp.room(mono[:, None], ir)
     wet = signal.oaconvolve(mono[:,None],ir,axes=0)[:len(a)]
     return wet.astype(np.float32,copy=False)
 
@@ -244,7 +249,8 @@ def _sustain(a, step, seed, route, first_bar=None):
 def print_part(a, sr, plan, part):
     """Per-genre print before the normal stem EQ, sends, levels and vocal space."""
     c = active(plan)
-    if not c or not np.any(a):
+    bus = sends.route(plan, part)
+    if not c or bus.dry or not np.any(a):
         return a
     route,tone = c["route"],c["tone"]
     step = 15*sr/plan["bpm"]
@@ -253,7 +259,16 @@ def print_part(a, sr, plan, part):
     lead = part=="melody"
     # The resampled chord already supplies a moving layer. Pitching it
     # down twice would fill the bass player's register.
-    resampled = keys and (plan.get("effect") or {}).get("mode") in ("halfspeed", "backwards")
+    from . import motion
+    resampled = keys and motion.effective(plan) in ("halfspeed", "backwards")
+    def room(direct, source, decay, amount, offset=9):
+        if not bus.level:
+            return direct
+        decay *= {"close": .58, "hall": 1.36}.get(bus.room, 1.)
+        tail = _bloom(source, sr, decay, c["seed"]+offset, partitioned=bus.duck)
+        if bus.duck:
+            sends.duck_return(tail, direct, sr, plan["bpm"], .38 if keys else .5)
+        return direct + tail*(amount*c["air"]*bus.level)
     dark = route in ("night","haze","story")
     # Preserve dry/raw stem ownership, including after a partial edit.
     freq = {"night":1380,"story":3050,"coast":1720,"switch":1980,
@@ -277,22 +292,22 @@ def print_part(a, sr, plan, part):
                 # Round brief pick peaks before the stem's level detector.
                 # The sustain can then come forward without raising the peak.
                 direct = np.tanh(direct*2.4)
-            return direct + _bloom(direct,sr,1.15,c["seed"]+9)*(.39*c["air"])
+            return room(direct, direct, 1.15, .39)
         # Leave the pick and the moving pitch audible in the darker treatments.
         direct = _filter(a,sr,min(sr*.43,5700 if lead else 4600),"lowpass")
-        return direct + _bloom(direct,sr,.65,c["seed"]+9)*(.13*c["air"])
+        return room(direct, direct, .65, .13)
     if plan["sounds"].get(part)=="live:stage73":
         # Let the recorded tine strike through. The Rhodes already has a
         # full lower register, so avoid doubling this part down an octave.
         direct = _filter(a,sr,max(cutoff,3700),"lowpass")
-        return direct + _bloom(direct,sr,1.35,c["seed"]+9)*(.4*c["air"])
+        return room(direct, direct, 1.35, .4)
     if sound in ("synth:tapekeys", "synth:prism", "synth:drift", "synth:silk", "synth:halo", "synth:velvet", "live:felt"):
         # These patches already contain moving doubles. Keep the attack
         # clear, with just the darker partials feeding the stereo return.
         air = {"synth:tapekeys": .26, "synth:prism": .34, "synth:drift": .19,
                "synth:silk": .29, "synth:velvet": .22, "synth:halo": .16, "live:felt": .39}[sound]
         send = _filter(a, sr, cutoff, "lowpass")
-        return a + _bloom(send,sr,1.48 if keys else 1.1,c["seed"]+9)*(air*c["air"])
+        return room(a, send, 1.48 if keys else 1.1, air)
     if played and sound in ("live:harp", "live:piano", "live:grand", "live:strings", "live:cello"):
         # Keep the mechanical sound of the attack on the direct channel.
         # Only the reflections lose their upper partials in the dark room.
@@ -300,28 +315,26 @@ def print_part(a, sr, plan, part):
         bowed = sound in ("live:strings", "live:cello")
         direct = _filter(a, sr, 5100 if bowed else 9700 if pluck else 7600, "lowpass")
         send = _filter(direct, sr, cutoff, "lowpass")
-        if keys and not bowed and not resampled:
-            send = _shadow(send, step, .30, route == "haze", first_bar)
-        tail = _bloom(send, sr, 1.54 if pluck else 1.23, c["seed"]+9)
-        return direct + tail*((.50 if keys else .31)*c["air"])
+        if keys and not bowed and not resampled and bus.octave and bus.level:
+            send = _shadow(send, step, .30, route == "haze" and bus.reverse, first_bar)
+        return room(direct, send, 1.54 if pluck else 1.23, .50 if keys else .31)
     a = _filter(a,sr,cutoff,"lowpass")
     if keys and plan["sounds"][part] in ("live:pizz","live:kalimba","live:vibes","live:harp",
                                          "live:marimba","live:balafon"):
         from . import studio_depth
-        a = _sustain(a,step,c["seed"],route,first_bar if studio_depth.active(plan) else None)
-    if (keys or lead) and not resampled and route in ("haze","switch","night","trap"):
+        a = _sustain(a,step,c["seed"],route if bus.octave else None,first_bar if studio_depth.active(plan) else None)
+    if (keys or lead) and not resampled and bus.octave and route in ("haze","switch","night","trap"):
         amount = .68 if keys else .34
-        a = _shadow(a,step,amount,route in ("switch","haze"),first_bar)
+        a = _shadow(a,step,amount,bus.reverse and route in ("switch","haze"),first_bar)
     if keys or (lead and route!="coast"):
         decay = (1.42 if dark else .83) if keys else (.94 if dark else .59)
-        tail = _bloom(a,sr,decay,c["seed"]+(1 if keys else 19))
-        width = (.62 if keys else .33)*c["air"]
+        width = .62 if keys else .33
         if route in ("haze","story","night"):
             width *= 1.48
         elif route=="pressure":
             width *= .68
-        a += tail*width
-    if lead and route in ("haze","coast","night","switch","trap"):
+        a = room(a, a, decay, width, 1 if keys else 19)
+    if lead and bus.echo and route in ("haze","coast","night","switch","trap"):
         # Feed a narrow slice of the lead to the opposite side once.
         n = int(step*(3 if route in ("night","coast") else 6))
         if 0<n<len(a):

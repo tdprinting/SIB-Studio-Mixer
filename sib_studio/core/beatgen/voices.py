@@ -30,6 +30,9 @@ def save_mix(path, audio, sr, plan):
 
 def backing(text):
     """A voice mentioned as a future overdub should leave the lead part free."""
+    from .prompt import LEAD_PLAYER
+    # A song without lead guitar can still have a full fiddle or piano tune.
+    text = LEAD_PLAYER.sub("", text or "")
     return bool(re.search(
         r"\b(?:backing[ -](?:tracks?|beats?|instrumentals?)|karaoke|(?:no|without(?: a)?) lead|"
         r"open (?:hooks?|chorus(?:es)?)|leave (?:the )?(?:hooks?|chorus(?:es)?) open|"
@@ -57,8 +60,8 @@ def omit_choir(text):
 
 
 def request(text):
-    from . import tape_chops
-    text = _NO_CUTS.sub("", (text or "").lower())
+    from . import sends, tape_chops
+    text = _NO_CUTS.sub("", sends.player_text(text).lower())
     text = tape_chops.WORDING.sub("", text)
     text = re.sub(r"\bsinging glass\b", "glass", text)
     if backing(text) and not re.search(r"\b(?:with|add|include|and) (?:a |some )?(?:sung|vocal|hummed|wordless|choir)\b", text):
@@ -87,6 +90,10 @@ def request(text):
     if re.search(r"\b(?:hum|hums|hummed|humming)\b", text):
         return "hum"
     if vocal and re.search(r"\b(?:country|nashville|americana|bluegrass)\b", text):
+        return "refrain"
+    if (vocal and not re.search(r"\binstrumental\b", text)
+            and re.search(r"\b(?:dry (?:vocals?|singer)|(?:vocals?|singer) (?:kept )?dry|"
+                          r"(?:reverb|delay|echo) on (?:the )?(?:vocals?|singer))\b", text)):
         return "refrain"
     if re.search(r"(?:\blead vocals?|\b(?:with|add|include|and) (?:a |some )?(?:vocals|singer)|"
                  r",\s*(?:a )?(?:singer|vocals))\b", text):
@@ -194,7 +201,10 @@ def write(plan):
             and plan.get("density") != "original"):
         vary = True
     if singing.modern(plan) and mode in (*singing.MELODIC, "chop"):
-        return singing.write(plan, vary=vary)
+        line = singing.write(plan, vary=vary)
+        if mode in singing.MELODIC and (plan.get("design") or {}).get("modal_turns") == 1:
+            line = songcraft.modal_pickups(plan, line)
+        return line
     rng = random.Random(plan["seed"] ^ 0x2AB9)
     scale = theory.scale_notes(plan["root"],plan["scale"])
     lead = plan.get("melody") or [(0,1,67,90)]

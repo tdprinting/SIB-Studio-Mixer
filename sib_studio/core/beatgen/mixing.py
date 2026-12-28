@@ -14,7 +14,7 @@ import functools
 import numpy as np
 
 from .. import analysis, dsp
-from . import rap, texture, motion, interplay, guitar, balance, ambience, flow, continuity, production_mix, studio_depth
+from . import rap, texture, motion, interplay, guitar, balance, ambience, flow, continuity, production_mix, studio_depth, sends
 from .drums import apply_swing, swing_for
 
 
@@ -62,6 +62,7 @@ def drums_bus(d, sr, plan, hits=()):
     support = production_mix.active(plan) and plan["style"] != "country"
     strokes = production_mix.kit_attacks(plan, hits, sr)
     mic = production_mix.kit_presence(plan)
+    send = sends.route(plan, "drums")
     for v, a in d.items():
         a = _fit(a, n)
         # The built-in kits share one mono buffer between L and R. Run the
@@ -125,7 +126,7 @@ def drums_bus(d, sr, plan, hits=()):
         else:                                          # perc / cowbell
             a = dsp.highpass(a, sr, 250)
             a = _pan(a, -0.3)
-            if not modern:
+            if not modern and send.echo:
                 a = dsp.delay(a, sr, bpm=plan["bpm"], division="1/8", feedback=0.2, mix=0.12)
             g = 0.45
         if texture.active(plan):
@@ -163,8 +164,10 @@ def drums_bus(d, sr, plan, hits=()):
         if v in strokes:
             g = production_mix.strike_gain(plan, v, a, sr, strokes[v], g)
         bus += a * g
-    bus += dsp.reverb(room_send, sr, decay_s=0.8, predelay_ms=8, size=0.4, mix=1.0, wet_only=True,
-                      low_cut=300, high_cut=8000, partitioned=studio_depth.active(plan)) * 0.25
+    if send.level:
+        decay = {"close": .47, "hall": 1.25}.get(send.room, .8)
+        bus += dsp.reverb(room_send, sr, decay_s=decay, predelay_ms=8, size=0.4, mix=1.0, wet_only=True,
+                          low_cut=300, high_cut=8000, partitioned=studio_depth.active(plan)) * (.25*send.level)
     del room_send
     if modern and plan["style"] != "country":
         bus *= .68
@@ -212,7 +215,8 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
     a = _st(a)
     studio = studio_depth.active(plan)
     automatic = studio and kind not in plan.get("edited_parts", ())
-    room = functools.partial(dsp.reverb, partitioned=studio)
+    send = sends.route(plan, kind)
+    room = functools.partial(send.reverb, plan=plan, partitioned=studio)
     natural = bool((plan.get("playing") or {}).get("country"))
     a = texture.print_part(a,sr,plan,kind)
     a = motion.process(a,sr,plan,kind,score=score)
@@ -233,7 +237,7 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
             )
         else:
             a = _eq(a, sr, ("peak", 350, -2.5, 1.0), ("highshelf", 9000, 1.0, 0.7))
-        if any(k in plan["sounds"].get("chords", "") for k in ("pad", "choir", "rage", ":89", ":94", ":99", ":90")):
+        if not send.dry and any(k in plan["sounds"].get("chords", "") for k in ("pad", "choir", "rage", ":89", ":94", ":99", ":90")):
             a = dsp.chorus(a, sr, mix=0.2)
         a = dsp.stereo_width(a, 1.35)
         a = room(a, sr, decay_s=1.55 if recorded else 2.2, predelay_ms=20, mix=.14 if recorded else .22)
@@ -263,8 +267,9 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
             # here can sound like a second syllable over the fiddle answer.
             soft = (plan.get("playing") or {}).get("country") == "brushes"
             decay, delay, wet = (1.95, 38, .18) if soft else (1.45, 24, .15)
-            a = studio_depth.acoustic_room(a, sr)
-        else:
+            if send.level:
+                a = studio_depth.acoustic_room(a, sr)
+        elif send.echo:
             a = motion._dusk(a,sr,15*sr/plan["bpm"],{"phase":1,"depth":depth})
         a = room(a,sr,decay_s=decay,predelay_ms=delay,mix=wet)
         a = dsp.stereo_width(a,1.36)
@@ -284,8 +289,8 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
         else:
             a = _eq(a, sr, ("peak", 2600, -1.0, 0.9), ("highshelf", 8000, 1.5, 0.7))
         if not natural:
-            a = dsp.delay(a, sr, bpm=plan["bpm"], division="1/4", feedback=.15 if replying else .3,
-                          mix=.09 if replying else .2, ping_pong=True)
+            a = send.delay(a, sr, bpm=plan["bpm"], division="1/4", feedback=.15 if replying else .3,
+                           mix=.09 if replying else .2, ping_pong=True)
         a = room(a, sr, decay_s=1.35 if replying else 2., predelay_ms=25, mix=.17 if replying else .26)
         a = dsp.stereo_width(a, 1.45)
         a = _pan(a, .21 if natural else -0.15)
@@ -306,8 +311,8 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
         if natural:
             a = _eq(a,sr,("peak",2600,-1.8,1.1))
         else:
-            a = dsp.delay(a, sr, bpm=plan["bpm"], division="1/8D", feedback=0.28,
-                          mix=.075 if recorded else .13, ping_pong=True)
+            a = send.delay(a, sr, bpm=plan["bpm"], division="1/8D", feedback=0.28,
+                           mix=.075 if recorded else .13, ping_pong=True)
         a = room(a, sr, decay_s=1.6, predelay_ms=30, mix=0.16)
         a = dsp.stereo_width(a, 1.2)
         a = a * (1 - 0.3 * (1 - duck))
@@ -315,7 +320,8 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
         a = _section_color(a, sr, plan, kind)
     if plan.get("lofi"):
         a = dsp.lowpass(a, sr, min(6500, sr * 0.45))
-        a = dsp.chorus(a, sr, rate_hz=0.3, depth_ms=1.5, delay_ms=8, mix=0.25)   # tape wow
+        if not send.dry:
+            a = dsp.chorus(a, sr, rate_hz=0.3, depth_ms=1.5, delay_ms=8, mix=0.25)   # tape wow
     if automatic:
         studio_depth.focus(a, kind)
     if plan.get("rap"):
@@ -389,6 +395,7 @@ def _section_color(a, sr, plan, part):
     """Automate the backing arrangement. Keep every effect on its own stem."""
     from .engine import sections
     route = plan["direction"]
+    send = sends.route(plan, part)
     step = sr*15/plan["bpm"]
     form = sections(plan)
     first_section = plan.get("_audition", {}).get("section", 0)
@@ -433,7 +440,7 @@ def _section_color(a, sr, plan, part):
                     or not lo or form[local-1][0] != "Intro"
                     or "melody" in plan.get("edited_parts", ())):
                 continue
-        if route in ("haze","switch") and part=="melody" and lo>0 and name=="Hook":
+        if send.reverse and route in ("haze","switch") and part=="melody" and lo>0 and name=="Hook":
             # Reverse the tail of this performance into its own downbeat.
             # A short fade on both ends prevents a click at the join.
             n = min(lo,hi-lo,round(6*step))
@@ -441,7 +448,7 @@ def _section_color(a, sr, plan, part):
             # float32 pi rounds up and can give sin(pi) a negative tail.
             shape = np.hanning(n).astype(np.float32)**.8
             a[lo-n:lo] += swell*(.38*shape[:,None])
-        if route in ("night","haze","coast") and part=="melody" and name in ("Hook","Loop","Loop B"):
+        if send.echo and route in ("night","haze","coast") and part=="melody" and name in ("Hook","Loop","Loop B"):
             # A filtered stereo answer only in the gap at the end of each
             # four-bar phrase, never a delay on every single lead note.
             for end in range(4,bars+1,4):
@@ -478,12 +485,14 @@ def _duck(times_s, n, sr, depth=0.35, release=0.18, attack_ms=3.5, hold=0.):
 
 # ---------------------------------------------------------------- transitions
 @functools.lru_cache(maxsize=24)
-def _cached_riser(sr: int, n: int, seed: int):
+def _cached_riser(sr: int, n: int, seed: int, room=True):
     rng = np.random.default_rng(seed)
     x = rng.standard_normal(n).astype(np.float32) * 0.5
     x = np.asarray(dsp.filter_sweep(_st(x), sr, kind="highpass", f_start=200.0, f_end=min(7000.0, sr * 0.45), q=1.2))
     env = (np.linspace(0, 1, n) ** 2.2)[:, None]
-    out = dsp.reverb(x * env, sr, decay_s=1.5, mix=0.35).astype(np.float32)
+    out = x * env
+    if room:
+        out = dsp.reverb(out, sr, decay_s=1.5, mix=0.35).astype(np.float32)
     out.setflags(write=False)
     return out
 
@@ -494,14 +503,14 @@ def riser(sr, length_s, seed=0):
 
 
 @functools.lru_cache(maxsize=24)
-def _cached_impact(sr: int, seed: int):
+def _cached_impact(sr: int, seed: int, room=True):
     n = int(2.0 * sr)
     t = np.arange(n) / sr
     boom = np.sin(2 * np.pi * (45 + 60 * np.exp(-t * 18)) * t) * np.exp(-t * 2.2)
     rng = np.random.default_rng(seed + 1)
     crash = dsp.highpass(rng.standard_normal(n).astype(np.float32), sr, min(3500, sr * 0.42))[:, 0] * np.exp(-t * 2.5) * 0.35
     x = _st((0.8 * boom + crash).astype(np.float32))
-    out = dsp.reverb(x, sr, decay_s=2.5, mix=0.3).astype(np.float32)
+    out = dsp.reverb(x, sr, decay_s=2.5, mix=0.3).astype(np.float32) if room else x
     out.setflags(write=False)
     return out
 
@@ -525,15 +534,20 @@ def _transitions(plan, sections, sps, n, sr):
                                           and not any("drums" in parts for _, _, _, parts in sections)):
         return None
     from . import session
+    cfg = sends.controls(plan)
+    if set(sends.PARTS) <= set(cfg.get("dry", ())):
+        return None
     lofi = bool(plan.get("lofi")) and plan.get("palette") != "acoustic"
     if plan.get("length", "loop") == "loop" and not lofi and not plan.get("custom_sections"):
         return None
     kit = plan["sounds"]["drums"].partition(":")[2]
     if kit not in session.KITS or not session.installed():
         kit = None
+    if kit and not cfg.get("reverse", True) and not lofi:
+        return None
     fx = fx_track(sections, sps, n, sr, plan.get("arrangement_seed",plan["seed"]) if plan.get("rhythm")
                   else plan["seed"], lofi=lofi, recorded_kit=kit, groove=plan.get("rhythm"),
-                  restrained=balance.active(plan),
+                  restrained=balance.active(plan), room=cfg.get("room") != "off", reverse=cfg.get("reverse", True),
                   rests=studio_depth.hook_rests(plan, sections) if studio_depth.active(plan) else ())
     if texture.active(plan):
         fx *= .45
@@ -541,14 +555,14 @@ def _transitions(plan, sections, sps, n, sr):
 
 
 def fx_track(sections, sps, n, sr, seed, lofi=False, recorded_kit=None, groove=None, restrained=False,
-             *, rests=()):
+             *, rests=(), room=True, reverse=True):
     """Risers & impacts into hooks and major section arrivals (+ optional lo-fi vinyl texture)."""
     out = np.zeros((n, 2), np.float32)
     bar = 0
     counts, hits = {}, {}
     pickups = {end: stop for stop, end, _ in rests}
     for i, (name, bars, energy, _parts) in enumerate(sections):
-        if restrained and ("drums" not in _parts or not sections[i-1][3]):
+        if (recorded_kit and not reverse) or (restrained and ("drums" not in _parts or not sections[i-1][3])):
             bar += bars
             continue
         if i > 0 and (name in ("Hook", "Loop B") or (sections[i - 1][0] == "Intro" and energy >= 0.7)):
@@ -575,12 +589,12 @@ def fx_track(sections, sps, n, sr, seed, lofi=False, recorded_kit=None, groove=N
                     out[start-size:start] += (wave[:size][::-1] * gain * (.15 if restrained else .28))[:, None]
                 bar += bars
                 continue
-            r = _cached_riser(int(sr), max(16, int(16 * sps * sr)), int(seed + i))
+            r = _cached_riser(int(sr), max(16, int(16 * sps * sr)), int(seed + i), room)
             a = max(floor, start - len(r))
             r_gain = 0.12 if name == "Loop B" else 0.18
             out[a:start] += r[len(r) - (start - a):] * r_gain
             if name == "Hook" and not restrained:
-                im = _cached_impact(int(sr), int(seed + i))
+                im = _cached_impact(int(sr), int(seed + i), room)
                 arrival = min(n, int(boundary * sps * sr))
                 j = min(n, arrival + len(im))
                 out[arrival:j] += im[: j - arrival] * 0.34

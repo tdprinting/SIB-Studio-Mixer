@@ -135,6 +135,78 @@ def requests(text):
 _REQUEST = re.compile(r"\b(?:"+"|".join(f"(?P<q{i}>{p})" for i, (_, p) in enumerate(_COLORS))+r")\b")
 
 
+# These four-bar turns keep the semitone *between* bass notes. In Phrygian
+# the major flat II falls home, Dorian has a major IV and harmonic minor
+# can hold its major dominant. A diminished fifth makes a poor long pedal.
+MODAL_TURNS = {
+    "phrygian": ((1, 1, 3, 1), (3, 3, 5, 1), (5, 6, 3, 1), (6, 3, 1, 1),
+                 (2, 2, 6, 1), (1, 5, 6, 3), (5, 3, 1, 6), (3, 1, 6, 1)),
+    "dorian": ((3, 3, 1, 6), (1, 1, 3, 6), (6, 3, 1, 3), (2, 6, 3, 3),
+               (1, 3, 6, 4), (6, 6, 1, 3), (3, 1, 4, 6), (4, 6, 2, 3)),
+    "harmonic minor": ((5, 5, 3, 4), (3, 3, 5, 4), (4, 0, 3, 4), (3, 0, 5, 4),
+                       (5, 3, 4, 4), (4, 4, 5, 3), (3, 5, 0, 4), (5, 0, 3, 4)),
+}
+_MODAL_CADENCE = {"phrygian": (1, 1), "dorian": (5, 3), "harmonic minor": (6, 4)}
+
+
+def modal_vamp(scale, progression, seed):
+    """Adapt a mood's automatic bass centers to the actual mode of the take."""
+    # Keep the duration of a repeated chord and the two sides of a vamp
+    # distinct. Leave fixed charts and the user's learned progressions alone.
+    paths = MODAL_TURNS[scale]
+    stable = {n for path in paths for n in path} | {0}
+    missing = sorted(set(progression) - stable)
+    result = list(progression)
+    for degree in missing:
+        neighbors = {result[(i+j) % len(result)] for i, n in enumerate(result)
+                     if n == degree for j in (-1, 1)}
+        candidates = sorted(stable - neighbors or stable)
+        replacement = candidates[(seed//17 + degree) % len(candidates)]
+        result = [replacement if n == degree else n for n in result]
+    if len(result) == 4:
+        # A generic minor vamp can miss the one note that tells the modes
+        # apart. Answer the opening bass instead of changing its first note.
+        tone, chord = _MODAL_CADENCE[scale]
+        if len(set(result)) == 1:
+            result[-1] = chord if chord != result[0] else 0
+        elif not any((tone-n) % 7 in (0, 2, 4) for n in result):
+            places = [i for i in (1, 2, 3) if result[i] in (result[i-1], result[(i+1) % 4])]
+            result[random.Random(seed ^ 0x5357).choice(places or [2, 3])] = chord
+    return result
+
+
+def modal_turn(plan, bar):
+    """A different four-bar response at the switch, bridge and pre-hook."""
+    if bar.role == "Outro":
+        return _MODAL_CADENCE[plan["scale"]][1] if bar.i == bar.size-2 else None
+    if bar.role == "Bridge" and (plan.get("rap") or {}).get("lane") == "bars":
+        # Keep the singer's cadence over the original one-bar changes.
+        # Substitute only where a diminished or augmented triad would be
+        # held for two bars under the long opening line.
+        route = plan["design"]["bridge"]
+        early = bar.i < bar.size-4
+        i = (bar.i//2+1) % 3 if early else (bar.i-bar.size) % 4
+        if early or i and route[i] == route[i-1]:
+            root = theory.degree_pitch(0, plan["scale"], route[i])
+            if theory.degree_pitch(0, plan["scale"], route[i]+4)-root != 7:
+                return _MODAL_CADENCE[plan["scale"]][1]
+        return route[i]
+    paths = MODAL_TURNS[plan["scale"]]
+    start = plan["progression"][0]
+    choices = [row for row in paths if row[0] != start and row[-1] != start]
+    if len(choices) < 2:
+        choices = [row for row in paths if row[0] != start]
+    offset = {"Verse": 0, "Bridge": 1, "Pre-Hook": 2}[bar.role]
+    turn = (plan["arrangement_seed"]//11 + offset + bar.i//8 + max(0, bar.visit-1)) % len(choices)
+    path = choices[turn]
+    if bar.role == "Verse":
+        return path[bar.i % 4]
+    # A longer breakdown gives the first two chords twice as much time.
+    if bar.i < bar.size-4:
+        return path[(bar.i//2+1) % 3]
+    return path[(bar.i-bar.size) % 4]
+
+
 def arrange(style, scale, progression, original, seed, wanted=None, blocked=(), *, automatic=True):
     """Place color tones where they connect to the next chord.
 

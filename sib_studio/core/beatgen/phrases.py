@@ -44,6 +44,15 @@ def nearest(target, pcs, low=48, high=93):
     return min(choices, key=lambda n: abs(n-target))
 
 
+def sung_pickup(pitch, dest, previous, chord):
+    """Find a chord tone in the same direction without repeating the previous syllable."""
+    choices = [n for n in range(max(58, pitch-3), min(75, pitch+3)+1)
+               if n % 12 in chord and n != previous and (dest-n)*(dest-pitch) > 0
+               and abs(dest-n) <= max(5, abs(dest-pitch))
+               and (previous is None or abs(n-previous) <= max(5, abs(pitch-previous)))]
+    return min(choices, key=lambda n: (abs(pitch-n), abs(dest-n)), default=pitch)
+
+
 def pitches(root, scale):
     pcs = set(T.scale_notes(root, scale))
     return [m for m in range(128) if m % 12 in pcs]

@@ -156,13 +156,16 @@ def test_the_rendered_shuffle_matches_the_kit_in_the_arranged_verse():
     a, b = round(32*15*rate/p["bpm"]), round(63*15*rate/p["bpm"])
     for key, y in view["drums"].items():
         np.testing.assert_array_equal(y[a:b], audio["drums"][key][first+a:first+b])
+
+
 def test_long_swung_duet_pickup_leaves_the_root_clear_but_short_turns_stay():
-    from sib_studio.core.beatgen import engine as E
     text = "Texas shuffle, pedal steel and a duet"
     p = E.make_plan(text, seed=4313, swing=.45, humanize=.41, length="auto_song")
+
     def replies(q, bar):
         sung = E.arrange(q)[0]["counter"]
         return [(t % 16, d, m, v) for t,d,m,v in sung if t//16 == bar and sung.roles[t,m] == "reply"]
+
     line = replies(p, 17)
     assert [m for _,_,m,_ in line] == [61,59,61]
     assert replies(E.deserialize_plan(E.serializable_plan(p)), 17) == line

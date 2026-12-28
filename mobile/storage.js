@@ -1,0 +1,92 @@
+import {$,btn,el,toast,error} from './ui.js'
+let database
+function open(){
+ return database??=new Promise((resolve,reject)=>{
+  const r=indexedDB.open('sib-mobile-v1',1)
+  r.onupgradeneeded=()=>r.result.createObjectStore('songs',{keyPath:'id'})
+  r.onsuccess=()=>resolve(r.result)
+  r.onerror=()=>reject(r.error)
+ })
+}
+async function tx(mode,fn){
+ const db=await open()
+ return new Promise((ok,no)=>{
+  const t=db.transaction('songs',mode),r=fn(t.objectStore('songs'))
+  t.oncomplete=()=>ok(r.result)
+  t.onabort=()=>no(t.error||new Error('This device could not store the file. Use Export to save in Files.'))
+ })
+}
+export async function save(item){
+ const id=crypto.randomUUID()
+ // Store a plain buffer. Old Safari releases cannot persist Blob objects reliably.
+ await tx('readwrite',s=>s.put({id,name:item.name,plan:item.plan,part:item.part,created:Date.now(),type:item.type}))
+ return id
+}
+export async function saveAudio(id,audio){
+ const data=await audio.arrayBuffer()
+ await tx('readwrite',s=>s.put({id:'audio-'+id,data}))
+}
+export function loadAudio(id){return tx('readonly',s=>s.get('audio-'+id))}
+export async function library(load){
+ const box=$('#saved')
+ box.replaceChildren()
+ const keys=await tx('readonly',s=>s.getAllKeys())
+ const list=await Promise.all(keys.filter(id=>!id.startsWith('audio-')).map(id=>tx('readonly',s=>s.get(id))))
+ if(!list.length)box.append(el('p','Tap Save in Session to keep a copy of a beat here.'))
+ for(const item of list.sort((a,b)=>b.created-a.created)){
+  const row=el('div','','item'),b=btn(item.name,()=>load(item))
+  b.append(el('small',new Date(item.created).toLocaleDateString()+' · '+(item.plan?item.plan.bpm+' BPM · '+item.part:'Audio')))
+  row.append(b,btn('Remove',async()=>{
+    if(!confirm('Remove “'+item.name+'” from this device’s SIB library?'))return
+    await tx('readwrite',s=>{s.delete('audio-'+item.id);return s.delete(item.id)})
+    library(load)
+  }))
+  box.append(row)
+ }
+ $('#storage').textContent='This library stays in this browser or Home Screen app. Export important beats to Files for backup.'
+}
+export async function share(file){
+ try{
+  if(navigator.canShare?.({files:[file]})){
+   await navigator.share({files:[file]})
+   return
+  }
+ }catch(e){if(e.name==='AbortError')return}
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(file);a.download=file.name
+ document.body.append(a);a.click();a.remove()
+ setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ toast('Check Downloads in Files.')
+}
+export async function offline(){
+ const b=$('#offline'),info=$('#cacheState')
+ b.disabled=true
+ try{
+  const worker=navigator.serviceWorker?.controller
+  if(!worker)throw Error('Reopen SIB in Safari once to finish installing offline support.')
+  const channel=new MessageChannel()
+  const name=await new Promise((ok,no)=>{
+    const t=setTimeout(()=>no(Error('Reopen SIB and retry.')),5000)
+    channel.port1.onmessage=e=>{clearTimeout(t);ok(e.data)}
+    worker.postMessage('cache',[channel.port2])
+  })
+  const cache=await caches.open(name),sizes=await(await fetch('files.json')).json()
+  const queue=Object.keys(sizes)
+  const total=Object.values(sizes).reduce((x,y)=>x+y,0)
+  let done=0
+  async function next(){
+   while(queue.length){
+    const file=queue.shift()
+    if(!await cache.match(file)){
+     const r=await fetch(file)
+     if(!r.ok)throw Error('Download interrupted. Retry to resume.')
+     if(!await cache.match(file))await cache.put(file,r)
+    }
+    done+=sizes[file]
+    info.textContent=Math.round(done/1e6)+' / '+Math.round(total/1e6)+' MB saved. Keep SIB open.'
+   }
+  }
+  await Promise.all([next(),next(),next()])
+  info.textContent='Ready offline. This version and all instruments are saved on this device.'
+ }catch(e){error(e)}finally{b.disabled=false}
+}

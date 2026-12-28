@@ -223,6 +223,36 @@ def test_hat_menu_follows_the_take_and_changes_only_the_drum_bus(panel, monkeypa
     assert not view.hat_menu.menuAction().isVisible()
 
 
+def test_reverb_menu_follows_the_singer_and_restores_a_bypassed_effect(panel, monkeypatch):
+    view, _, _ = panel
+    p = E.make_plan("psychedelic trap, sung hook and shimmer reverb, no echo on drums", seed=4320)
+    view.plan = p
+    view._sync_sends(p)
+    assert view.send_masks["dry"]["counter"].text() == "Vocals"
+    assert view.send_masks["no_echo"]["drums"].isChecked()
+    assert view.room_actions["auto"].isChecked() and view.send_actions["duck"].isChecked()
+    def apply(label, changed, update, parts):
+        assert changed is None and parts == []
+        view.plan = update(view.plan)
+        view._sync_sends(view.plan)
+    monkeypatch.setattr(view, "_run_partial_update", apply)
+    view.send_masks["dry"]["chords"].trigger()
+    assert view.send_masks["dry"]["chords"].isChecked()
+    assert not view.effect_actions["shimmer"].isEnabled()
+    assert "bypassed" in view.effect_menu.title()
+    view.room_actions["hall"].trigger()
+    assert view.room_actions["hall"].isChecked() and not view.room_actions["auto"].isChecked()
+    view.send_masks["dry"]["chords"].trigger()
+    assert view.effect_actions["shimmer"].isEnabled()
+    assert "bypassed" not in view.effect_menu.title()
+    view.send_actions["octave"].trigger()
+    assert not view.effect_actions["shimmer"].isEnabled()
+    assert view.plan["effect"] == p["effect"]
+    view._sync_sends(E.make_plan("country instrumental", seed=4334))
+    assert view.send_masks["dry"]["counter"].text() == E.PART_LABEL["counter"]
+    assert not any(a.isChecked() for items in view.send_masks.values() for a in items.values())
+
+
 def test_808_menu_changes_only_the_bass_and_keeps_written_notes(panel, monkeypatch):
     view, _, _ = panel
     view._sync_band(view.plan)

@@ -1,0 +1,42 @@
+name: SIB Studio for iPhone
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - "sib_studio/**"
+      - "tools/build_mobile.py"
+      - ".github/workflows/mobile.yml"
+permissions:
+  contents: read
+concurrency:
+  group: sib-pages
+  cancel-in-progress: false
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install numpy scipy soundfile
+      - run: python tools/build_mobile.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/phone/site
+  deploy:
+    needs: site
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

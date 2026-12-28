@@ -861,6 +861,40 @@ class BeatMakerPanel(QScrollArea):
         self.texture_action.setToolTip("Hear the same notes with or without the new drum, bass and instrument processing.")
         self.texture_action.triggered.connect(self.set_texture)
         self.density_menu = voicings.addMenu("Density")
+        self.sends_menu = voicings.addMenu("Reverb and echo")
+        self.sends_menu.setToolTipsVisible(True)
+        self.room_actions, self.send_actions, self.send_masks = {}, {}, {}
+        for key, name in E.sends.ROOMS.items():
+            action = self.sends_menu.addAction(name)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _, room=key: self.set_sends(room=room))
+            self.room_actions[key] = action
+        self.sends_menu.addSeparator()
+        for key, name in E.sends.SWITCHES.items():
+            action = self.sends_menu.addAction(name)
+            action.setCheckable(True)
+            action.triggered.connect(lambda on, field=key: self.set_sends(**{field: on}))
+            self.send_actions[key] = action
+        self.send_actions["duck"].setToolTip(
+            "Make room for each new note. Let the reverb and echo rise in the gaps.")
+        self.send_actions["reverse"].setToolTip("Allow reverse swells into hooks and reversed instrument effects.")
+        self.send_actions["octave"].setToolTip("Allow half-speed layers, octave echoes and shimmer.")
+        self.sends_menu.addSeparator()
+        for name, label in E.sends.MASKS.items():
+            menu = self.sends_menu.addMenu(label)
+            menu.setToolTipsVisible(True)
+            self.send_masks[name] = {}
+            for part in E.sends.PARTS:
+                action = menu.addAction(E.PART_LABEL[part])
+                action.setCheckable(True)
+                if name == "dry":
+                    action.setToolTip("Bypass added room, echo, swells and instrument effects for this part.")
+                action.triggered.connect(lambda on, mask=name, source=part: self.set_send_mask(mask, source, on))
+                self.send_masks[name][part] = action
+            menu.addSeparator()
+            if name == "dry":
+                menu.addAction("All dry", lambda: self.set_sends(dry=E.sends.PARTS))
+            menu.addAction("Clear choices", lambda checked=False, mask=name: self.set_sends(**{mask: []}))
         self.ambience_menu = voicings.addMenu("Ambience")
         self.density_actions, self.scene_actions, self.level_actions = {}, {}, {}
         for key, label in E.balance.DENSITY.items():
@@ -2224,6 +2258,36 @@ class BeatMakerPanel(QScrollArea):
         self._run_partial_update("Changing instrument effect…", None,
                                  lambda p: E.motion.change(p,mode), [])
 
+    def _sync_sends(self, plan):
+        settings = E.sends.controls(plan)
+        for name, action in self.room_actions.items():
+            action.setChecked(name == settings.get("room", "auto"))
+        for key, action in self.send_actions.items():
+            action.setChecked(settings.get(key, key != "duck"))
+        for name, actions in self.send_masks.items():
+            for part, action in actions.items():
+                action.setChecked(part in settings.get(name, ()))
+            actions["counter"].setText("Vocals" if E.voices.active(plan) else E.PART_LABEL["counter"])
+        for key, action in self.effect_actions.items():
+            action.setEnabled(E.motion.allowed(plan, key))
+        mode = (plan.get("effect") or {}).get("mode", "off")
+        label = E.motion.NAMES.get(mode, "Off")
+        if mode != E.motion.effective(plan):
+            label += " (bypassed)"
+        self.effect_menu.setTitle("Instrument effect · " + label)
+
+    def set_send_mask(self, name, part, enabled):
+        parts = set(E.sends.controls(self.plan or {}).get(name, ()))
+        self.set_sends(**{name: parts | {part} if enabled else parts - {part}})
+
+    def set_sends(self, **choices):
+        if not self.plan:
+            return
+        self._sync_sends(self.plan)
+        if self._busy_now or E.sends.controls(E.sends.change(self.plan, **choices)) == E.sends.controls(self.plan):
+            return
+        self._run_partial_update("Mixing reverb and echo…", None, lambda p: E.sends.change(p, **choices), [])
+
     def set_clip_playback(self, enabled):
         if self.plan and self.plan.get("instrument_clip"):
             self._run_partial_update("Switching melody sound…", "melody",
@@ -2576,7 +2640,7 @@ class BeatMakerPanel(QScrollArea):
         mode = (plan.get("effect") or {}).get("mode","off")
         self.effect_menu.menuAction().setVisible(bool(plan.get("effect")))
         self.effect_menu.setEnabled(not plan.get("treatment") or bool(E.texture.active(plan)))
-        self.effect_menu.setTitle("Instrument effect · "+E.motion.NAMES.get(mode,"Off"))
+        self._sync_sends(plan)
         vocal = plan["vocal_hook"]["mode"] if E.voices.active(plan) else "off"
         self.vocal_hook_menu.setEnabled("counter" not in plan.get("edited_parts",()))
         self.vocal_hook_menu.setTitle("Vocal hook · "+E.voices.MODES[vocal].replace("&", "&&"))

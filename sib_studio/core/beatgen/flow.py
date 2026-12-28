@@ -415,6 +415,13 @@ def voice(key, index):
     return tones[index % 4], singer
 
 
+def throw_kind(key, slot):
+    if key in ("float", "late") and slot % 4 == 0:
+        return "reverse"
+    if slot % 4 == (2 if key == "push" else 1):
+        return "echo"
+
+
 def throw(out, y, pos, key, sr, step, slot):
     """Print a short send from this audible phrase only. No second song-length buffer."""
     import numpy as np
@@ -422,9 +429,10 @@ def throw(out, y, pos, key, sr, step, slot):
 
     # Retrigger a dark, octave-down end syllable into an empty space. On
     # floating phrases lead into the attack with the singer's own reversed tail.
-    reverse = key in ("float", "late") and slot % 4 == 0
-    if not reverse and slot % 4 != (2 if key == "push" else 1):
+    kind = throw_kind(key, slot)
+    if not kind:
         return
+    reverse = kind == "reverse"
     size = min(len(y), round(sr*step*(3 if reverse else 1.7)))
     if size < .065*sr:
         return

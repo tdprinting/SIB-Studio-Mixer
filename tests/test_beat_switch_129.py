@@ -7,11 +7,64 @@ import numpy as np
 import pytest
 
 from sib_studio.core.beatgen import (
-    beat_switch, compare, drums, engine as E, interplay, production_mix, songcraft, variation,
+    beat_switch, chord_palette, compare, drums, engine as E, interplay, production_mix,
+    songcraft, theory, variation,
 )
 
 
 PROMPTS = ("psychedelic trap beat switch", "Travis Scott hard")
+
+
+def modal_song(text, mode, seed):
+    i = seed-4310
+    return E.make_plan(text, seed=seed, scale=mode, root=i % 12, length="auto_song", flow="auto",
+                       swing=(.45, .0, .13)[i % 3], humanize=(0., .26, .54, .94)[i//3 % 4])
+
+
+def test_modal_singer_writes_a_consonant_opening_before_the_band_reprises_it(monkeypatch):
+    p = modal_song("psychedelic trap beat switch with a sung hook", "phrygian", 4316)
+    earlier = deepcopy(p)
+    del earlier["design"]["modal_turns"]
+    source = E.voices.write(earlier)
+    assert [n[2] for n in source[:3]] == [67, 69, 66]
+    call = p["counter"][:3]
+    assert [n[2] for n in call] == [66, 69, 66]
+    assert [n[:2] for n in source] == [n[:2] for n in p["counter"]]
+    monkeypatch.setattr("random.randrange", lambda *a: 39181)
+    for q in (p, E.reroll(p, "bass"), E.deserialize_plan(E.serializable_plan(p))):
+        line = E.arrange(q)[0]["counter"]
+        for start, _ in regions(q, "Hook"):
+            lead = [(round(t-start, 5), d, m) for t,d,m,v in line
+                    if start <= t < start+16 and line.roles[t,m] == "lead"]
+            assert lead == [n[:3] for n in call]
+    assert songcraft.modal_pickups(dict(p, edited_parts=["counter"]), source) == source
+    assert songcraft.modal_pickups(dict(p, edited_parts=["chords"]), source) == source
+    edited = E.apply_note_edits(p, {"counter": source})
+    assert edited["counter"] == source
+
+
+def test_modal_resolution_keeps_the_approach_and_its_exact_release():
+    p = modal_song("psychedelic trap beat switch with a sung hook", "harmonic minor", 4370)
+    old = deepcopy(p)
+    del old["design"]["modal_turns"]
+    def answer(notes):
+        return [(t-16,d,m) for t,d,m,v in notes if 16 <= t < 32]
+    assert answer(E.voices.write(old)) == [(2., 3.5, 68), (5.5, 5.2, 67)]
+    assert answer(p["counter"]) == [(2., 1.5, 68), (3.5, 7.2, 67)]
+    short = modal_song("hard trap with a sung hook", "phrygian", 4314)
+    lead = E.arrange(short)[0]["counter"]
+    assert [m for t,d,m,v in lead if t//16 == 12 and lead.roles[t,m] == "lead"] == [71, 67, 65, 67]
+
+
+def test_bar_seven_transposes_the_return_inside_the_mode_without_a_tritone():
+    p = modal_song("Travis Scott hard trap beat switch", "dorian", 4311)
+    earlier = deepcopy(p)
+    del earlier["design"]["modal_turns"]
+    def answer(q):
+        return [m for t,d,m,v in E.arrange(q)[0]["melody"] if t//16 == 38]
+    assert answer(earlier) == [70, 64, 70]
+    assert answer(p) == [70, 66, 70]
+    assert answer(E.deserialize_plan(E.serializable_plan(p))) == answer(p)
 
 
 def regions(plan, role):
@@ -114,3 +167,50 @@ def test_hear_the_switch_and_final_hook_in_matched_auditions():
         pairs = compare.render(plans,passage,12000)
         assert all(a.shape == (round(64*12000*15/146),2) and np.std(a) > .01 for a in pairs)
         assert not np.array_equal(*pairs)
+
+
+@pytest.mark.parametrize("scale", chord_palette.MODAL_TURNS)
+@pytest.mark.parametrize("idea", ["hard trap beat switch", "Travis Scott hard trap beat switch"])
+def test_modal_switch_changes_the_played_bass_and_harmony_and_returns_to_the_hook(idea, scale):
+    turns = set()
+    for seed in (4310, 4322, 4363, 4375):
+        p = E.make_plan(idea, seed=seed, scale=scale, root=seed % 12, length="auto_song")
+        assert p["design"]["modal_turns"] == 1
+        switch = compare.chart(p, "Beat switch")
+        assert switch[0] != compare.chart(p, "Verse")[0]
+        assert compare.chart(p, "Hook") == compare.chart(p, "Final hook")
+        assert all(not any(s in name for s in ("dim", "aug", "sus(b2)", "(b9)")) for name in E.song_chords(p))
+        score, _ = E.arrange(p)
+        start = compare.passages(p)["Beat switch"][0]
+        _, _, degrees, colors = chord_palette.resolve(switch, p["root"], scale)
+        for i, (degree, quality) in enumerate(zip(degrees, colors)):
+            first = start+i*16
+            bass = next(n[2] for n in score["bass"] if first <= n[0] < first+16)
+            assert bass % 12 == theory.degree_pitch(p["root"], scale, degree) % 12
+            played = {m % 12 for t, d, m, v in score["chords"] if first <= t < first+16}
+            expected = theory.voice_chord(p["root"], scale, degree, quality=quality)
+            assert played and played <= {k % 12 for k in expected}
+        assert tuple(degrees) in chord_palette.MODAL_TURNS[scale]
+        turns.add(tuple(degrees))
+        if seed == 4363:
+            loaded = E.deserialize_plan(E.serializable_plan(p))
+            assert E.arrange(loaded)[0] == score
+            assert compare.chart(loaded, "Beat switch") == switch
+    assert len(turns) >= 2
+
+
+@pytest.mark.parametrize("scale", chord_palette.MODAL_TURNS)
+def test_modal_choices_keep_written_charts_edited_bass_and_preexisting_takes(scale):
+    text = "hard trap beat switch"
+    p = E.make_plan(text, seed=4363, scale=scale, progression=[0, 4, 1, 6], chord_qualities=["triad"]*4)
+    assert p["progression"] == [0, 4, 1, 6]
+    assert compare.chart(p, "Beat switch") == compare.chart(p, "Verse")
+    generated = E.make_plan(text, seed=4363, scale=scale)
+    old = deepcopy(generated)
+    del old["design"]["modal_turns"]
+    for q in (old, songcraft.change(generated, "hook_dynamics", False),
+              E.update_chord_bar(generated, 0, 3, "add9"),
+              E.apply_note_edits(generated, {"bass": [(0., 7., 38, 100, None)]})):
+        assert compare.chart(q, "Beat switch") == compare.chart(q, "Verse")
+    for opts in ({"density": "original"}, {"reference": {"bpm": 151}}, {"sounds": {"drums": "kit:ref"}}):
+        assert "modal_turns" not in E.make_plan(text, seed=4363, scale=scale, **opts)["design"]
