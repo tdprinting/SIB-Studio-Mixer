@@ -54,7 +54,7 @@
 </div></section>
 <section id="library" class="tab" hidden><h1>Library</h1><button class="main" id="browse" data-icon="folder">Open files or ZIP</button>
 <p>Open a .sibbeat.json, an audio mix, or a .sibproj with its Audio files. You can also ZIP the whole project folder.</p>
-<h2>On this device</h2><div id="saved"></div><p id="storage"></p></section>
+<h2>On this device</h2><div id="find" class="row" hidden><input type="search" id="search" placeholder="Search beats or BPM" aria-label="Search beats or BPM"><button id="favorites" data-icon="heart" aria-pressed="false">Favorites</button></div><div id="saved"></div><p id="storage"></p></section>
 <section id="settings" class="tab" hidden><h1>Offline studio</h1>
 <div class="panel"><h2>Install on iPhone</h2><p>In Safari, tap Share → Add to Home Screen. Turn on Open as Web App if shown and tap Add.</p>
 <h2>Instrument library</h2><p id="cacheState">The engine and instruments download as you use them. On Wi-Fi, save the full library for travel.</p>
@@ -63,6 +63,11 @@
 <p><a href="Session-credits.txt">Instrument credits</a> · <a href="Cabinet-credits.txt">Cabinet IR</a> · <a href="notices.txt">Software</a></p></div>
 </section>
 </main>
+<aside id="mini" hidden aria-label="Now playing">
+<button id="now" data-tab="session" data-icon="wave"><span><strong id="nowTitle"></strong><small id="nowTime"></small></span></button>
+<button id="miniPlay" class="icon" aria-label="Play" data-icon="play"></button>
+<button id="miniShare" class="icon" aria-label="Share current beat" data-icon="share"></button>
+</aside>
 <nav><button data-tab="make" data-icon="wave">Create</button><button data-tab="session" data-icon="sliders">Session</button><button data-tab="library" data-icon="stack">Library</button><button data-tab="settings" data-icon="download">Offline</button></nav>
 <input type="file" id="files" multiple hidden>
 <dialog id="sheet"><div class="row apart"><h2 id="sheetTitle">Export</h2><button class="icon" data-icon="close" aria-label="Close" id="dismiss"></button></div><div id="options"></div></dialog>

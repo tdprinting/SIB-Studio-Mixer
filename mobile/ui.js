@@ -19,6 +19,7 @@ export function tabs(name){
  window.scrollTo(0,0)
 }
 const paths={
+ heart:'M12 21 3.7 12.6C-1 7 5 0 10.2 4.6L12 6.4l1.8-1.8C19 0 25 7 20.3 12.6Z',
  wave:'M2 10v4m4-9v14m4-16v18m4-14v10m4-13v16m4-11v6',
  cloud:'M7 19h11a5 5 0 0 0 0-10A7 7 0 0 0 4 11a4.2 4.2 0 0 0 3 8Z',
  folder:'M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11H2ZM2 10h20',
@@ -99,12 +100,13 @@ function art(t){
 }
 export function repaint(){if(reduced.matches)art(0)}
 art(0)
-let peaks=[]
+let waveId=0,peaks=[]
 export function showWave(blob){
  // PCM WAV data is read directly. Other formats use the transport progress line.
- peaks=[]
+ const id=++waveId;peaks=[]
  if(blob?.type.includes('wav')){
   blob.arrayBuffer().then(buffer=>{
+   if(id!==waveId)return
    const view=new DataView(buffer)
    if(view.byteLength<44||view.getUint32(0)!==0x52494646)return
    let start=12
@@ -130,6 +132,19 @@ export function update(){
  const a=$('#player'),f=a.duration?a.currentTime/a.duration:0
  $('#elapsed').textContent=clock(a.currentTime);$('#duration').textContent=clock(a.duration)
  $('#seek').value=f*1000
+ $('#nowTime').textContent=clock(a.currentTime)+' / '+clock(a.duration)
+ $('#mini').style.setProperty('--progress',f*100+'%')
+ const markers=all('#locations [data-start]')
+ const current=markers.filter(b=>Number(b.dataset.start)<=a.currentTime+.02).at(-1)
+ for(const b of markers){
+  if(b===current){
+   if(!b.hasAttribute('aria-current')){
+    b.setAttribute('aria-current','true')
+    if(!$('#session').hidden)$('#locations').scrollLeft=b.offsetLeft-12
+   }
+  }else b.removeAttribute('aria-current')
+ }
+ if($('#session').hidden)return
  const {ctx,w,h}=canvas($('#wave')),bars=Math.max(1,Math.floor(w/4))
  for(let i=0;i<bars;i++){
   const height=Math.max(3,(peaks[Math.floor(i*160/bars)]||.06)*(h-7))

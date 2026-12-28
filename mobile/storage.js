@@ -1,4 +1,4 @@
-import {$,btn,el,toast,error} from './ui.js'
+import {$,btn,el,toast,error,icon} from './ui.js'
 let database
 function open(){
  return database??=new Promise((resolve,reject)=>{
@@ -28,21 +28,60 @@ export async function save(item){
  return id
 }
 export function loadAudio(id){return tx('readonly',s=>s.get('audio-'+id))}
+function filterLibrary(){
+ const q=$('#search').value.trim().toLowerCase()
+ const fav=$('#favorites').getAttribute('aria-pressed')==='true'
+ let shown=0
+ for(const row of $('#saved').querySelectorAll('.item')){
+  row.hidden=(fav&&row.dataset.favorite!=='true')||!row.dataset.key.includes(q)
+  if(!row.hidden)shown++
+ }
+ if($('#noResults'))$('#noResults').hidden=!!shown
+}
+$('#search').oninput=filterLibrary
+$('#favorites').onclick=e=>{
+ const b=e.currentTarget
+ b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true')
+ filterLibrary()
+}
+let revision=0
 export async function library(load){
+ const current=++revision
  const box=$('#saved')
  box.replaceChildren()
  const keys=await tx('readonly',s=>s.getAllKeys())
  const list=await Promise.all(keys.filter(id=>!id.startsWith('audio-')).map(id=>tx('readonly',s=>s.get(id))))
+ if(current!==revision)return
+ $('#find').hidden=!list.length
  if(!list.length)box.append(el('p','Tap Save in Session to keep a copy of a beat here.'))
  for(const item of list.sort((a,b)=>b.created-a.created)){
   const row=el('div','','item'),b=btn(item.name,()=>load(item))
   b.append(el('small',new Date(item.created).toLocaleDateString()+' · '+(item.plan?item.plan.bpm+' BPM · '+item.part:'Audio')))
-  row.append(b,btn('Remove',async()=>{
+  row.dataset.key=(item.name+' '+(item.plan?.bpm||'')+' BPM '+(item.plan?.style||'')).toLowerCase()
+  const heart=btn('',async()=>{
+   heart.disabled=true
+   try{
+    const next={...item,favorite:!item.favorite}
+    await tx('readwrite',s=>s.put(next))
+    item.favorite=next.favorite;mark();filterLibrary()
+   }catch(e){error(e)}finally{heart.disabled=false}
+  },'icon')
+  function mark(){
+   row.dataset.favorite=!!item.favorite
+   heart.setAttribute('aria-pressed',!!item.favorite)
+   heart.setAttribute('aria-label','Favorite '+item.name)
+  }
+  icon(heart,'heart');mark()
+  row.append(b,heart,btn('Remove',async()=>{
     if(!confirm('Remove “'+item.name+'” from this device’s SIB library?'))return
     await tx('readwrite',s=>{s.delete('audio-'+item.id);return s.delete(item.id)})
     library(load)
   }))
   box.append(row)
+ }
+ if(list.length){
+  const empty=el('p','No matches. Try another search or turn off Favorites.')
+  empty.id='noResults';box.append(empty);filterLibrary()
  }
  $('#storage').textContent='This library stays in this browser or Home Screen app. Export important beats to Files for backup.'
 }

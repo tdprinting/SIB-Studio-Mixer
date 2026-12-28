@@ -10,6 +10,7 @@ const auto={'':'Auto'},list=x=>Object.fromEntries(x.map(k=>[k,pretty(k)]))
 const guard=fn=>async(...args)=>{try{return await fn(...args)}catch(e){error(e)}}
 function show(tab){
  tabs(tab)
+ refreshMini()
  if(tab==='session')update()
  if(tab==='library')library(load).catch(error)
  if(tab==='make')repaint()
@@ -21,8 +22,28 @@ function progress(text,amount){
  $('#message').textContent=text
  $('#status progress').value=amount*100
 }
+function refreshMini(){
+ const hidden=!session||busy||(!$('#session').hidden&&$('.player').getBoundingClientRect().bottom>0)
+ $('#mini').hidden=hidden
+ document.body.classList.toggle('hasMini',!hidden)
+}
+addEventListener('scroll',refreshMini,{passive:true})
+addEventListener('resize',refreshMini)
+let wake
+async function keepAwake(){
+ if(!busy||document.hidden||!navigator.wakeLock||wake)return
+ try{
+  const lock=await navigator.wakeLock.request('screen')
+  if(!busy||document.hidden||wake){await lock.release();return}
+  wake=lock
+  lock.onrelease=()=>{if(wake===lock)wake=null}
+ }catch{} // Low Power Mode may deny the request. Rendering still works.
+}
+document.addEventListener('visibilitychange',keepAwake)
 function work(state){
- busy=state;$('#status').hidden=!state;$('#generate').disabled=state
+ busy=state;refreshMini();$('#status').hidden=!state;$('#generate').disabled=state
+ if(state)keepAwake()
+ else if(wake){wake.release().catch(()=>{});wake=null}
  if(state){$('#alert').hidden=true;player.pause();$('#inputAudio').pause();progress('Preparing the studio',.01);window.scrollTo(0,0)}
 }
 async function request(data){
@@ -132,6 +153,7 @@ function takeTitle(p){return p.title||C.styles[p.style]||'SIB beat'}
 function transport(blob,title,detail,tag,loop){
  const old=player.src
  player.pause()
+ $('#nowTitle').textContent=title
  player.src=URL.createObjectURL(blob)
  if(old.startsWith('blob:'))URL.revokeObjectURL(old)
  $('#empty').hidden=true;$('#loaded').hidden=false
@@ -139,7 +161,7 @@ function transport(blob,title,detail,tag,loop){
  $('#project').replaceChildren()
  player.loop=loop;$('#loop').setAttribute('aria-pressed',loop)
  show('session');showWave(blob)
- player.play().catch(()=>toast('Tap Play to listen.'))
+ player.play().catch(e=>{if(e.name==='NotAllowedError')toast('Tap Play to listen.')})
 }
 function playResult(data,index,part,group){
  const info=data.takes[0],p=info.plan,takes=group||data.takes
@@ -167,8 +189,14 @@ const undo=guard(async()=>{
  const result=await request({action:'render',plan:entry.plan,part:entry.part})
  history.pop();playResult(result,entry.index,entry.part,session.takes)
 })
-player.onplay=()=>{icon($('#play'),'pause');$('#play').setAttribute('aria-label','Pause')}
-player.onpause=()=>{icon($('#play'),'play');$('#play').setAttribute('aria-label','Play')}
+player.onplay=player.onpause=()=>{
+ for(const b of all('#play,#miniPlay')){
+  icon(b,player.paused?'play':'pause')
+  b.setAttribute('aria-label',player.paused?'Play':'Pause')
+ }
+}
+$('#miniPlay').onclick=()=>$('#play').click()
+$('#miniShare').onclick=()=>$('#share').click()
 player.ontimeupdate=player.onloadedmetadata=update
 player.onerror=()=>error(Error(session?.info?'This browser could not play the mix. You can still save it or share the WAV.':'This browser could not play this file. Try WAV or AAC.'))
 $('#play').onclick=()=>player.paused?player.play().catch(error):player.pause()
@@ -239,10 +267,11 @@ $('#save').onclick=()=>{
    const {plan:original,...editor}=s.info||{}
    await save({name,plan,part:s.part,audio:s.audio,editor:original?editor:null})
    s.name=name;if(plan)s.info.plan=plan
-   $('#title').textContent=name;toast('Saved to Library')
+   if(session===s)$('#nowTitle').textContent=$('#title').textContent=name;toast('Saved to Library')
  }),'main'))
 }
 const load=guard(async item=>{
+ if(busy)return toast('Finish or cancel the render first.')
  const file=await loadAudio(item.id)
  if(!file){if(item.plan)return openBeat(item.plan);throw Error('Audio unavailable. Reopen the original file.')}
  $('#alert').hidden=true
@@ -266,7 +295,11 @@ $('#share').onclick=()=>{
  const ext=s.audio.type==='audio/wav'||s.audio.type==='audio/x-wav'?'.wav':(/\.[a-z0-9]{2,5}$/i.exec(s.audio.name||s.name)?.[0]||'.wav')
  const buttons=[btn(s.part==='full'?'Share audio or save to Files':'Share four-bar preview',()=>send(new File([s.audio],base.replace(/\.(m4a|mp3|wav|aac|flac)$/i,'')+(s.part==='full'?'':' - Preview')+ext,{type:s.audio.type||'audio/wav'})))]
  if(p){
-  if(s.part!=='full')buttons.unshift(btn('Render full mix to share',()=>{close();rerender({},'full')},'main'))
+  if(s.part!=='full')buttons.unshift(btn('Render full mix to share',async()=>{
+    close()
+    await rerender({},'full')
+    if(session!==s&&session.part==='full'&&session.takes===s.takes)$('#share').click()
+  },'main'))
   buttons.push(btn('Editable SIB beat',()=>send(new File([JSON.stringify(p,null,1)],base+'.sibbeat.json',{type:'application/json'}))))
   for(const [action,label,extension,mime] of [['midi','MIDI file','.mid','audio/midi'],['stems','Stems, mix, MIDI & project','.zip','application/zip']]){
     buttons.push(btn(label,guard(async()=>{

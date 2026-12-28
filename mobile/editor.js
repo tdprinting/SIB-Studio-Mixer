@@ -17,7 +17,10 @@ export function editor(info,catalog,apply,render,part,undo){
  if(undo)actions.append(btn('Undo last edit',undo,'text'))
  const loc=$('#locations');loc.replaceChildren()
  if(full){
-  for(const [t,name] of info.markers)loc.append(btn(name+' · '+clock(t),()=>{$('#player').currentTime=t;$('#player').play().catch(()=>{})}))
+  for(const [t,name] of info.markers){
+   const b=btn(name+' · '+clock(t),()=>{$('#player').currentTime=t;$('#player').play().catch(()=>{})})
+   b.dataset.start=t;loc.append(b)
+  }
  }else{
   for(const name of info.passages){
    const b=btn(name,()=>render(name));b.setAttribute('aria-pressed',name===part);loc.append(b)
