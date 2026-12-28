@@ -16,9 +16,12 @@ export function label(caption,control,cls=''){
 export function tabs(name){
  all('section.tab').forEach(e=>e.hidden=e.id!==name)
  all('nav button').forEach(e=>e.dataset.tab===name?e.setAttribute('aria-current','page'):e.removeAttribute('aria-current'))
+ const active=all('nav button').findIndex(b=>b.dataset.tab===name)
+ $('nav').style.setProperty('--tab',Math.max(0,active))
  window.scrollTo(0,0)
 }
 const paths={
+ left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',
  pen:'M4 16 16 4q4-3 5 3L9 19l-6 2Z M14 6l5 5',
  heart:'M12 21 3.7 12.6C-1 7 5 0 10.2 4.6L12 6.4l1.8-1.8C19 0 25 7 20.3 12.6Z',
  wave:'M2 10v4m4-9v14m4-16v18m4-14v10m4-13v16m4-11v6',
@@ -55,6 +58,8 @@ export function toast(text){
 export function error(e){
  $('#alert').hidden=false
  $('#alert').textContent=e.message||String(e)
+ const active=all('nav button').findIndex(b=>b.dataset.tab===name)
+ $('nav').style.setProperty('--tab',Math.max(0,active))
  window.scrollTo(0,0)
 }
 export function sheet(title,...items){
@@ -77,34 +82,43 @@ function canvas(c){
  return {ctx,w,h}
 }
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
-let last=0
-function art(t){
- if(!$('#make').hidden&&!document.hidden&&(t-last>60||!t)){
-  last=t
-  const {ctx,w,h}=canvas($('#art')),p=t*.00055+$('#preset').selectedIndex
-  const gradient=ctx.createLinearGradient(0,0,w,0)
-  gradient.addColorStop(0,'#fb5238');gradient.addColorStop(.5,'#ff996f');gradient.addColorStop(.72,'#ff6f8b');gradient.addColorStop(1,'#83acff')
-  ctx.strokeStyle=gradient
-  for(let ring=0;ring<28;ring++){
-   ctx.beginPath()
-   ctx.lineWidth=ring===14?1.75:.85
-   ctx.globalAlpha=.15+.6*Math.pow(Math.sin(Math.PI*ring/28),5)
-   for(let x=0;x<=w+2;x+=2){
-    const u=x/w,r=ring/27-.5
-    const a=(.14+Math.pow(Math.sin(6*u+p*.5),4))*(.9-.36*Math.cos(u*7+p))
-    ctx.lineTo(x,h*.425+Math.sin(u*12+p*.5)*6+(r*12+Math.sin(u*18+p+r*4)*21+Math.sin(u*41-p+r)*8)*a)
-   }
-   ctx.stroke()
-  }
+const covers=[['#b0a1ff','#56f3dd'],['#fe9ca7','#ffc36b'],['#77b9ff','#bda4ff'],['#fd8ec9','#86eeff'],['#99fcc1','#91a2ff']]
+let cover=-1
+export function repaint(){
+ const i=$('#preset').selectedIndex
+ if(i===cover||i<0)return
+ cover=i
+ const hero=$('.hero'),[a,b]=covers[i%covers.length]
+ hero.style.setProperty('--cover',a)
+ hero.style.setProperty('--foil',b)
+ if(!reduced.matches){
+  $('.sleeve').animate([{transform:'translateX(14%) rotate(18deg)',opacity:.5},{transform:'none',opacity:1}],{duration:430,easing:'cubic-bezier(.2,.8,.3,1)'})
+  $('#presetName').animate([{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:250})
  }
- if(!reduced.matches)requestAnimationFrame(art)
 }
-export function repaint(){if(reduced.matches)art(0)}
-art(0)
-let waveId=0,peaks=[]
+new IntersectionObserver(([e])=>$('.hero').classList.toggle('visible',e.isIntersecting)).observe($('.hero'))
+// Sample the existing PCM for a small rolling display without opening a second audio graph.
+const player=$('#player'),levels=all('.meter i')
+let waveId=0,peaks=[],envelope=null,meterTimer
+function refreshMeter(){
+ clearInterval(meterTimer)
+ const moving=!reduced.matches&&!document.hidden&&!$('#session').hidden&&!player.paused&&envelope
+ const draw=()=>{
+  const frame=Math.floor(player.currentTime*24)
+  levels.forEach((node,i)=>{
+   node.style.transform=moving?'scaleY('+(.12+1.09*(envelope[frame-4+i]||0))+')':''
+  })
+ }
+ draw()
+ if(moving)meterTimer=setInterval(draw,1000/24)
+}
+for(const event of ['play','pause','ended'])player.addEventListener(event,refreshMeter)
+document.addEventListener('visibilitychange',refreshMeter)
+reduced.addEventListener('change',refreshMeter)
+new MutationObserver(refreshMeter).observe($('#session'),{attributes:true,attributeFilter:['hidden']})
 export function showWave(blob){
  // PCM WAV data is read directly. Other formats use the transport progress line.
- const id=++waveId;peaks=[]
+ const id=++waveId;peaks=[];envelope=null;refreshMeter()
  if(blob?.type.includes('wav')){
   blob.arrayBuffer().then(buffer=>{
    if(id!==waveId)return
@@ -117,7 +131,22 @@ export function showWave(blob){
    if(start+8>=buffer.byteLength)return
    const bits=view.getUint16(34,true)/8
    if(![2,3].includes(bits))return
-   const frames=Math.floor((buffer.byteLength-start-8)/bits)
+   const frames=Math.floor(Math.min(buffer.byteLength-start-8,view.getUint32(start+4,true))/bits)
+   const stride=view.getUint32(24,true)*view.getUint16(22,true)/24
+   if(stride>=100&&frames/stride<86400){
+    envelope=new Float32Array(Math.ceil(frames/stride))
+    for(let i=0;i<envelope.length;i++){
+     let sum=0
+     for(let k=0;k<48;k++){
+      const j=Math.floor((i+k/48)*stride)
+      if(j>=frames)break
+      const v=view.getInt16(start+8+j*bits+bits-2,true)/32768
+      sum+=v*v
+     }
+     envelope[i]=Math.min(1,Math.sqrt(sum/48)*3.1)
+    }
+    refreshMeter()
+   }
    const size=Math.max(1,Math.floor(frames/160))
    peaks=Array.from({length:160},(_,i)=>{
     let peak=0
@@ -147,10 +176,14 @@ export function update(){
  }
  if($('#session').hidden)return
  const {ctx,w,h}=canvas($('#wave')),bars=Math.max(1,Math.floor(w/4))
+ const gradient=ctx.createLinearGradient(0,0,w,0)
+ gradient.addColorStop(0,'#ac99ff');gradient.addColorStop(.65,'#58efd7');gradient.addColorStop(1,'#b6ffdf')
  for(let i=0;i<bars;i++){
   const height=Math.max(3,(peaks[Math.floor(i*160/bars)]||.06)*(h-7))
-  ctx.fillStyle=i/bars<=f?'#ff795d':'#a68e94'
+  ctx.fillStyle=i/bars<=f?gradient:'#77779c'
   ctx.fillRect(i*w/bars,(h-height)/2,2.6,height)
  }
+ ctx.fillStyle='#eefff8'
+ ctx.fillRect(Math.min(w-2,f*w),2,2,h-4)
 }
 addEventListener('resize',()=>{update();repaint()})

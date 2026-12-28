@@ -22,6 +22,7 @@ $('#open').onclick=$('#browse').onclick=()=>$('#files').click()
 $('#offline').onclick=offline
 function progress(text,amount){
  $('#message').textContent=text
+ $('#percent').textContent=Math.round(amount*100)+'%'
  $('#status progress').value=amount*100
 }
 function refreshMini(){
@@ -88,7 +89,9 @@ function metadata(){
  $('#presetName').textContent=name.split(' · ').at(-1)
  $('#tag').textContent=val('preset')===''?'CUSTOM':'PRESET '+String(+val('preset')+1).padStart(2,'0')
  if(!val('preset'))$('#presetName').textContent='Custom beat'
- $('#meta').textContent=[C.styles[val('style')]||'Auto genre',val('bpm')?val('bpm')+' BPM':'Auto tempo',val('mood')?pretty(val('mood')):'Auto mood'].join('  ·  ')
+ const bpm=val('bpm')?val('bpm')+' BPM':'Auto tempo'
+ $('#meta').replaceChildren(el('span',C.styles[val('style')]||'Auto genre'),el('span',bpm+'  ·  '+(val('mood')?pretty(val('mood')):'Auto mood')))
+ $('#position').textContent=val('preset')===''?'Custom':(+val('preset')+1)+' / '+C.presets.length
  repaint()
 }
 function preset(i){
@@ -124,6 +127,27 @@ async function init(){
  const music={...auto,...C.sounds,...Object.fromEntries(C.synths.map(k=>['synth:'+k,pretty(k)]))}
  for(const [id,title,choices] of [['voice','Vocal style',{...auto,...C.vocals}],['kit','Drum kit',{...auto,...C.kits}],['lead','Melody',music],['harmony','Chords',music],['low','Bass',{...auto,'synth:808':'808','synth:sub':'Sub','live:upright':'Upright','live:bass':'Electric','live:softbass':'Soft bass'}],['reply','Counter melody',music],['palette','Palette',{session:'Recorded band',acoustic:'Acoustic',classic:'Classic'}]])control('#band',id,title,choices)
  $('#preset').onchange=()=>preset(val('preset'))
+ const step=delta=>{
+  const n=C.presets.length,i=val('preset')===''?(delta>0?-1:0):+val('preset')
+  preset(String((i+delta+n)%n))
+ }
+ $('#prevPreset').onclick=()=>step(-1)
+ $('#nextPreset').onclick=()=>step(1)
+ let origin
+ $('.hero').addEventListener('touchstart',e=>{
+  origin=e.touches.length===1&&e.target.closest('.sleeve')?e.touches[0]:null
+ },{passive:true})
+ $('.hero').addEventListener('touchend',e=>{
+  if(!origin)return
+  const end=e.changedTouches[0],dx=end.clientX-origin.clientX,dy=end.clientY-origin.clientY
+  if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*2)step(dx<0?1:-1)
+  origin=null
+ },{passive:true})
+ $('#addAudio').onclick=()=>{
+  $('#capture').open=true
+  $('#capture').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+  $('#capture summary').focus({preventScroll:true})
+ }
  $('#dice').onclick=()=>preset(String((+val('preset')+1+Math.floor(Math.random()*(C.presets.length-1)))%C.presets.length))
  $('#blank').onclick=()=>{preset('');$('#idea').focus()}
  $('#compose').oninput=metadata
@@ -193,6 +217,7 @@ const undo=guard(async()=>{
  history.pop();playResult(result,entry.index,entry.part,session.takes)
 })
 player.onplay=player.onpause=()=>{
+ document.body.classList.toggle('playing',!player.paused)
  for(const b of all('#play,#miniPlay')){
   icon(b,player.paused?'play':'pause')
   b.setAttribute('aria-label',player.paused?'Play':'Pause')
@@ -340,9 +365,9 @@ $('#record').onclick=guard(async()=>{
   rec.onstop=()=>{
    stream.getTracks().forEach(t=>t.stop());clearTimeout(recTimer)
    attach(new Blob(chunks,{type:rec.mimeType}))
-   $('#record').textContent='Record';icon($('#record'),'mic')
+   $('#record').classList.remove('recording');$('#record').textContent='Record';icon($('#record'),'mic')
   }
-  rec.start();$('#record').textContent='Stop recording'
+  rec.start();$('#record').classList.add('recording');$('#record').textContent='Stop recording'
   recTimer=setTimeout(()=>{if(rec.state==='recording')rec.stop()},60000)
  }catch(e){stream.getTracks().forEach(t=>t.stop());throw e}
 })

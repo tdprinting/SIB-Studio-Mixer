@@ -99,6 +99,7 @@ function schedule(){
  clearTimeout(timer)
  if($('#write').hidden)return
  const text=pad.value,line=cursor(),count=text.trim()?text.trim().split(/\s+/).length:0
+ $('#syllables').replaceChildren()
  $('#lineCount').textContent='Line '+(line+1)
  $('#lyricStats').textContent=count+' words · '+bpm()+' BPM'
  timer=setTimeout(()=>{
@@ -186,6 +187,14 @@ function chips(box,label,words){
 function display({lines,ideas,issues,groups,stats}){
  const line=lines.find(v=>v.index===cursor())
  if(line)$('#lineCount').textContent='Bar '+line.bar+' · '+line.syllables+' syllables'
+ const rhythm=$('#syllables')
+ rhythm.replaceChildren()
+ const count=line?.syllables||0
+ for(let i=0;i<Math.min(count,24);i++){
+  const mark=el('i')
+  mark.style.animationDelay=i*14+'ms'
+  rhythm.append(mark)
+ }
  $('#lyricStats').textContent=stats.bars+' bars · '+stats.words+' words · '+bpm()+' BPM'
  const box=$('#matches'),bank=$('#starters'),report=$('#report')
  box.replaceChildren();bank.replaceChildren();report.replaceChildren()

@@ -1,5 +1,5 @@
 {
  "name":"SIB Studio Mixer","short_name":"SIB Studio","id":"./","start_url":"./","scope":"./",
- "display":"standalone","background_color":"#0e0e11","theme_color":"#0e0e11",
+ "display":"standalone","background_color":"#0b0c13","theme_color":"#0b0c13",
  "icons":[{"src":"icon.png","sizes":"256x256","type":"image/png","purpose":"any"}]
 }
