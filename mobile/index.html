@@ -39,7 +39,7 @@
 <details><summary data-icon="keys">Instruments & vocals</summary><div class="fields" id="band"></div></details>
 </form></section>
 <section id="session" class="tab" hidden>
-<h1>Session</h1><div id="empty" class="empty"><span data-icon="wave"></span><h2>Your studio is ready</h2><p>Generate a beat or open a project from Files.</p>
+<div class="row apart"><h1>Session</h1><button class="text" data-icon="pen" data-tab="write">Write lyrics</button></div><div id="empty" class="empty"><span data-icon="wave"></span><h2>Your studio is ready</h2><p>Generate a beat or open a project from Files.</p>
 <button class="main" data-tab="make">Make a beat</button></div>
 <div id="loaded" hidden>
 <div id="takeTabs" class="row equal"></div>
@@ -52,6 +52,30 @@
 <div class="row equal"><button id="save" data-icon="save">Save</button><button id="share" data-icon="share">Share</button></div>
 <div id="project"></div><div id="edits"></div>
 </div></section>
+<section id="write" class="tab" hidden>
+<div class="row apart"><h1>Write</h1><button class="text" id="drafts" data-icon="folder">Drafts</button></div>
+<div class="row apart"><input id="songTitle" aria-label="Song title" maxlength="90" placeholder="Untitled song"><button id="sendLyrics" class="icon" data-icon="share" aria-label="Share lyrics"></button></div>
+<div class="row apart"><small id="draftStatus" role="status"></small><button class="text" id="rehearse" data-icon="mic">Rehearse</button></div>
+<div class="paper">
+<div class="row apart"><span id="lineCount">Start a line</span><button class="text" id="structure">+ Section</button></div>
+<textarea id="lyrics" rows="7" aria-label="Lyrics" placeholder="Write your first line…&#10;Start a new line for the next bar." spellcheck="true"></textarea>
+<div class="row apart"><span id="lyricStats"></span><button id="undoLine" class="text" hidden>Undo rewrite</button></div>
+</div>
+<div class="row equal" id="assist"><button data-pane="rhymes" aria-pressed="true">Rhymes</button><button data-pane="ideas" aria-pressed="false">Ideas</button><button data-pane="check" aria-pressed="false">Flow</button></div>
+<p id="toolsState" role="status"></p>
+<div id="rhymes">
+<div class="row"><input type="search" id="rhymeWord" placeholder="Find a rhyme" aria-label="Rhyme for a word"><select id="scheme" aria-label="Rhyme scheme"><option>Previous line</option><option>ABAB</option><option>Section</option></select></div>
+<div id="matches"></div></div>
+<div id="ideas" hidden><label>What’s the song about?<input id="concept" placeholder="Late nights, loyalty, coming home…" maxlength="240"></label><div id="starters"></div></div>
+<div id="check" hidden><label>Highlight rhymes<select id="rhymeMode"><option value="end">Line endings</option><option value="internal">Internal rhymes</option><option value="perfect">Perfect rhymes</option></select></label>
+<p>Tap a line to edit it. Start a line with {2} to stretch it over two bars.</p><div id="checklist"></div><div id="report"></div></div>
+<details id="timing"><summary>Tempo &amp; line timing</summary><div class="fields">
+<label>Tempo · BPM<input id="lyricBpm" type="number" inputmode="decimal" min="30" max="300" value="100"></label>
+<label>First bar<input id="firstBar" type="number" inputmode="numeric" min="1" max="999" value="1"></label>
+<label>Bars per line<select id="lineBars"><option>0.5</option><option selected>1</option><option>2</option><option>4</option></select></label></div>
+<p>Rehearse with the current track. Tap Sync as each line begins to set its timing.</p></details>
+<p>Drafts stay on this device. Save the beat in Session to link your current draft. Share a copy to Files for backup.</p>
+</section>
 <section id="library" class="tab" hidden><h1>Library</h1><button class="main" id="browse" data-icon="folder">Open files or ZIP</button>
 <p>Open a .sibbeat.json, an audio mix, or a .sibproj with its Audio files. You can also ZIP the whole project folder.</p>
 <h2>On this device</h2><div id="find" class="row" hidden><input type="search" id="search" placeholder="Search beats or BPM" aria-label="Search beats or BPM"><button id="favorites" data-icon="heart" aria-pressed="false">Favorites</button></div><div id="saved"></div><p id="storage"></p></section>
@@ -60,7 +84,7 @@
 <h2>Instrument library</h2><p id="cacheState">The engine and instruments download as you use them. On Wi-Fi, save the full library for travel.</p>
 <button id="offline" data-icon="download">Download everything</button></div>
 <div class="panel"><h2>About SIB</h2><p id="credits"></p>
-<p><a href="Session-credits.txt">Instrument credits</a> · <a href="Cabinet-credits.txt">Cabinet IR</a> · <a href="notices.txt">Software</a></p></div>
+<p><a href="Session-credits.txt">Instrument credits</a> · <a href="Cabinet-credits.txt">Cabinet IR</a> · <a href="notices.txt">Software</a> · <a href="CMUDICT_LICENSE.txt">Dictionary</a> · <a href="WORD_FREQ_LICENSE.txt">Word ranks</a></p></div>
 </section>
 </main>
 <aside id="mini" hidden aria-label="Now playing">
@@ -68,8 +92,11 @@
 <button id="miniPlay" class="icon" aria-label="Play" data-icon="play"></button>
 <button id="miniShare" class="icon" aria-label="Share current beat" data-icon="share"></button>
 </aside>
-<nav><button data-tab="make" data-icon="wave">Create</button><button data-tab="session" data-icon="sliders">Session</button><button data-tab="library" data-icon="stack">Library</button><button data-tab="settings" data-icon="download">Offline</button></nav>
+<nav><button data-tab="make" data-icon="wave">Create</button><button data-tab="session" data-icon="sliders">Session</button><button data-tab="write" data-icon="pen">Write</button><button data-tab="library" data-icon="stack">Library</button><button data-tab="settings" data-icon="download">Offline</button></nav>
 <input type="file" id="files" multiple hidden>
+<dialog id="stage"><div class="row apart"><h2>Rehearse</h2><button class="icon" data-icon="close" aria-label="Close rehearsal" id="exitStage"></button></div>
+<div id="cues"></div><div class="row apart"><span id="syncInfo"></span><button id="resetSync" class="text">Reset timing</button></div>
+<div class="row equal"><button id="backStart" data-icon="restart" aria-label="Start over"></button><button id="singPlay">Play</button><button id="stamp">Sync</button></div></dialog>
 <dialog id="sheet"><div class="row apart"><h2 id="sheetTitle">Export</h2><button class="icon" data-icon="close" aria-label="Close" id="dismiss"></button></div><div id="options"></div></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="runtime/fflate.js"></script><script type="module" src="app.js"></script>

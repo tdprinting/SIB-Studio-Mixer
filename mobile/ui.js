@@ -19,6 +19,7 @@ export function tabs(name){
  window.scrollTo(0,0)
 }
 const paths={
+ pen:'M4 16 16 4q4-3 5 3L9 19l-6 2Z M14 6l5 5',
  heart:'M12 21 3.7 12.6C-1 7 5 0 10.2 4.6L12 6.4l1.8-1.8C19 0 25 7 20.3 12.6Z',
  wave:'M2 10v4m4-9v14m4-16v18m4-14v10m4-13v16m4-11v6',
  cloud:'M7 19h11a5 5 0 0 0 0-10A7 7 0 0 0 4 11a4.2 4.2 0 0 0 3 8Z',

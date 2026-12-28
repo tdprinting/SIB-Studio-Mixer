@@ -23,7 +23,7 @@ export async function save(item){
  const data=await item.audio.arrayBuffer()
  await tx('readwrite',s=>{
    s.put({id:'audio-'+id,data,editor:item.editor})
-   return s.put({id,name:item.name,plan:item.plan,part:item.part,created:Date.now(),type:item.audio.type})
+   return s.put({id,name:item.name,draftId:item.draftId,plan:item.plan,part:item.part,created:Date.now(),type:item.audio.type})
  })
  return id
 }

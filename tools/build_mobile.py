@@ -99,10 +99,18 @@ def main():
             list(workers.map(fetch, PIN))
         catalog()
         engine_bundle()
+    # The lyric notebook needs only standard Python and its own small word bank.
+    with ZipFile(OUT/"writing.zip", "w", ZIP_DEFLATED) as z:
+        for mod in ("__init__", "lyrics", "writing", "flow"):
+            src = ROOT/"sib_studio/core"/(mod+".py")
+            z.write(src, src.relative_to(ROOT).as_posix())
+        for name in ("cmudict.dict.gz", "word_freq.txt.gz"):
+            z.write(DATA/name, "sib_studio/data/"+name)
+        z.write(MOBILE/"notebook.py", "notebook.py")
     for f in MOBILE.iterdir():
         if f.is_file() and f.suffix in (".html",".js",".css",".webmanifest",".png",".svg",".txt"):
             shutil.copyfile(f,OUT/f.name)
-    for f in ("Session-credits.txt","Cabinet-credits.txt"):
+    for f in ("Session-credits.txt","Cabinet-credits.txt","CMUDICT_LICENSE.txt","WORD_FREQ_LICENSE.txt"):
         shutil.copyfile(DATA/f,OUT/f)
     (OUT/".nojekyll").touch()
     manifest = {p.relative_to(OUT).as_posix():p.stat().st_size for p in sorted(OUT.rglob("*"))

@@ -15,6 +15,13 @@ Tap **Share → Add to Home Screen** to install. Choose **Generate beat** to pre
 **Render full song** in Session. **Save** keeps an editable copy in the current device library.
 **Share** exports a WAV, MIDI, beat plan or stem pack. Export important work to Files for backup.
 
+Choose **Write** for a blank notebook or **Write lyrics** from Session. Tap a suggested
+rhyme to insert it at the cursor. **Ideas** uses the song concept and **Flow** checks the
+bar lengths and suggests rewrites. **Rehearse** follows the beat or a standalone timer.
+Tap **Sync** at the start of each line. Share plain text or timed LRC from Write.
+Drafts autosave locally. Saving a beat links the current draft, including later edits.
+Open Write online once to cache its dictionary before working offline.
+
 Mobile runs the 1.29 beat engine locally. For travel, open **Offline** and download the instruments
 over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.
 

@@ -1,7 +1,7 @@
 const prefix='sib-studio-'+self.registration.scope+'-'
 const cacheName=prefix+'__BUILD__'
 const at=name=>new URL(name,self.registration.scope).href
-const shell=['./','index.html','studio.css','app.js','audio.js','ui.js','editor.js','storage.js','app.webmanifest','icon.png','catalog.json','files.json','runtime/fflate.js','worker.js','notices.txt','Session-credits.txt','Cabinet-credits.txt']
+const shell=['./','index.html','studio.css','app.js','write.js','words.js','CMUDICT_LICENSE.txt','WORD_FREQ_LICENSE.txt','audio.js','ui.js','editor.js','storage.js','app.webmanifest','icon.png','catalog.json','files.json','runtime/fflate.js','worker.js','notices.txt','Session-credits.txt','Cabinet-credits.txt']
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const cache=await caches.open(cacheName)
  await cache.addAll(shell.map(name=>new Request(at(name),{cache:'reload'})))
@@ -14,7 +14,7 @@ self.addEventListener('fetch',event=>{
  const r=event.request
  if(r.method!=='GET'||!r.url.startsWith(self.registration.scope)||r.headers.has('authorization'))return
  const u=new URL(r.url)
- if(u.search||!r.url.startsWith(at('runtime/'))&&!r.url.startsWith(at('packs/'))&&r.url!==at('engine.zip')&&!shell.some(s=>at(s)===r.url))return
+ if(u.search||!r.url.startsWith(at('runtime/'))&&!r.url.startsWith(at('packs/'))&&r.url!==at('engine.zip')&&r.url!==at('writing.zip')&&!shell.some(s=>at(s)===r.url))return
  event.respondWith((async()=>{
   const cache=await caches.open(cacheName)
   const prior=await cache.match(r)

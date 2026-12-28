@@ -1,3 +1,4 @@
+import {writingVisible,attachWriting,draftId} from './write.js'
 import {$,all,el,btn,label,select,tabs,icon,repaint,showWave,update,error,toast,sheet,close,pretty} from './ui.js'
 import {preview,unpack,filename,projectDir,sources,resolveMedia,mono} from './audio.js'
 import {library,save,loadAudio,offline,share} from './storage.js'
@@ -10,6 +11,7 @@ const auto={'':'Auto'},list=x=>Object.fromEntries(x.map(k=>[k,pretty(k)]))
 const guard=fn=>async(...args)=>{try{return await fn(...args)}catch(e){error(e)}}
 function show(tab){
  tabs(tab)
+ writingVisible(tab==="write")
  refreshMini()
  if(tab==='session')update()
  if(tab==='library')library(load).catch(error)
@@ -146,6 +148,7 @@ const submit=guard(async()=>{
  if(rec?.state==='recording')return toast('Stop the recording first.')
  const audio=clip?await mono(clip):{}
  const data=await request({action:'compose',...values(),...audio,source:clip?val('source'):null,pads,takes:$('#takes').checked,part:'Hook'})
+ attachWriting(takeTitle(data.takes[0].plan),data.takes[0].plan.bpm)
  history=[];playResult(data,0,'Hook')
 })
 $('#compose').onsubmit=e=>{e.preventDefault();submit()}
@@ -205,6 +208,7 @@ $('#loop').onclick=()=>{player.loop=!player.loop;$('#loop').setAttribute('aria-p
 $('#seek').oninput=e=>{if(player.duration)player.currentTime=player.duration*+e.target.value/1000}
 
 function raw(audio,name,description,project=null){
+ if(project||description==='From Files')attachWriting(name,project?.bpm,undefined,project)
  session={audio,name,part:'full'}
  for(const k of ['#takeTabs','#locations','#edits','#songActions'])$(k).replaceChildren()
  transport(audio,name,description,project?'PROJECT PREVIEW':'AUDIO',false)
@@ -217,6 +221,7 @@ function raw(audio,name,description,project=null){
 async function openBeat(plan){
  const part=plan.length?.startsWith('loop')?'full':'Hook'
  const result=await request({action:'render',plan,part})
+ attachWriting(takeTitle(plan),plan.bpm)
  history=[];playResult(result,0,part)
 }
 const openFiles=guard(async selected=>{
@@ -265,7 +270,7 @@ $('#save').onclick=()=>{
    const s=session,name=filename(field.value)
    const plan=s.info?{...s.info.plan,title:name}:null
    const {plan:original,...editor}=s.info||{}
-   await save({name,plan,part:s.part,audio:s.audio,editor:original?editor:null})
+   await save({name,plan,draftId:draftId(),part:s.part,audio:s.audio,editor:original?editor:null})
    s.name=name;if(plan)s.info.plan=plan
    if(session===s)$('#nowTitle').textContent=$('#title').textContent=name;toast('Saved to Library')
  }),'main'))
@@ -273,6 +278,7 @@ $('#save').onclick=()=>{
 const load=guard(async item=>{
  if(busy)return toast('Finish or cancel the render first.')
  const file=await loadAudio(item.id)
+ attachWriting(item.name,item.plan?.bpm,item.draftId||item.id)
  if(!file){if(item.plan)return openBeat(item.plan);throw Error('Audio unavailable. Reopen the original file.')}
  $('#alert').hidden=true
  if(item.plan){
