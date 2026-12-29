@@ -15,10 +15,10 @@ export function editor(info,catalog,apply,render,part,undo){
  const voiceBox=$('#voiceControl')
  voiceBox.replaceChildren()
  // Earlier device-library entries don't have the vocalParts field.
- const singers=info.vocalParts??Object.keys(p.sounds).filter(k=>['live:voxair','synth:choir','sf:0:52','sf:0:53','sf:0:54'].includes(p.sounds[k]))
- if(singers.length){
+ const singers=info.vocalParts??Object.keys(p.sounds).filter(k=>['live:voxair','synth:choir','sf:0:52','sf:0:53','sf:0:54','sf:0:91','dexed:29'].includes(p.sounds[k]))
+ if(singers.length||!p.edited_parts?.includes('counter')){
   const on=singers.some(k=>p.mixer?.solo?.length?p.mixer.solo.includes(k):!p.mixer?.muted?.includes(k))
-  const button=btn('Beat vocals',()=>apply({beatVocals:!on}),'vocalSwitch')
+  const button=btn('Beat vocals',()=>apply(singers.length?{beatVocals:!on}:{voice:'refrain',beatVocals:true}),'vocalSwitch')
   button.setAttribute('role','switch')
   button.setAttribute('aria-checked',on)
   button.setAttribute('aria-label','Beat vocals')
@@ -26,6 +26,15 @@ export function editor(info,catalog,apply,render,part,undo){
   button.append(el('span',on?'On':'Off'))
   voiceBox.append(button)
  }
+ const scene=p.ambience?.scene||'off'
+ const ambience=select('sessionScene',catalog.ambience,scene)
+ ambience.querySelector('option[value=auto]')?.remove()
+ ambience.onchange=()=>{
+  const next=ambience.value
+  ambience.value=scene
+  apply({scene:next})
+ }
+ voiceBox.append(label('Atmospheric FX',ambience))
  if(!full)actions.append(btn('Render full '+(p.length.startsWith('loop')?'loop':'song'),()=>render('full'),'main'))
  else if(p.length.startsWith('loop')&&!p.custom_sections)actions.append(btn('Expand into full song',()=>apply({form:'auto_song'},'full'),'main'))
  if(undo)actions.append(btn('Undo last edit',undo,'text'))

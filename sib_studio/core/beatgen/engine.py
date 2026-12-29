@@ -420,7 +420,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
               reference=None, use_ref_tempo=True, brain=None, sounds=None, keep=None, vocal_pocket=True,
               progression=None, swing=None, energy=None, humanize=0.2, glide=None, bass_drive=None,
               chord_rhythm=None, part_gains=None, chord_qualities=None, transitions=None, custom_sections=None,
-              palette="session", direction=None, sketch=None, density="balanced", environment="auto", flow=None):
+              palette="session", direction=None, sketch=None, density="balanced", environment="auto", flow=None,
+              beat_vocals=None):
     """Plan a new beat. reference: features from reference.analyse (keeps its feel).
     keep: an old plan whose parts not being re-rolled are kept (see reroll())."""
     import random
@@ -441,7 +442,12 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     rng = T.new_rng(seed)
     p = parse_idea(direction_text, infer_mode=bool(chart))
     vocal = voices.request(idea) if not (reference or keep or p.get("no_voice")) else None
-    if vocal:
+    # None keeps prompt-driven casting for older callers. A UI choice wins over presets.
+    if beat_vocals is False:
+        vocal = None
+    elif beat_vocals is True and not vocal:
+        vocal = "refrain"
+    if vocal or beat_vocals is False:
         p["roles"] = [name for name in p["roles"] if name!="choir"]
     if sketch:
         from . import sketching
@@ -805,6 +811,12 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     elif snd["melody"]=="live:banjo" and style=="country" and not ref:
         mel = genres.banjo_roll(mel,chords,loop_bars,seed)
         counter = phrases.answers(mel,chords,loop_bars,rng,style)
+    if beat_vocals is False:
+        # A sound palette can also assign a choir independently of the vocal hook.
+        defaults = {"melody": "synth:piano", "chords": "synth:pad",
+                    "counter": "synth:pluck", "bass": "synth:sub"}
+        for part in voices.vocal_parts({"sounds": snd}):
+            snd[part] = defaults[part]
     gains = {k: 1.0 for k in PARTS}
     if part_gains:
         for k, v in part_gains.items():
@@ -876,7 +888,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         plan = sketching.apply(plan, sketch)
         if (rebuild or sketch.recording) and infer and not ref:
             plan["fixed_harmony"] = False
-    if allow_voice:
+    if allow_voice or (beat_vocals is True and not voices.vocal_parts(plan)):
         plan = voices.change(plan,vocal)
         if voices.no_cuts(idea) and "cut" in singing.refrain.available(plan):
             plan = singing.refrain.toggle(plan, "cut", False)

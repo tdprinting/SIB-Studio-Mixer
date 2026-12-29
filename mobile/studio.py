@@ -58,7 +58,9 @@ def compose(req):
     options = {k:v for k,v in req["options"].items() if k in (
         "idea","style","mood","bpm","root","scale","length","seed","swing","humanize",
         "glide","energy","bass_drive","chord_rhythm","palette","direction","density","environment",
-        "flow","progression","sounds","vocal_pocket") and v is not None}
+        "flow","progression","sounds","vocal_pocket","beat_vocals") and v is not None}
+    options.setdefault("beat_vocals",False)
+    options.setdefault("environment","off")
     pads=req.get("pads",[])
     if req.get("source") or pads:
         progress("Listening to the phrase",.03)
@@ -88,6 +90,8 @@ def edit(p,ops):
         p=producer.expand(p,ops["form"])
     if ops.get("sounds"):
         p=dict(p,sounds=dict(p["sounds"],**ops["sounds"]))
+    if ops.get("scene") in E.ambience.SCENES:
+        p=E.ambience.change(p,scene=ops["scene"])
     if ops.get("voice") and ops["voice"]!=(p.get("vocal_hook") or {}).get("mode","off"):
         p=voices.change(p,ops["voice"])
     for k,v in ops.get("layers",{}).items():

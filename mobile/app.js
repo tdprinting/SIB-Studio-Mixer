@@ -45,7 +45,7 @@ async function keepAwake(){
 document.addEventListener('visibilitychange',keepAwake)
 function work(state){
  busy=state
- for(const b of all('#voiceControl button,#save,#share'))b.disabled=state
+ for(const b of all('#voiceControl button,#voiceControl select,#save,#share'))b.disabled=state
  refreshMini();$('#status').hidden=!state;$('#generate').disabled=state
  if(state)keepAwake()
  else if(wake){wake.release().catch(()=>{});wake=null}
@@ -99,7 +99,7 @@ function metadata(){
 function preset(i){
  $('#preset').value=i
  const p=i===''?{}:C.presets[+i]
- for(const [id,init] of Object.entries({idea:'',bpm:'',mood:'',style:'',length:'auto_song',humanize:26,glide:-1,drive:-1,swing:-1,energy:100,root:'',scale:'',seed:'',flow:'auto',density:'balanced',environment:'auto',progression:'auto',chord_rhythm:'auto',direction:'',palette:'session',fills:'auto',bass:'auto',voice:'',lead:'',kit:'',harmony:'',low:'',reply:''})){
+ for(const [id,init] of Object.entries({idea:'',bpm:'',mood:'',style:'',length:'auto_song',humanize:26,glide:-1,drive:-1,swing:-1,energy:100,root:'',scale:'',seed:'',flow:'auto',density:'balanced',environment:'rain',progression:'auto',chord_rhythm:'auto',direction:'',palette:'session',fills:'auto',bass:'auto',voice:'',lead:'',kit:'',harmony:'',low:'',reply:''})){
   const control=$('#'+id)
   control.value=p[id]??init
   if(control.type==='range')control.oninput()
@@ -155,7 +155,9 @@ async function init(){
  $('#compose').oninput=metadata
  preset('0')
  $('#generate').disabled=false
- $('#voice').disabled=!vocals.checked
+ for(const q of ['#environment option[value=auto]','#environment option[value=off]','#voice option[value=off]'])$(q)?.remove()
+ $('#layers').append($('#voice').parentElement,$('#environment').parentElement)
+ resetLayers()
  show('make')
 }
 init().catch(error)
@@ -168,20 +170,28 @@ function values(){
  for(const [k,s] of Object.entries({kit:'drums',lead:'melody',harmony:'chords',low:'bass',reply:'counter'}))if(val(k))sounds[s]=val(k)
  if(Object.keys(sounds).length)options.sounds=sounds
  const edit={}
- for(const k of ['bass','fills','voice'])if(val(k)&&val(k)!=='auto')edit[k]=val(k)
- if(!vocals.checked)edit.beatVocals=false
+ for(const k of ['bass','fills'])if(val(k)&&val(k)!=='auto')edit[k]=val(k)
+ options.beat_vocals=vocals.checked
+ options.environment=atmosphere.checked?val('environment')||'rain':'off'
+ if(vocals.checked&&val('voice'))edit.voice=val('voice')
  return {options,edit}
 }
-const vocals=$('#beatVocals')
-try{vocals.checked=localStorage.getItem('sib-beat-vocals')!=='off'}catch{}
-vocals.onchange=()=>{
- try{localStorage.setItem('sib-beat-vocals',vocals.checked?'auto':'off')}catch{}
- $('#voice').disabled=!vocals.checked
+const vocals=$('#beatVocals'),atmosphere=$('#atmosphere')
+function showLayers(){
+ $('#layers').hidden=!vocals.checked&&!atmosphere.checked
+ $('#voice').parentElement.hidden=!vocals.checked
+ $('#environment').parentElement.hidden=!atmosphere.checked
 }
+function resetLayers(){
+ vocals.checked=atmosphere.checked=false
+ showLayers()
+}
+vocals.onchange=atmosphere.onchange=showLayers
 const submit=guard(async()=>{
  if(rec?.state==='recording')return toast('Stop the recording first.')
  const audio=clip?await mono(clip):{}
  const data=await request({action:'compose',...values(),...audio,source:clip?val('source'):null,pads,takes:$('#takes').checked,part:'Hook'})
+ resetLayers()
  attachWriting(takeTitle(data.takes[0].plan),data.takes[0].plan.bpm)
  history=[];playResult(data,0,'Hook')
 })
@@ -218,14 +228,14 @@ function playResult(data,index,part,group){
 const rerender=guard(async(ops,part,index=session.index,edited=false)=>{
  const prev=session,plan=prev.takes[index].plan
  const position=player.currentTime,paused=player.paused
- const switching=Object.hasOwn(ops,'beatVocals')
+ const switching=Object.hasOwn(ops,'beatVocals')||ops.scene
  const data=await request({action:'render',plan,part,edit:ops})
  if(edited){history.push({index,plan,part:prev.part});if(history.length>10)history.shift()}
  playResult(data,index,part,prev.takes)
  if(switching){
   if(paused)player.pause()
   if(position)player.currentTime=position
-  toast(ops.beatVocals?'Beat vocals on':'Beat vocals off')
+  toast(ops.scene?'Atmospheric FX · '+C.ambience[ops.scene]:ops.beatVocals?'Beat vocals on':'Beat vocals off')
  }
 })
 const undo=guard(async()=>{

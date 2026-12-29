@@ -19,7 +19,8 @@ CREDIT = ("VocalSet (Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pard
 def vocal_parts(plan):
     """Only independent voice buses can be muted without rewriting the song."""
     return {key for key in ("melody", "chords", "counter", "bass")
-            if plan.get("sounds", {}).get(key) in (VOICE, "synth:choir", "sf:0:52", "sf:0:53", "sf:0:54")}
+            if plan.get("sounds", {}).get(key) in (VOICE, "synth:choir", "sf:0:52", "sf:0:53", "sf:0:54",
+                                                  "sf:0:91", "dexed:29")}
 
 
 def vocal_mixer(plan, enabled):

@@ -642,6 +642,12 @@ class BeatMakerPanel(QScrollArea):
             g.addWidget(w, i // 2, i % 2)
         g.setColumnStretch(0, 1)
         g.setColumnStretch(1, 1)
+        self.include_voice = QCheckBox("Beat vocals")
+        self.include_voice.setToolTip("Add a generated singer to this beat.")
+        self.include_atmosphere = QCheckBox("Atmospheric FX")
+        self.include_atmosphere.setToolTip("Add background ambience. Choose the scene in advanced settings.")
+        g.addWidget(self.include_voice, 4, 0)
+        g.addWidget(self.include_atmosphere, 4, 1)
         cl.addLayout(g)
 
         # Collapsible Producer Controls
@@ -730,7 +736,11 @@ class BeatMakerPanel(QScrollArea):
             box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.density_combo.setCurrentIndex(self.density_combo.findData("balanced"))
         self.density_combo.setToolTip("Spacious leaves more room for vocals. Full keeps more fills. Original uses the earlier mix.")
-        self.environment_combo.setToolTip("Auto follows your idea and occasionally adds a subtle environment to a song. Change it later in Sounds.")
+        for key in ("auto", "off"):
+            self.environment_combo.removeItem(self.environment_combo.findData(key))
+        self.environment_combo.setEnabled(False)
+        self.include_atmosphere.toggled.connect(self.environment_combo.setEnabled)
+        self.environment_combo.setToolTip("Enable Atmospheric FX to choose a background scene.")
         ag.addWidget(QLabel("Density"), 4, 0)
         ag.addWidget(self.density_combo, 4, 1)
         ag.addWidget(QLabel("Ambience"), 4, 2)
@@ -2048,7 +2058,8 @@ class BeatMakerPanel(QScrollArea):
             chord_rhythm=self.rhythm_combo.currentData(),
             density=self.density_combo.currentData(),
             flow=self.flow_combo.currentData(),
-            environment=self.environment_combo.currentData(),
+            beat_vocals=self.include_voice.isChecked(),
+            environment=self.environment_combo.currentData() if self.include_atmosphere.isChecked() else "off",
             energy=None if self.energy_slider.value() == 100 else self.energy_slider.value() / 100.0,
             swing=None if sw_val < 0 else sw_val / 100.0,
             bass_drive=None if dr_val < 0 else dr_val / 100.0,
@@ -2562,7 +2573,14 @@ class BeatMakerPanel(QScrollArea):
                 plan = choices[index] if choices else dict(plan, mixer=mixer)
             bundle = self._render_session(plan, task, mutes)
             return gen, plan, bundle, choices, index
-        run_task(job, self._show, self._err, lambda t, f: self._progress(t, f))
+
+        def generated(result):
+            if result[0] == self._render_gen and not selection:
+                self.include_voice.setChecked(False)
+                self.include_atmosphere.setChecked(False)
+            self._show(result)
+
+        run_task(job, generated, self._err, lambda t, f: self._progress(t, f))
 
     def _render_session(self, plan, task, mutes, *, previous=None, parts=None, reuse=None, arranged=None,
                         switching_take=False):

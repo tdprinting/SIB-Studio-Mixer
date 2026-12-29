@@ -28,8 +28,10 @@
 <div class="row apart"><label for="idea" class="heading">Your idea</label><div class="row"><button type="button" id="addAudio" class="text" data-icon="mic">Add audio</button><button type="button" id="blank" class="text">Clear</button></div></div>
 <textarea id="idea" rows="3" placeholder="Describe the instruments, groove and mood…"></textarea>
 <div class="fields" id="primary"></div>
-<div class="row apart choices"><label class="vocalSwitch"><input id="beatVocals" type="checkbox" role="switch" checked><span>Beat vocals</span></label><label class="switch"><input type="checkbox" id="takes"> Offer 3 takes</label></div>
+<div class="row apart choices"><label class="vocalSwitch"><input id="beatVocals" type="checkbox" role="switch"><span>Beat vocals</span></label><label class="vocalSwitch"><input id="atmosphere" type="checkbox" role="switch"><span>Atmospheric FX</span></label></div>
+<div class="fields" id="layers" hidden></div>
 <button type="submit" class="main" id="generate" data-icon="spark" disabled>Generate beat</button>
+<label class="switch"><input type="checkbox" id="takes"> Offer 3 takes</label>
 <p class="hint">Start with four bars. Render the full song in Session.</p>
 
 <details id="capture"><summary data-icon="mic">Start with your audio</summary>
