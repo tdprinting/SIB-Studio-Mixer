@@ -1209,8 +1209,14 @@ class AudioEngine:
         loop = self.active_loop
         if loop is not None and self.rec_start >= loop[1]:
             self.rec_start = loop[0]
-        pre = int(preroll) if preroll is not None else \
-            int(count_in_bars * self.beats_per_bar * 60.0 / max(self.bpm, 1) * self.sr)
+        pre = int(preroll) if preroll is not None else 0
+        if preroll is None and count_in_bars:
+            # Round both endpoints on the click grid. A separately rounded
+            # duration can start one frame late. Keep any off-grid offset.
+            spb = self.sr * 60.0 / max(self.bpm, 1)
+            beat = round((self.rec_start - self.beat_offset) / spb)
+            first = beat - count_in_bars * self.beats_per_bar
+            pre = round(beat * spb + self.beat_offset) - round(first * spb + self.beat_offset)
         self.pos = self.rec_start - pre
         self._reset_transport()
         self._counting_in = pre > 0
@@ -1355,7 +1361,8 @@ class AudioEngine:
             n = min(frames, len(arr) - i)
             out[:n] += arr[i:i + n, None]
             self._click_play = (arr, i + n) if i + n < len(arr) else None
-        k0 = int(np.ceil((p0 - self.beat_offset) / spb))
+        # The preceding fractional beat can round onto this block's first frame.
+        k0 = int(np.floor((p0 - self.beat_offset) / spb))
         while True:
             bp = int(round(k0 * spb + self.beat_offset))
             if bp >= p0 + frames:

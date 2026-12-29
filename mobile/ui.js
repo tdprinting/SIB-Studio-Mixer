@@ -2,10 +2,17 @@ export const $=s=>document.querySelector(s)
 export const all=s=>[...document.querySelectorAll(s)]
 export const el=(tag,text,cls='')=>Object.assign(document.createElement(tag),{textContent:text||'',className:cls})
 export const btn=(s,fn,cls='')=>Object.assign(el('button',s,cls),{onclick:fn,type:'button'})
-export function select(id,values,initial){
+export function select(id,values,initial,groups){
  const element=el('select')
  element.id=id
- for(const [key,value] of Object.entries(values))element.add(new Option(value,key))
+ const grouped=new Set(Object.values(groups||{}).flat())
+ for(const [key,value] of Object.entries(values))if(!grouped.has(key))element.add(new Option(value,key))
+ for(const [name,keys] of Object.entries(groups||{})){
+  const group=el('optgroup')
+  group.label=name
+  for(const k of keys)if(values[k])group.append(new Option(values[k],k))
+  if(group.children.length)element.append(group)
+ }
  if(initial!==undefined)element.value=initial
  return element
 }

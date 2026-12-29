@@ -8,7 +8,7 @@ import re
 import numpy as np
 import soundfile as sf
 from scipy import signal
-from . import granular, rap, resampled_chords, sends, shimmer, tape_chops, texture
+from . import echo_pocket, granular, rap, resampled_chords, sends, shimmer, tape_chops, texture
 
 NAMES = {"off":"No extra effect", "tape":"Tape drift", "dub":"Dub echo",
          "rotate":"Rotary speaker", "reverse":"Reverse pickup",
@@ -310,7 +310,7 @@ def _pulses(a,step,effect,origin=0):
     return out
 
 
-def _answer(a,sr,step,config,first_bar=0):
+def _answer(a,sr,step,config,first_bar=0, *, clock=None):
     # Process one gesture at a time. Read only dry input, never the previous echo.
     out=a.copy()
     mode, phase = config["mode"],config["phase"]
@@ -319,11 +319,19 @@ def _answer(a,sr,step,config,first_bar=0):
         s,e=round(16*bar*step),min(len(a),round(16*(bar+1)*step))
         if e<=s or (first_bar+bar+phase)%4==3:
             continue
-        src=a[s:e]
-        peak=np.max(np.abs(src),axis=1)
-        if peak.max()<.0001:
-            continue
-        pos=s+int(np.argmax(peak>peak.max()*.18))
+        if clock is not None:
+            take = clock.capture(bar, len(a))
+            if take is None:
+                continue
+            note, pos, e = take
+            if e-pos < 16 or np.max(np.abs(a[pos:e])) < .0001:
+                continue
+        else:
+            src=a[s:e]
+            peak=np.max(np.abs(src),axis=1)
+            if peak.max()<.0001:
+                continue
+            pos=s+int(np.argmax(peak>peak.max()*.18))
         if mode=="reverse":
             # Swell from the first attack into the *same* attack.
             n=min(pos,e-pos,round(step*(3+phase%4)))
@@ -355,11 +363,17 @@ def _answer(a,sr,step,config,first_bar=0):
             delay=config["period"]
             sends=[(delay,.44),(delay*2,.26),(delay*3,.13)]
         for j,(offset,level) in enumerate(sends):
-            dst=pos+round(offset*step)
+            dst=clock.frame(note+offset) if clock is not None else pos+round(offset*step)
             size=min(len(a)-dst,len(tap))
             if size>0:
                 pan=np.array([1,.37] if (first_bar+bar+j+phase)%2 else [.37,1],np.float32)
-                out[dst:dst+size]+=tap[:size,::-1]*(pan*depth*level)
+                wet = tap[:size,::-1]*(pan*depth*level)
+                if clock is not None:
+                    if mode == "dub":
+                        # The first answer leads; later repeats sit behind the next line.
+                        wet *= (.78, .62, .52)[j]
+                    clock.protect(wet, dst)
+                out[dst:dst+size] += wet
     return out
 
 
@@ -523,4 +537,7 @@ def _print(a, sr, plan, mode, fx, score):
         return out
     if mode in ("rotate","gate"):
         return _pulses(a,step,fx,origin)
-    return _answer(a,sr,step,fx,offset//16)
+    clock = None
+    if mode in ("dub", "octave") and echo_pocket.enabled(plan) and score is not None and "melody" in score:
+        clock = echo_pocket.LeadClock(plan, sr, score)
+    return _answer(a,sr,step,fx,offset//16,clock=clock)

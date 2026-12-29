@@ -25,7 +25,7 @@ def atmosphere(text):
     """A requested mood can narrow the automatic player and tempo choices."""
     if not re.search(r"\b(?:trap|rap|hip[ -]?hop)\b", text or "", re.I):
         return None
-    if re.search(r"\b(?:psychedelic|hazy|spacey|spaced[ -]out|trippy)\b", text, re.I):
+    if re.search(r"\b(?:psychedelic|hazy|spacey|spaced[ -]out|trippy|atmospheric (?:melodic )?trap)\b", text, re.I):
         return "late"
     # Keep the description attached to the genre. A dark piano in a
     # boom-bap beat or a roomy reverb on a snare shouldn't set its tempo.
@@ -34,6 +34,16 @@ def atmosphere(text):
                  r"(?:[ ,]+(?:and |& )?(?:slow|smooth|melodic|dark|ambient|spacious|wavy|dreamy|modern)){0,2}"
                  r" (?:rap|hip[ -]?hop)|(?:ambient|spacious) trap)\b", text, re.I):
         return "float"
+
+
+def scene(text, direction):
+    """Separate the placement of the players from the drummer's requested flow."""
+    if direction:
+        return {"night": "close", "haze": "space"}.get(direction)
+    if re.search(r"\b(?:intimate|nocturnal|late[ -]night|after[ -]hours)\b", text or "", re.I):
+        return "close"
+    if atmosphere(text) == "late" or re.search(r"\b(?:atmospheric|spacious|ambient|dreamy)\b", text or "", re.I):
+        return "space"
 
 
 def reference_lane(text):
@@ -144,6 +154,7 @@ _TRIOS = {
 
 
 def band(rap, mood=None, *, hybrid=False):
+    mood = {"close": "float", "space": "late"}.get(rap.get("scene"), mood)
     choices = _TRIOS[rap["lane"]]
     if rap["lane"] == "orbit" and mood == "float":
         choices = (("clean", "stage73", "grand"), ("grand", "nylon", "strings"),
@@ -152,7 +163,8 @@ def band(rap, mood=None, *, hybrid=False):
         if hybrid:
             choices += (("synth:tapekeys", "clean", "grand"), ("nylon", "synth:drift", "vibes"),
                         ("clean", "stage73", "synth:silk"),
-                        ("felt", "synth:halo", "clean"), ("nylon", "felt", "synth:velvet"))
+                        ("felt", "synth:halo", "clean"), ("nylon", "felt", "synth:velvet"),
+                        ("jazzgtr", "felt", "synth:vapor"), ("synth:alloy", "stage73", "nylon"))
     elif rap["lane"] == "orbit" and mood == "late":
         choices = (("dantranh", "strings", "vibes"), ("harp", "cello", "glass"),
                    ("glass", "fmkeys", "clean"), ("flute", "strings", "pizz"),
@@ -160,7 +172,9 @@ def band(rap, mood=None, *, hybrid=False):
         if hybrid:
             choices += (("synth:prism", "cello", "glass"), ("flute", "synth:drift", "harp"),
                         ("synth:silk", "nylon", "glass"),
-                        ("synth:prism", "synth:velvet", "cello"), ("glass", "synth:halo", "felt"))
+                        ("synth:prism", "synth:velvet", "cello"), ("glass", "synth:halo", "felt"),
+                        ("synth:alloy", "synth:drift", "flute"), ("synth:vapor", "synth:halo", "glass"),
+                        ("synth:vapor", "nylon", "synth:alloy"), ("synth:alloy", "strings", "cello"))
     trio = random.Random(rap["seed"] ^ 0xB49A).choice(choices)
     return {part: key if ":" in key else "live:" + key
             for part, key in zip(("melody", "chords", "counter"), trio)}
@@ -257,12 +271,16 @@ def _hook_meter(lane, kick, response, rng):
     return start, answer, closing
 
 
-def _sentence(lane, pcs, source, rng, scale, kick, response, meter=None):
+def _sentence(lane, pcs, source, rng, scale, kick, response, meter=None, scene=None):
     """Two-bar idea, restatement, a higher development and a return home."""
     call, answer, close = meter or _hook_meter(lane, kick, response, rng)
     tones = [m for m in range(128) if m%12 in scale]
     first = source[0][0]
     home = phrases.nearest(66+(first-66)%10, pcs[0], 64, 75)
+    if scene == "close":
+        home = phrases.nearest(63+(first-63)%6, pcs[0], 61, 70)
+    elif scene == "space":
+        home = phrases.nearest(69+(first-69)%6, pcs[0], 67, 75)
     up = next((1 if n>first else -1 for n in source[0] if n!=first), 1)
     if home>=74:
         up = -1
@@ -337,7 +355,9 @@ def hook(rap, notes, chords, bars, scale=(), *, develop=False):
         meter = None
         if develop and lane == "orbit" and key in ("late", "float", "swing"):
             meter = flow.instrument_rhythm(key, kick, response, rap["seed"])
-        return _sentence(lane, pcs, source, rng, set(scale), kick, response, meter)
+        # A swing call already has its own register and double attack.
+        placement = rap.get("scene") if key in ("float", "late") else None
+        return _sentence(lane, pcs, source, rng, set(scale), kick, response, meter, placement)
     if rap.get("version")==2 and lane=="orbit":
         return _orbit_hook(pcs,source,rng,set(scale))
 
@@ -451,6 +471,26 @@ def accompany(plan, bar, degree, keys):
             hits.append((10 + phase % 2, 1.68, high, 74))
         if not verse and i % 4 == 2:
             hits.append((14, 1.25, voices[:1], 80))
+    elif rap.get("scene") == "close" and not breakdown:
+        # Let go of the lower shell, then answer the lead with the right
+        # hand. A verse has whole bars without the second stroke.
+        at = (7, 10, 6, 11)[turn]
+        answer = not verse and i % 2 == 0 or second and i % 4 == 1
+        hits = [(0, at-.85 if answer else (6.3, 9.4, 5.8, 11.3)[turn],
+                 main if not verse or not i % 2 else main[:1], 76 if verse else 84)]
+        if answer:
+            hits.append((at, 2.6 if turn % 2 else 3.7, high, 64))
+    elif (rap.get("scene") == "space" and not breakdown and not plan.get("vocal_hook")
+          and not (verse and len(main) <= 2)):
+        # A sustained middle note comes into focus first. Delayed upper
+        # voices fade away before the kick starts the next line.
+        delay = (3, 6, 4, 7)[turn]
+        held = main[len(main)//2]
+        others = [k for k in main if k != held]
+        hits = [(0, 11.6 if i % 2 else 14.2, [held], 72)]
+        if others and (not verse or not i % 2 or second):
+            start = 0 if not i % 4 and not verse else delay
+            hits.append((start, (11.8 if i % 2 else 13.4)-start, others, 64 if start else 70))
     elif lane == "orbit":
         if steady(plan) and plan["sounds"]["chords"]=="live:stage73":
             # A sustained two-hand shell with a quiet right-hand answer.

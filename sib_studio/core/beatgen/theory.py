@@ -24,6 +24,7 @@ QUALITY_LABELS = {"auto": "Auto (by style)", "triad": "Triad", "7th": "7th", "9t
 # Named hit progressions for the Beat Maker progression picker (label, degrees)
 NAMED_PROGRESSIONS = {
     "auto": ("Auto (by mood)", None),
+    "explore": ("Explore changes · rap & R&B", None),
     "dark_trap": ("Dark Trap (i – VI – VII – v)", [0, 5, 6, 4]),
     "pain_melodic": ("Melodic / Pain (i – VI – III – VII)", [0, 5, 2, 6]),
     "sad_piano": ("Sad Piano (VI – IV – i – V)", [5, 3, 0, 4]),

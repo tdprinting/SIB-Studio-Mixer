@@ -107,7 +107,7 @@ def _clashes(score, length):
     return overlap*64/length
 
 
-def _ensemble_fit(score, verse=64, *, lead_in_verse=False, overlap=None, omit=()):
+def _ensemble_fit(score, verse=64, *, lead_in_verse=False, overlap=None, omit=(), lock=None):
     """Measure the played hook and the opening four bars of the verse."""
     if overlap is None:
         overlap = _clashes(score, verse)
@@ -116,8 +116,9 @@ def _ensemble_fit(score, verse=64, *, lead_in_verse=False, overlap=None, omit=()
     lead_time = sum(d for t,d,*_ in track if verse <= t < verse+64)
     foundation = {int(t//16) for t,*_ in score["chords"] if verse <= t < verse+64}
     kicks = {round(t) for t,voice,_ in score["drums"] if voice=="kick"}
-    bass = [round(t) for t,*_ in score["bass"]]
-    lock = sum(t in kicks for t in bass)/max(1,len(bass))
+    if lock is None:
+        bass = [round(t) for t,*_ in score["bass"]]
+        lock = sum(t in kicks for t in bass)/max(1,len(bass))
     # A melody-led instrumental benefits from a complete four-bar sentence.
     # A backing beat should leave the first line clear for the person recording.
     excess = abs(lead_time-34) if lead_in_verse else max(0., lead_time-23)
@@ -310,6 +311,43 @@ def _hook_fit(plan, melody, answers, width):
     return score
 
 
+def _pocket_fit(kicks, bass, width):
+    """One convincing low accent can carry a bar through several kicks.
+
+    Score a shared attack, an anticipation that reaches the kick, or a held
+    pedal underneath it. Passing notes need no matching drum. Count the
+    strongest offbeat per bar fully and give a second accent less weight.
+    """
+    bars = width // 16
+    anchors = {}
+    sync = [(0., 0.)] * bars
+    for t, velocity in kicks:
+        bar = int(t // 16)
+        weight = min(1., velocity / 100.)
+        if abs(t - 4*round(t / 4)) > .2:
+            first, second = sync[bar]
+            sync[bar] = max(first, weight), max(second, min(first, weight))
+        support = 0.
+        for u, duration, _, level, *_ in bass:
+            if u > t + .2:
+                break
+            if abs(t-u) <= .2:
+                fit = 1.
+            elif u + duration > t:
+                fit = .9 if t-u <= 1.1 else .7
+            else:
+                continue
+            support = max(support, fit * min(1., level / 90.))
+        anchors[bar] = max(anchors.get(bar, 0.), weight * support)
+    bounce = sum(first + .25*second for first, second in sync) / bars
+    return sum(anchors.values()) / max(1, len(anchors)), bounce
+
+
+def _written_pocket(plan):
+    design = plan.get("design") or {}
+    return engine.song_flow.mode(plan) or design.get("rap_pocket") or design.get("bass_pocket")
+
+
 def _foundation(plan, score, width):
     """Rank backing parts directly when both foreground players are absent."""
     bars = width//16
@@ -322,8 +360,12 @@ def _foundation(plan, score, width):
         return -10., 0., 0.
     cells = [tuple(sorted(t % 16 for t in attacks if t//16 == i)) for i in range(bars)]
     coverage = sum(n[1] for n in bass)/width
-    bounce = sum(t % 4 != 0 for t in attacks)/bars
-    lock = len(low & kick)/len(low) if low and kick else 0.
+    if kick and _written_pocket(plan):
+        lock, bounce = _pocket_fit([(t, v) for t, k, v in score["drums"] if k == "kick" and t < width],
+                                   bass, width)
+    else:
+        bounce = sum(t % 4 != 0 for t in attacks)/bars
+        lock = len(low & kick)/len(low) if low and kick else 0.
     # Reward an accent that comes back and a different two-bar answer.
     # A sustained chord bed can have a single attack per measure.
     pulse = sum(0 in cell for cell in cells)/bars
@@ -384,8 +426,12 @@ def _features(plan, *, preview=None):
     motion = sum(1 <= a <= 5 for a in jumps) / max(1, len(jumps))
     leaps = sum(a > 9 for a in jumps)
     distinct = len(set(pitches))
-    phrasing = (motion - repeated - .3 * leaps - .12 * abs(distinct - 6)
-                - .15 * abs(max(pitches) - min(pitches) - 10))
+    pocket = _written_pocket(plan)
+    # A sustained call and a busier swung reply can have different useful
+    # ranges. Don't push both toward exactly six notes spanning a minor 7th.
+    tolerance = 2 if pocket else 0
+    phrasing = (motion - repeated - .3 * leaps - .12 * max(0, abs(distinct - 6) - tolerance)
+                - .15 * max(0, abs(max(pitches) - min(pitches) - 10) - tolerance))
     # Reward a recognizable opening contour with a different answer. A pitch
     # change alone doesn't fix repeating the same cadence every other bar.
     lines = [[(s%16,m) for s,d,m,v in melody if s//16==i] for i in range(4)]
@@ -405,10 +451,16 @@ def _features(plan, *, preview=None):
     if plan.get("rhythm"):
         # Audition the written rhythm before rendering any sound. A useful
         # pocket has shared accents, space after the low notes and a reply.
+        kicks = [(s, level) for s, name, level in ev["drums"] if name == "kick" and s < window]
+        attacks = [s for s, _ in kicks]
+        bass = [note for note in ev["bass"] if note[0]<window]
+        lock = None
+        if pocket and kicks:
+            lock, sync = _pocket_fit(kicks, bass, window)
         if verse:
             carry = engine.songcraft.active(plan, "verse_lead") or engine.songcraft.active(plan, "verse_theme")
             groove += _ensemble_fit(ev, verse, lead_in_verse=carry,
-                                    overlap=_harmonic_cost(plan, ev, window), omit=omit)
+                                    overlap=_harmonic_cost(plan, ev, window), omit=omit, lock=lock)
         elif engine.interplay.supported(plan) or engine.songcraft.active(plan):
             groove -= .07 * _harmonic_cost(plan, ev, window)
         if engine.songcraft.active(plan):
@@ -416,14 +468,10 @@ def _features(plan, *, preview=None):
         if engine.balance.active(plan):
             penalty = .46 if plan["density"] == "open" or plan.get("take") == "Space" else .19
             groove -= penalty * _crowding(ev, window)
-        attacks = [s for s,v,_ in ev["drums"] if v=="kick" and s<window]
-        bass = [note for note in ev["bass"] if note[0]<window]
         no_kick = not attacks and ((plan.get("design") or {}).get("section_parts")
                                    or "kick" in (plan.get("design") or {}).get("omit_hits", ()))
         if "drums" in omit or no_kick:
             attacks = [n[0] for n in bass]
-        target = .36 if plan["style"]=="jersey" else .72 if plan["rhythm"]["sub"] else .79
-        unison = len(bass)/max(1,len(attacks))
         coverage = sum(n[1] for n in bass)/window
         cells = [tuple(round(t%16,2) for t in attacks if b*16<=t<(b+1)*16) for b in range(window//16)]
         if (plan.get("design") or {}).get("phrasing")==2:
@@ -436,11 +484,21 @@ def _features(plan, *, preview=None):
         return_hits = set(cells[0]).intersection(cells[2]) - {0}
         groove += .28*bool(return_hits)
         if "bass" not in omit:
-            if "drums" not in omit and not no_kick:
-                groove -= .9*abs(unison-target)
-            groove -= .65*abs(coverage-.56)
+            if pocket:
+                if lock is not None and "drums" not in omit:
+                    groove -= .65 * (1.-lock)
+                # The floating pedal intentionally rings through a response.
+                center = .76 if pocket == "float" and plan["rhythm"]["sub"] else .56
+                groove -= .65 * max(0., abs(coverage-center)-.1)
+            else:
+                if "drums" not in omit and not no_kick:
+                    target = .36 if plan["style"]=="jersey" else .72 if plan["rhythm"]["sub"] else .79
+                    groove -= .9*abs(len(bass)/max(1,len(attacks))-target)
+                groove -= .65*abs(coverage-.56)
         groove -= .5*(bool(attacks) and len(set(cells))==1 and plan["style"] not in ("latin_trap","jersey"))
-        bounce = sum(t%4!=0 for t in attacks)/len(cells) + .4*(1-coverage)
+        if lock is None:
+            sync = sum(t%4!=0 for t in attacks)/len(cells)
+        bounce = sync + .4*(1-coverage)
     else:
         bounce = sum(t%4!=0 for row in cells for t in row)/max(1,len(cells))
     count = sum(map(len,cells))/max(1,len(cells))
@@ -495,6 +553,18 @@ def _take(draft, label):
     return p
 
 
+def _best_take(scores, flows, used):
+    """Prefer a new flow only within the cost of repeating an opening chart."""
+    best = max(range(len(scores)), key=scores.__getitem__)
+    if flows[best] in used:
+        fresh = [i for i, flow in enumerate(flows) if flow not in used]
+        if fresh:
+            alternative = max(fresh, key=scores.__getitem__)
+            if scores[alternative] >= scores[best] - .8:
+                return alternative
+    return best
+
+
 def shortlist(*, seed=None, cancel=None, **options):
     """Return three editable variations with shared tempo, style and tonality."""
     rng = random.Random(seed)
@@ -513,6 +583,10 @@ def shortlist(*, seed=None, cancel=None, **options):
                 options["direction"] = p["direction"]
         drafts.append(p)
     brain = options.get("brain")
+    # A requested atmosphere is a small preference for the opening take,
+    # not a requirement to keep all three performances in the same flow.
+    preferred = (engine.rap.atmosphere(options.get("idea"))
+                 if options.get("flow") in (None, "auto") and not options.get("direction") else None)
     # Read history once. Saving happens only on successful playback preparation.
     recent = list(brain.recent_songs(p["style"])) if brain and hasattr(brain, "recent_songs") else []
     chosen = []
@@ -553,12 +627,15 @@ def shortlist(*, seed=None, cancel=None, **options):
                             and any(p["progression"][:4] == q["progression"][:4] for q in chosen))
             same_kit = (engine.songcraft.active(p) and "drums" not in omit and "drums" not in (options.get("sounds") or {})
                         and any(p["sounds"]["drums"] == q["sounds"]["drums"] for q in chosen))
-            return (rank(*features) - variation.familiarity(signature, recent)
+            fit = .35 if label == "Hook" and preferred and engine.song_flow.mode(p) == preferred else 0.
+            return (rank(*features) + fit - variation.familiarity(signature, recent)
                     - .77*same_pair - .47*same_lead - .58*bool(repeated) - .8*same_opening - .37*same_kit)
         candidates = [_take(draft, label) for draft in drafts]
         used_flows = {engine.song_flow.mode(q) for q in chosen}
-        fresh = [i for i, q in enumerate(candidates) if engine.song_flow.mode(q) not in used_flows]
-        idx = max(fresh or range(len(candidates)), key=lambda i: score(candidates[i]))
+        # Score each performed candidate once. A lone alternate can have a
+        # poor answer, masked hook or a near-duplicate in recent history.
+        idx = _best_take([score(q) for q in candidates],
+                         [engine.song_flow.mode(q) for q in candidates], used_flows)
         p = candidates[idx]
         if seed is not None:
             # A draft seed only identifies the underlying performance. Repeating

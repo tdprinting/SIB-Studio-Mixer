@@ -283,6 +283,40 @@ def _pulse(bar, hats, kit, sung, double):
     return out
 
 
+def _turnaround(plan, bar, hats, kit, sung, kicks):
+    """Resolve a written hat triplet without moving the backbeat or splitting hands."""
+    for t, name, _ in hats:
+        start = 2*int(t//2)
+        if name != "hat" or abs(t-start-2/3) > .001 or start+2 > bar.cut:
+            continue
+        group = [h for h in kit if start-.15 <= h[0] < start+1.85
+                 and h[1] in balance.CYMBALS+balance.BACK]
+        if len(group) not in (2, 3) or any(
+                voice != "hat" or abs(s-start-j*2/3) > .001
+                for j, (s, voice, _) in enumerate(group, 3-len(group))):
+            continue
+        if any(a < start+2 and b > start for a,b in sung):
+            continue
+        # The pocket can leave just the last two thirds. Swing would then
+        # push both toward the snare. Keep the rest and play one soft pickup
+        # on the drummer's sixteenth, which will receive swing exactly once.
+        if len(group) == 2:
+            figure = [(start+1, "hat", round((group[0][2]+group[1][2])/2))]
+        else:
+            # Give the two four-bar endings different lengths. Leave the
+            # full roll on one pass, and let the last eighth breathe on the
+            # other. An intervening kick also calls for straight sixteenths.
+            side = (plan["rhythm"]["seed"]//13 + bar.visit + flow.slot(bar)//4) % 2
+            ending = start == 14 and (bar.i % 4 == 3 or bar.last)
+            if start+1 not in kicks and (not ending or side or bar.final_hook):
+                continue
+            figure = group[:1]
+            if start+1 in kicks or flow.mode(plan) not in ("float", "late") or plan.get("take") == "Bounce":
+                figure.append((start+1, "hat", max(1, round(group[0][2]*.62))))
+        return [h for h in hats if h not in group]+figure
+    return hats
+
+
 def _reply(plan, mode, bar, hats, kit, sung, *, pickup=False, width=2):
     """An eighth-note gesture with a repeat, an answer and a phrase ending."""
     if (bar.role not in ("Loop", "Loop A", "Loop B", "Hook", "Verse")
@@ -295,13 +329,17 @@ def _reply(plan, mode, bar, hats, kit, sung, *, pickup=False, width=2):
     seed = plan["rhythm"]["seed"]
     slot = flow.slot(bar)
     bounce = plan.get("take") == "Bounce"
+    phrased = (auto and (plan.get("design") or {}).get("hat_phrases") == 1
+               and plan["style"] in ("trap", "melodic_trap", "rnb"))
+    kicks = {round(t) for t, name, _ in kit if name == "kick"}
     if auto:
         from . import production_mix
         if (not production_mix.active(plan) or plan["density"] != "balanced"
                 or plan.get("take") == "Space" or plan["energy"] < .8
-                or plan["rhythm"]["fills"] != "auto" or verse and bar.i < 4
-                or any(abs(t-round(t)) > .15 for t, _, _ in hats)):
+                or plan["rhythm"]["fills"] != "auto" or verse and bar.i < 4):
             return hats
+        if any(abs(t-round(t)) > .15 for t, _, _ in hats):
+            return _turnaround(plan, bar, hats, kit, sung, kicks) if phrased else hats
         # Leave the first call intact. A short answer returns four bars
         # later, moving to the other side of the snare on a later visit.
         answer = 1+(seed//11)%2
@@ -314,13 +352,18 @@ def _reply(plan, mode, bar, hats, kit, sung, *, pickup=False, width=2):
 
     # Give the roll an empty eighth to itself. Stay inside the drummer's
     # entrance and the written cutoff, including half-bar dropouts.
-    kicks = {round(t) for t, name, _ in kit if name == "kick"}
     early = (2, 6)[seed % 2]
     late = (10, 14)[(seed//3) % 2]
     before = (bar.visit + bar.phrase + seed//7 + int(bar.role == "Loop B")) % 2
     order = [early, late, 8-early, 24-late] if before else [late, early, 24-late, 8-early]
     if bar.last and bar.cut == 16:
         order = [14, 10, 6, 2]
+    elif phrased:
+        # Lead into the actual clap, then answer it on the next pass.
+        # Use the hand score so this follows both half and double time.
+        back = {round(t) for t, voice, _ in kit if voice in balance.BACK
+                and abs(t-round(t)) < .16 and round(t) in (4, 8, 12)}
+        order.sort(key=lambda t: (t+(2 if before else -2) not in back, t not in kicks))
     elif auto:
         order.sort(key=lambda t: t not in kicks and t+1 not in kicks)
     else:
@@ -360,6 +403,10 @@ def _reply(plan, mode, bar, hats, kit, sung, *, pickup=False, width=2):
         # pair below 30 ms. A straight triplet stays distinct.
         if count == 4 and (.5-.5*plan["swing"])*15/plan["bpm"] < .030:
             count = 3
+        # Don't put the last straight third a few milliseconds either
+        # side of a swung kick. Let the same foot and hand land together.
+        if phrased and count == 3 and start+1 in kicks:
+            count = 2
         if width == 1:
             # A single swung cell is useful at slow duet tempos. Keep a
             # clear gap to a following snare, and never cross a cut.
@@ -373,6 +420,9 @@ def _reply(plan, mode, bar, hats, kit, sung, *, pickup=False, width=2):
                    3: ((1., .58, .76), (.72, .57, 1.)),
                    4: ((1., .54, .76, .52), (.7, .53, .79, 1.))}
         accents = figures[count][(seed//13+bar.visit+slot//4+int(bar.last)) % 2]
+        if phrased and any(name in balance.BACK and abs(t-end) < .16 for t,name,_ in kit):
+            # A decrescendo gives the next snare the strongest attack.
+            accents = {2: (1., .58), 3: (1., .74, .5), 4: (1., .8, .64, .48)}[count]
         roll = [(round(start+width*j/count, 4), "hat", round(strength*v)) for j,v in enumerate(accents)]
         return [h for h in hats if h not in hit]+roll
     return hats

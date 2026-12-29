@@ -16,7 +16,7 @@ import numpy as np
 from scipy import signal
 import soundfile as sf
 
-from . import recorded_tone, synth_palette
+from . import kit_attack, recorded_tone, studio_players, synth_palette
 
 BANK = Path(__file__).resolve().parents[2] / "data" / "session-v1.zip"
 PLAYERS = BANK.with_name("session-players.zip")
@@ -60,6 +60,7 @@ INSTRUMENTS = {
     "bass": ("Fingered electric bass", 33, .089, "round"),
     "softbass": ("Soft double bass", 32, .10, "round"),
     "upright": ("Plucked double bass", 32, .14, "finger"),
+    **studio_players.INSTRUMENTS,
 }
 BASSES = ("bass", "upright", "softbass")
 # These are playable presets. INSTRUMENTS is the list of actual sample
@@ -172,6 +173,7 @@ EXTRA_PLAYERS = {
 }
 
 ROLE = {
+    **{key: key for key in studio_players.INSTRUMENTS},
     "pedalsteel": "pedalsteel",
     "felt": "felt",
     "voxair": "voxair",
@@ -192,6 +194,8 @@ SYNTH_ROLES = {**{name: name for name in synth_palette.PATCHES},
                 "synth": "lead", "choir": "choir", "whine": "whine", "cowbell": "cowbell"}
 SOLOISTS = frozenset(("sax", "flute", "trumpet", "clarinet", "ocarina", "solo", "harmonica", "brass",
                       "pedalsteel"))
+KEYBOARDS = frozenset(("piano", "grand", "upright_piano", "rhodes", "stage73", "fmkeys", "tapekeys",
+                       "felt", "organ", "pianet", "cp80", "wurli", "drawbar"))
 
 
 def arrange_roles(roles, *, vocal=False, solo=False):
@@ -240,7 +244,10 @@ def assign_parts(roles, jobs, pinned, omit=()):
 
 @lru_cache(maxsize=1)
 def _zones():
-    return _load_zones(BANK)
+    zones = _load_zones(BANK)
+    if zones:
+        zones.update(_load_zones(studio_players.BANK))
+    return zones
 
 
 def _load_zones(path):
@@ -330,6 +337,8 @@ def read_banks():
 
 def _sample_bytes(file):
     path = PLAYERS if file.startswith("players/") else BANK
+    if file.startswith("studio/"):
+        path = studio_players.BANK
     scope = _open_banks.get()
     if scope is None:
         # A one-shot audition has no owning render.
@@ -439,30 +448,43 @@ def clap_group(center, sr, rr, cache, *, snare=False):
     return out
 
 
+def kit_setup(plan):
+    """Pass the saved tuning and optional mic preparation to pads and song renders."""
+    design = plan.get("design") or {}
+    tuning = design.get("kit_setup")
+    if (design.get("kit_attack") == 1 and plan.get("palette") == "session"
+            and plan["sounds"]["drums"].removeprefix("kit:") in KITS):
+        return kit_attack.Setup(tuple(tuning or ()), bool((plan.get("treatment") or {}).get("enabled")))
+    return tuning
+
+
 def hit(style, voice, velocity, sr, counts, cache, setup=None, *, country_feel=None, inside_kick=False,
         handclap=False):
     file = kit_file(style, voice, velocity, counts, country_feel=country_feel, inside_kick=inside_kick,
                     handclap=handclap)
     if file is None:
         return None
-    key = voice, file
+    prepared = isinstance(setup, kit_attack.Setup)
+    key = (voice, file, setup) if prepared else (voice, file)
     if key not in cache:
         kit = KITS[style]
+        tuning = setup.tuning if prepared else setup
         slot = {"kick": 0, "snare": 1, "hat": 2, "openhat": 2}.get(voice)
         shift = kit.tuning[slot] if slot is not None else 0
-        if setup and slot is not None:
-            shift += setup[slot]
+        if tuning and slot is not None:
+            shift += tuning[slot]
         if voice == "logdrum":
             shift = -9
         x = _wave(file, shift, sr)[:, 0]
         decay = kit.decay * {"hat": .68, "openhat": 2.1, "kick": .82, "crash": 6., "ride": 5.,
                              "htom": 1.6, "ltom": 2., "deadpluck": .58, "cabasa": .84}.get(voice, 1.)
-        if setup and slot is not None:
-            decay *= setup[3]
+        if tuning and slot is not None:
+            decay *= tuning[3]
         env = np.exp(-np.maximum(0, np.arange(len(x), dtype=np.float32) / sr - .032) / decay)
         gain = {"kick": 1.28, "hat": .57, "openhat": .51, "clap": .82, "shaker": .63,
                 "rim": .76, "perc": .78, "crash": .62}.get(voice, 1.)
-        cache[key] = np.tanh(x * env * gain * 1.35).astype(np.float32)
+        shot = np.tanh(x * env * gain * 1.35).astype(np.float32)
+        cache[key] = kit_attack.prepare(file, shot, sr, setup.damped) if prepared else shot
     return cache[key]
 
 
@@ -547,6 +569,8 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
         name = "grand"
     index = _players() if expressive else _zones()
     if name not in index:
+        name = studio_players.FALLBACK.get(name, name)
+    if name not in index:
         # A user with an older bank can still open a newer project.
         name = {"banjo": "stickgtr", "steelgtr": "guitar", "stage73": "fmkeys",
                 "twang": "clean", "voxair": "flute"}.get(name, name)
@@ -586,7 +610,10 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             # The low end of the section has a slow swell. Use the same
             # pitched short bow as the notes above it for quick answers.
             group = "strings_short"
-        root = min(index[group], key=lambda k: (abs(k - note), k))
+        if name in studio_players.INSTRUMENTS:
+            root, file = studio_players.take(name, note, velocity, counts, index)
+        else:
+            root = min(index[group], key=lambda k: (abs(k - note), k))
         if expressive and name in ("grand", "piano"):
             # Alternate a close recorded key on repeated hammer strokes.
             # Avoid stretching it more than a whole tone in either direction.
@@ -596,8 +623,9 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
                 if neighbor:
                     root = min(neighbor, key=lambda k: (abs(k - note), k))
             counts[strike] = counts.get(strike, 0) + 1
-        threshold = {"fmkeys": 108, "solo": 99, "clavi": 99, "stage73": 96, "twang": 88}.get(name, 86)
-        file = _stroke(group, root, not felt and velocity >= threshold, counts, index)
+        if name not in studio_players.INSTRUMENTS:
+            threshold = {"fmkeys": 108, "solo": 99, "clavi": 99, "stage73": 96, "twang": 88}.get(name, 86)
+            file = _stroke(group, root, not felt and velocity >= threshold, counts, index)
         if i < first or i in skip:
             continue
         shift = int(np.clip(note - root, -48, 48))
@@ -611,7 +639,9 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             trim, gain, support = preparation[key]
             wave = wave[trim:]
         gate = max(1, int(duration * sr))
-        if (align and name in recorded_tone.SUSTAINED and gate+round(.05*sr) > len(wave)
+        if name == "drawbar" and min(frames-start, gate+release) > len(wave):
+            wave = recorded_tone.sustain(wave, sr, min(frames-start, gate+release))
+        elif (align and name in recorded_tone.SUSTAINED and gate+round(.05*sr) > len(wave)
                 and frames-start > len(wave)):
             wave = recorded_tone.sustain(wave, sr, min(frames-start, gate+release))
         length = min(len(wave), frames - start, gate + release)
@@ -647,5 +677,7 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             phrase[:swell] *= np.linspace(.88, 1., swell, dtype=np.float32)[:, None]
         fade = min(length, max(round(.003 * sr), fade))
         phrase[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None] ** 2
+        if name == "pianet":
+            studio_players.key_return(phrase, gate, note, velocity, sr, index, _wave)
         out[start:start+length] += phrase
     return out

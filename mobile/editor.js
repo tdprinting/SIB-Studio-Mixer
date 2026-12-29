@@ -164,7 +164,8 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate){
  for(const [k,v] of Object.entries(parts)){
   if(k==='fx'||k==='counter'&&p.vocal_hook)continue
   const choices=k==='drums'?catalog.kits:k==='bass'?catalog.bassSounds:catalog.melodic
-  const id=p.sounds[k],sel=select('change-'+k,{[id]:choices[id]||id,...choices},id)
+  const id=p.sounds[k],sel=select('change-'+k,{[id]:choices[id]||id,...choices},id,
+   choices===catalog.melodic?catalog.instrumentGroups:null)
   sel.onchange=()=>changes.sounds[k]=sel.value
   const field=el('div','','sound')
    const controls=row(btn('Hear',()=>listen({action:'audition',sound:choices[sel.value]?sel.value:info.substitutions?.[k]||sel.value,root:p.root}),'text'))

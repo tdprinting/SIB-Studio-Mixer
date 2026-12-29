@@ -760,9 +760,24 @@ class BeatMakerPanel(QScrollArea):
         ag.addWidget(self.direction_combo, 5, 1)
         ag.addWidget(QLabel("Seed"), 5, 2)
         ag.addWidget(self.seed_box, 5, 3)
+        self.emotion_combo = QComboBox()
+        self.arc_combo = QComboBox()
+        for column, box, name, choices, tip in (
+                (0, self.emotion_combo, "Emotion", E.expression.EMOTIONS,
+                 "Guide the players, tempo, harmony and melody. Your chosen key, chords and instruments take priority."),
+                (2, self.arc_combo, "Song arc", E.expression.ARCS,
+                 "Choose how a performance develops across the verses and returning hooks.")):
+            box.addItem("From idea", None)
+            for key, label in choices.items():
+                box.addItem(label, key)
+            box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            box.setAccessibleName(name)
+            box.setToolTip(tip)
+            ag.addWidget(QLabel(name), 6, column)
+            ag.addWidget(box, 6, column+1)
         ag.setColumnStretch(1, 1)
         ag.setColumnStretch(3, 1)
-        self._producer_cells = [ag.itemAtPosition(i, j).widget() for i in range(6) for j in range(4)]
+        self._producer_cells = [ag.itemAtPosition(i, j).widget() for i in range(7) for j in range(4)]
         cl.addWidget(self.adv_box)
         lay.addWidget(c)
 
@@ -950,6 +965,17 @@ class BeatMakerPanel(QScrollArea):
         self.connect_phrases.setToolTip(
             "Carry the hook into the verse with softer drum accents, instrumental answers and sustained strings.")
         self.connect_phrases.triggered.connect(self.set_continuity)
+        self.expression_menus = {}
+        for key, label, choices in (("emotion", "Emotion", E.expression.EMOTIONS),
+                                    ("arc", "Song arc", E.expression.ARCS)):
+            menu = voicings.addMenu(label)
+            actions = {}
+            for setting, title in choices.items():
+                action = menu.addAction(title)
+                action.setCheckable(True)
+                action.triggered.connect(lambda _, k=key, s=setting: self.set_expression(k, s))
+                actions[setting] = action
+            self.expression_menus[key] = menu, actions
         self.songcraft_actions = {}
         tips = {
             "hook_dynamics": "Introduce the hook early, vary the replies and bring the theme back at the close. Rap verses quote the hook in short gaps. Country verses get their own chord movement.",
@@ -1683,7 +1709,8 @@ class BeatMakerPanel(QScrollArea):
         self._replacing_idea = False
 
     def _fill_preset(self, spec):
-        controls = dict(style=self.style, mood=self.mood, progression=self.prog_combo, chord_rhythm=self.rhythm_combo,
+        controls = dict(style=self.style, mood=self.mood, emotion=self.emotion_combo, arc=self.arc_combo,
+                        progression=self.prog_combo, chord_rhythm=self.rhythm_combo,
                         flow=self.flow_combo, bpm=self.bpm, energy=self.energy_slider, swing=self.swing_slider,
                         drive=self.drive_slider, glide=self.glide_slider, humanize=self.humanize_slider)
         inherited = []
@@ -2148,6 +2175,8 @@ class BeatMakerPanel(QScrollArea):
             sounds={"drums": self.kit.currentData()} if self.kit.currentData() else None,
             style=self.style.currentData(),
             mood=self.mood.currentData(),
+            emotion=self.emotion_combo.currentData(),
+            arc=self.arc_combo.currentData(),
             bpm=self.bpm.value() or None,
             root=root,
             scale=scale,
@@ -2198,7 +2227,7 @@ class BeatMakerPanel(QScrollArea):
         self.idea.setText(random.choice(IDEAS))
         self.seed_box.clear()
         for combo in (self.style, self.mood, self.prog_combo, self.rhythm_combo, self.key, self.flow_combo,
-                      self.direction_combo):
+                      self.direction_combo, self.emotion_combo, self.arc_combo):
             combo.setCurrentIndex(0)
         self.bpm.setValue(0)
         for slider in (self.swing_slider, self.drive_slider, self.glide_slider):
@@ -2608,6 +2637,11 @@ class BeatMakerPanel(QScrollArea):
         self.studio_balance.setChecked(E.production_mix.active(plan))
         self.connect_phrases.setVisible(E.continuity.supported(plan))
         self.connect_phrases.setChecked(E.continuity.active(plan))
+        for key, selected in zip(("emotion", "arc"), E.expression.settings(plan)):
+            menu, actions = self.expression_menus[key]
+            menu.menuAction().setVisible(E.expression.available(plan))
+            for setting, action in actions.items():
+                action.setChecked(setting == selected)
         for key, action in self.songcraft_actions.items():
             available = E.songcraft.available(plan, key)
             if key == "trade_leads" and available:
@@ -2726,6 +2760,16 @@ class BeatMakerPanel(QScrollArea):
         # instruments and invalidates the sidechain if a kick moved.
         self._run_partial_update("Arranging the backing band…", None,
                                  lambda p: E.interplay.switch(p, key, enabled), [])
+
+    def set_expression(self, key, setting):
+        if not self.plan or self._busy_now or not E.expression.available(self.plan):
+            return
+        chosen = E.expression.settings(self.plan)
+        if chosen[0 if key == "emotion" else 1] == setting:
+            self.expression_menus[key][1][setting].setChecked(True)
+            return
+        self._run_partial_update("Playing the new interpretation…", None,
+                                 lambda p: E.expression.change(p, **{key: setting}), [])
 
     def set_feel(self, feel):
         if not self.plan or self._busy_now:

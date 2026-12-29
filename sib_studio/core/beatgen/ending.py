@@ -123,7 +123,7 @@ def arrange(plan, score, chart):
     # approach so its release doesn't mask the next string.
     end = (10.5, 11.5, 12.5, 13.75)[seed//97 % 4]
     end = max(end, steps[-1]+4.5)
-    held = sound in ("live:solo", "live:pedalsteel", "live:harmonica", "live:flute", "synth:silk")
+    held = sound in ("live:solo", "live:pedalsteel", "live:harmonica", "live:flute", "synth:silk", "synth:vapor")
     line = []
     for j, (step, pitch) in enumerate(zip(steps, notes)):
         last = j == len(steps)-1

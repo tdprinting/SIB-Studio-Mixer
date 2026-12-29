@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 import numpy as np
 import soundfile as sf
-from sib_studio.core.beatgen import (engine as E, session, producer, mixing, compare,
+from sib_studio.core.beatgen import (engine as E, session, producer, mixing, compare, gm_bank, portable_synths,
     instrument, sketching, tapping, humming, voices, refrain, workstation, brain)
 
 TMP = Path("/tmp")
@@ -35,6 +35,8 @@ if sys.platform == "emscripten":
     with open("samples.json") as stream:
         groups = json.load(stream)
     session._sample_bytes = _read
+    portable_synths._sample_bytes = _read
+    gm_bank.set_reader(_read)
 else:
     # The native test runner uses the installed banks, without a browser or network.
     def report(text, fraction):
@@ -96,7 +98,7 @@ def portable(plan):
 def compose(req, memory=None):
     options = {k:v for k,v in req["options"].items() if k in (
         "idea","style","mood","bpm","root","scale","length","seed","swing","humanize",
-        "glide","energy","bass_drive","chord_rhythm","palette","direction","density","environment",
+        "glide","energy","bass_drive","chord_rhythm","palette","direction","density","environment","emotion","arc",
         "flow","progression","sounds","vocal_pocket","beat_vocals") and v is not None}
     options.setdefault("beat_vocals",False)
     options.setdefault("environment","off")

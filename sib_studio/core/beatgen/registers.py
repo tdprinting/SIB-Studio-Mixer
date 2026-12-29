@@ -14,6 +14,7 @@ _RANGES = {
     "live:ocarina": (66, 86),
     "live:cello": (48, 68),
     "live:banjo": (54, 75),
+    "live:mando": (55, 88),
     "live:harmonica": (60, 84),
     "live:flute": (60, 86),
     "live:solo": (55, 86),

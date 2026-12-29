@@ -36,6 +36,19 @@ Open Lyrics online once to cache its dictionary before working offline.
 Mobile runs the 1.29 beat engine locally. For travel, open **Offline** and download the instruments
 over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.
 
+## New in 1.29.1
+
+Choose **Emotion** and **Song arc** in Beat Maker on Windows or in the iPhone generator.
+Try **Rap · Still here** for a move from hurt to hope, **Trap · Pressure drop** for tension
+and release, or **Country · Dust settles** for a quiet start and a stronger finish. Change
+the interpretation of an existing take to keep its instruments, tempo and chord chart.
+
+The shared catalog includes 225 melody choices, 18 bass choices and 26 kits. Try
+`country shuffle with mandolin lead and acoustic guitar chords` or
+`nostalgic R&B instrumental with Wurlitzer chords and clean guitar replies`.
+
+[Current handoff and verification](docs/HANDOFF_129.md) · [Studio player credits](docs/STUDIO_PLAYERS.md)
+
 ## New in 1.28
 
 In **Write → Beat Maker**, use **Rap flow** with **Balanced** or **Spacious** density.

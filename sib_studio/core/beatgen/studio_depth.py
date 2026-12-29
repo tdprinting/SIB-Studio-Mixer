@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 from scipy import signal
 
-from . import country_trap, drums, sends, songcraft
+from . import country_trap, drums, echo_pocket, sends, songcraft
 
 
 def active(plan):
@@ -163,6 +163,9 @@ def _phrase_end(audio, sr, plan, score, step, sections=()):
     # A short filtered slap for country. The rap player gets a dotted or
     # straight repeat, followed by a darker reflection on the opposite side.
     delay = (.092*sr/step if country else {"float": 6, "late": 5, "push": 3, "swing": 3}[key])
+    pocket = echo_pocket.enabled(plan)
+    offset = plan.get("_audition", {}).get("start", 0)
+    origin = round(offset*(15./plan["bpm"])*sr) if pocket else 0
     spacing = 16 if key == "push" else 32
     last = -spacing
     jobs = []
@@ -178,41 +181,49 @@ def _phrase_end(audio, sr, plan, score, step, sections=()):
         if (t-last < spacing or d < .7 or int(t//16) in getattr(melody, "solos", ())):
             continue
         onset = drums.apply_swing(t, swing)
+        # Swing each destination independently. A swung pickup can answer on
+        # a straight beat, and its second repeat may be swung again.
+        first = drums.apply_swing(t+delay, swing) if pocket else onset+delay
+        second = drums.apply_swing(t+2*delay, swing) if pocket else onset+delay*2
+        gap = first-onset if pocket else delay
         following = (drums.apply_swing(melody[i+1][0], swing) if i+1 < len(melody)
                      else len(audio)/step)
         if limits:
             following = min(following, limits[int(t//16)][1])
         # Keep the original pluck under the singer, but keep the returning
         # echo out of the next word. Include held harmonies and swung endings.
-        while cursor < len(singing) and singing[cursor][1] <= onset+delay:
+        while cursor < len(singing) and singing[cursor][1] <= first:
             cursor += 1
         if cursor < len(singing):
             following = min(following, singing[cursor][0])
-        if following-onset < max(d+1.1, delay+1.4):
+        if following-onset < max(d+1.1, gap+1.4):
             continue
         # Never repeat a half note over the start of another line. The
         # minimum attack and tail fades also handle notes at a loop edge.
-        a = max(0, round(onset*step))
+        a = max(0, round((offset+onset)*step)-origin if pocket else round(onset*step))
         width = min(round((min(d+.43, 2.8) if not country else min(d+.25, 2.1))*step),
-                    round((following-onset-delay-.24)*step), len(audio)-a)
+                    round((following-onset-gap-.24)*step), len(audio)-a)
         if width < .055*sr:
             continue
-        if d > delay+1. and not country:
+        if d > gap+1. and not country:
             continue
-        later = not country and following-onset >= delay*2+width/step+.3
+        later = not country and following-onset >= (second-onset if pocket else delay*2)+width/step+.3
         last = t
         src = _band(audio[a:a+width].mean(axis=1), sr, 325, 3300 if country else 2800)
         rise, fall = min(width//4, round(.009*sr)), min(width//2, round(.105*sr))
         src[:rise] *= np.linspace(0., 1., rise, dtype=np.float32)
         src[-fall:] *= np.linspace(1., 0., fall, dtype=np.float32)**2
         gain = .15 if country else .36 if key in ("late", "float") else .265
+        if pocket:
+            gain *= .72
         if plan.get("vocal_hook"):
             gain *= .68
-        dest = round((onset+delay)*step)
-        side = (int((t+plan.get("_audition", {}).get("start", 0))//spacing)+plan["arrangement_seed"]) % 2
+        dest = round((offset+first)*step)-origin if pocket else round(first*step)
+        side = (int((t+offset)//spacing)+plan["arrangement_seed"]) % 2
         jobs.append((dest, src, gain, side))
         if later:
-            jobs.append((round((onset+delay*2)*step), _band(src, sr, 380, 1850), .48*gain, 1-side))
+            dest = round((offset+second)*step)-origin if pocket else round(second*step)
+            jobs.append((dest, _band(src, sr, 380, 1850), .48*gain, 1-side))
     # All captures come from the dry performance. Never sample an earlier throw.
     for start, src, gain, side in jobs:
         dst = audio[start:start+len(src)]

@@ -206,12 +206,16 @@ def octave_reply(plan, root):
         return 41+(root-41) % 12
 
 
+def _auto_sub(plan):
+    return (plan["rhythm"]["bass"] == "auto" and plan["density"] != "original" and plan["rhythm"]["sub"]
+            and not (plan.get("sketch") or plan.get("instrument_clip") or plan.get("reference"))
+            and plan["sounds"]["drums"] != "kit:ref"
+            and not {"bass", "drums"}.intersection(plan.get("edited_parts", ())))
+
+
 def pickup_gate(plan, length, gap):
     """Let a very late kick speak alone when the sub cannot complete two cycles."""
-    if ((plan.get("design") or {}).get("sub_gates") != 1 or plan["rhythm"]["bass"] != "auto"
-            or plan["density"] == "original" or not plan["rhythm"]["sub"]
-            or plan.get("sketch") or plan.get("instrument_clip") or plan.get("reference")
-            or plan["sounds"]["drums"] == "kit:ref" or {"bass", "drums"}.intersection(plan.get("edited_parts", ()))):
+    if (plan.get("design") or {}).get("sub_gates") != 1 or not _auto_sub(plan):
         return length
     # At D1 two cycles take 54.5 ms. Leave time for the pitch transient
     # and the release without crossing a fill or the next swung attack.
@@ -302,14 +306,72 @@ def connect(plan, notes, chart):
             notes[j] = t, d, base, level, None
 
 
+def _pocket(plan, notes, chart):
+    """Vary the release of a repeated two-bar figure without moving the feet."""
+    idea = plan.get("idea")
+    if (plan.get("style") not in ("trap", "melodic_trap") or (plan.get("rap") or {}).get("phrasing") != 2
+            or not _auto_sub(plan) or plan.get("take") in ("Space", "Bounce")
+            or plan["design"].get("slide_request") == 1 or glide_amount(idea) is not None
+            or any(request(idea)) or pickup_request(idea) is not None):
+        return
+    from .drums import apply_swing, swing_for
+    swing = swing_for(plan)
+    seed = plan["rhythm"].get("bass_seed", plan["rhythm"]["seed"])
+    seconds = 15./plan["bpm"]
+    loop = plan["length"] in ("loop", "loop8") and not plan.get("custom_sections")
+    tied = set()
+    for j, (t, d, m, v, glide) in enumerate(notes):
+        # Keep delayed entrances, slides and the notes they land on intact.
+        if t % 16 or glide is not None or (j or loop) and notes[j-1][-1] is not None:
+            continue
+        bar, _, parts = chart[int(t//16)]
+        if bar.role not in ("Loop", "Loop A", "Loop B", "Hook", "Verse") or "drums" not in parts:
+            continue
+        # Trade the held call and the clipped one on the next four bars.
+        # Let both hook responses ring; leave more room for verse pickups.
+        verse = bar.role == "Verse"
+        side = (seed//5 + bar.visit + bar.phrase + (bar.role == "Loop B")) % 2
+        held_call = bar.i % 4 == 2*side
+        hold = held_call or (not verse and bar.i % 2 == 1)
+        reply = j+1 < len(notes) and notes[j+1][0] < t+bar.cut
+        if hold and reply:
+            u, length, pitch, level, bend = notes[j+1]
+            gap = apply_swing(u, swing)-t
+            if held_call and u-t <= 3 and gap*seconds <= .42 and pitch == m and level < v and bend is None:
+                # One continuous root through a weaker kick. Keep the old
+                # release on the swung clock, bounded by the written score.
+                stop = min(t+bar.cut, notes[j+2][0] if j+2 < len(notes) else t+16)
+                d = min(gap+length, stop-t-.032/seconds)
+                tied.add(j+1)
+            elif u-t <= 10:
+                # Keep the retrigger but let the first tone reach towards
+                # it. Allow the oscillator's 28 ms release to finish.
+                d = max(d, min(u-t-.04, gap-.04/seconds, d+min(3., .32/seconds)))
+        elif not hold and (verse or reply) and d >= 3.:
+            # Lift at the nearest eighth to two thirds of the gate. Leave
+            # the floating hook's lone pedal alone.
+            lift = apply_swing(t+2*round(d/3.), swing)
+            d = min(d, lift-t-.028/seconds)
+        if d != notes[j][1]:
+            notes[j] = t, round(d, 4), m, v, glide
+    if tied:
+        notes[:] = [note for i, note in enumerate(notes) if i not in tied]
+
+
 def phrase(plan, notes, chart):
+    """Choose pitches on the original kicks before joining repeated roots."""
+    if melodic(plan) and len(notes) >= 3:
+        _pickups(plan, notes, chart)
+    if (plan.get("design") or {}).get("bass_pocket") == 1:
+        _pocket(plan, notes, chart)
+
+
+def _pickups(plan, notes, chart):
     """Answer repeated roots with a chord tone or a short step into the next bass note.
 
     Choose a single kick in a two-bar call and response. The written line
     keeps its anchors, gaps and slides, even if the melody is rerolled.
     """
-    if not melodic(plan) or len(notes) < 3:
-        return
     from .drums import apply_swing, swing_for
     swing = swing_for(plan)
     seconds = 15./plan["bpm"]

@@ -99,9 +99,20 @@ fs.mkdirSync('build/phone/qa',{recursive:true})
   const presets=await get('#preset option').allTextContents()
   assert.ok(presets.length>=76)
   for(const title of ['Trap · Afterimage','Rap · Night ferry','Country · Daybreak'])assert.ok(presets.includes(title))
-  assert.equal(await get('#kit option').count(),22)
-  assert.equal(await get('#lead option').count(),55)
-  assert.equal(await get('#low option').count(),8)
+  const catalog=await p.evaluate(async()=>await (await fetch('catalog.json')).json())
+  for(const [id,choices,min] of [['kit',catalog.kits,26],['lead',catalog.melodic,225],['low',catalog.bassSounds,18],
+    ['harmony',catalog.melodic,225],['reply',catalog.melodic,225],['emotion',catalog.emotions,9],['arc',catalog.arcs,6]]){
+   const ids=await get('#'+id+' option').evaluateAll(rows=>rows.map(r=>r.value))
+   assert.ok(ids.length>min,id)
+   assert.deepEqual(ids.sort(),['',...Object.keys(choices)].sort())
+  }
+  assert.equal(await get('#lead optgroup').count(),Object.keys(catalog.instrumentGroups).length)
+  await get('#preset').selectOption({label:'Rap · Still here'})
+  assert.equal(await get('#emotion').inputValue(),'heartbreak')
+  assert.equal(await get('#arc').inputValue(),'recover')
+  await get('#preset').selectOption('0')
+  assert.equal(await get('#emotion').inputValue(),'')
+  assert.equal(await get('#arc').inputValue(),'')
   const smoke=()=>get('.hero').evaluate(e=>{
    const s=getComputedStyle(e,'::before')
    return [s.animationName,s.animationPlayState,s.backgroundImage]

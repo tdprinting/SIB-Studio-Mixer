@@ -692,7 +692,8 @@ def tone(plan, part):
         return "reed"
     if part != "melody" or plan["design"].get("open_hook"):
         return
-    if sound in ("live:stage73", "live:felt", "live:vibes", "live:glass", "synth:tapekeys", "synth:prism"):
+    if sound in ("live:stage73", "live:felt", "live:vibes", "live:glass", "synth:tapekeys", "synth:prism",
+                 "synth:alloy"):
         return "soft"
     if sound in ("live:grand", "live:banjo"):
         return "pluck"

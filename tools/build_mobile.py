@@ -37,6 +37,7 @@ def fetch(name):
 
 def engine_bundle():
     """Keep the original sample zones. A phone only downloads the groups it plays."""
+    from sib_studio.core.beatgen import gm_bank
     packs = {}
     with ZipFile(OUT/"engine.zip", "w", ZIP_DEFLATED) as engine:
         core = ROOT/"sib_studio/core"
@@ -45,7 +46,8 @@ def engine_bundle():
         for src in [ROOT/"sib_studio/__init__.py", *paths, *sorted((core/"beatgen").glob("*.py")),
                     DATA/"Greenback.wav", DATA/"vocal-phrases.zip"]:
             engine.write(src, src.relative_to(ROOT).as_posix())
-        for name in ("session-v1.zip", "session-players.zip"):
+        for name, prefix in (("session-v1.zip", "s-"), ("session-players.zip", "p-"),
+                             ("studio-players.zip", "studio-"), ("Studio-Synths-v1.zip", "synth-")):
             path = DATA/name
             index = OUT/name
             with ZipFile(path) as source, ZipFile(index,"w",ZIP_DEFLATED) as mini:
@@ -53,18 +55,30 @@ def engine_bundle():
                     if not item.endswith(".flac"):
                         mini.writestr(item,source.read(item))
                 for group, rows in json.loads(source.read("index.json")).items():
-                    key = ("p-" if name=="session-players.zip" else "s-")+group
+                    key = prefix+group
                     if not all(c.isalnum() or c in "_-" for c in key):
                         raise ValueError(key)
                     files = sorted({f for _,_,f in rows})
                     with ZipFile(OUT/"packs"/(key+".zip"),"w") as pack:
+                        if name == "studio-players.zip":
+                            for notice in ("STUDIO_PLAYERS.md", "CC0.txt", "CC-BY-3.0.txt"):
+                                pack.writestr(notice, source.read(notice), compress_type=ZIP_DEFLATED)
+                        if name == "Studio-Synths-v1.zip":
+                            pack.writestr("sources.json", source.read("sources.json"), compress_type=ZIP_DEFLATED)
                         for f in files:
+                            if f in packs:
+                                raise ValueError(f"Ambiguous sample: {f}")
                             packs[f] = key
                             pack.writestr(f,source.read(f))
             engine.write(index,"sib_studio/data/"+name)
             index.unlink()
+        packs.update(gm_bank.split_packs(engine, OUT/"packs"))
         engine.writestr("samples.json",json.dumps(packs))
         engine.write(MOBILE/"studio.py","studio.py")
+    keep = set(packs.values())
+    for old in (OUT/"packs").glob("*.zip"):
+        if old.stem not in keep:
+            old.unlink()
     print(len(packs), "recorded samples")
 
 
@@ -104,6 +118,7 @@ def main():
         shutil.copyfile(ROOT/"assets/brand/booth"/name, OUT/name)
     for f in ("Session-credits.txt","Cabinet-credits.txt","CMUDICT_LICENSE.txt","WORD_FREQ_LICENSE.txt"):
         shutil.copyfile(DATA/f,OUT/f)
+    shutil.copyfile(ROOT/"docs/STUDIO_PLAYERS.md", OUT/"Studio-players-credits.txt")
     (OUT/".nojekyll").touch()
     manifest = {p.relative_to(OUT).as_posix():p.stat().st_size for p in sorted(OUT.rglob("*"))
                 if p.is_file() and p.name not in ("files.json","sw.js",".nojekyll")}

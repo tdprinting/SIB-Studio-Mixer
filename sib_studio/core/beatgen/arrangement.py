@@ -1250,7 +1250,7 @@ def _edit_hooks(plan, output, kit, tracks):
 def score(plan, sections, *, capture_kit=None, through_bar=None):
     """Arrange from immutable source bars. No global RNG or new notes on each replay."""
     from . import bridge_theme, continuity, ending, hook_comp, pre_hook, production_mix, registers, studio_depth, verse_theme
-    from . import key_answers
+    from . import boom_pocket, country_phrasing, expression, key_answers, mandolin
     shifts = plan.get("octaves", {})
     if shifts:
         plan = T.set_octaves(plan, {})
@@ -1457,6 +1457,7 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
                             if t >= offset-16 and output["counter"].roles.get((t, m)) == "lead":
                                 previous_voice = m
                         vocal = singing.arrange(plan, bar, notes, target, lead, previous=previous_voice)
+                        vocal = country_phrasing.cadence(plan, bar, notes, target, vocal, feature)
                         if flow.slot(bar) or role not in songcraft.CHORUS:
                             vocal = songcraft.vocal_approach(plan, vocal, target, degree)
                         if (plan.get("design") or {}).get("night_resolution") == 1:
@@ -1548,12 +1549,14 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
     players = {} if local and (written_kit or edited_hooks or capture_kit) else None
     rests = kit_rests(plan, sections, players=players) if local else ()
     output["drums"] = _lay_out(output["drums"], rests, players if written_kit else None)
+    output["drums"] = boom_pocket.hands(plan, output["drums"])
     if edited_hooks or capture_kit:
         kit = HookKit(output["drums"], chart, rests, players)
         if capture_kit:
             capture_kit(kit)
         if edited_hooks:
             _edit_hooks(plan, output, kit, tracks)
+    expression.shape(plan, output, chart)
     songcraft.arrange(plan, output, chart)
     interplay.arrange(plan, output, chart, voices.active(plan))
     lifted = continuity.arrange(plan, output, chart)
@@ -1580,6 +1583,8 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
     songcraft.open_hook(plan, output, chart)
     if (reduced and "chords" in omitted) or local:
         songcraft.exposed_line(plan, output, chart)
+    mandolin.arrange(plan, output, chart)
+    expression.perform(plan, output, chart)
     if plan.get("humanize", .2) <= 0 and songcraft.active(plan, "studio_depth"):
         # With Humanize off the written gates are the final gates. Bound
         # them on the swung clock here so the editor, MIDI and sampler

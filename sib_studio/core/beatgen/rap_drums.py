@@ -114,11 +114,38 @@ def _pocket(plan, bar, lane, switch):
     return steps
 
 
+def _phrase(plan, bar, lane, written):
+    """Shape the generated foot before the shared pickup and bass writers."""
+    if ((plan.get("design") or {}).get("rap_pocket") != 1 or not written
+            or bar.role not in ("Hook", "Verse", "Loop", "Loop A", "Loop B")
+            or bar.cut < 16 or plan["rap"].get("phrasing") != 2 or not _groove(plan)
+            or plan.get("density") != "balanced" or plan["energy"] < .8
+            or plan.get("take") in ("Space", "Bounce") or plan["rhythm"]["fills"] != "auto"
+            or plan.get("custom_sections") or plan.get("sketch") or plan.get("instrument_clip")
+            or plan.get("direction") == "switch" or plan["sounds"].get("drums") == "kit:ref"
+            or plan.get("kit_source") or plan["design"].get("swing_division") == 8
+            or {"bass", "drums"}.intersection(plan.get("edited_parts", ()))
+            or "kick" in plan["design"].get("omit_hits", ())
+            or "drums" in plan["design"].get("omit_parts", ()) or not production_mix.active(plan)):
+        return written
+    key = flow.mode(plan)
+    if key and not production_mix.turns(plan):
+        return written
+    seed = plan["rhythm"]["seed"]
+    figure = flow.pair(key, seed) if key else kick_pair(lane, seed, rap.steady(plan))
+    return flow.develop_kicks(plan, bar, written, *figure)
+
+
 def hook_kicks(plan):
     """Signature of the two-bar kick heard on the first hook."""
     from .arrangement import Bar
-    return [16*i+t for i in range(2) for t in _pocket(
-        plan, Bar("Hook",0,i,8,False,False,1.,16), plan["rap"]["lane"], False)]
+    lane = plan["rap"]["lane"]
+    result = []
+    for i in range(2):
+        bar = Bar("Hook", 0, i, 8, False, False, 1., 16)
+        steps = _phrase(plan, bar, lane, _pocket(plan, bar, lane, False))
+        result.extend(16*i+t for t in steps)
+    return result
 
 
 def _orbit_feet(plan, bar):
@@ -317,7 +344,8 @@ def _kit(plan, bar, lane, cut):
     seed = plan["rhythm"]["seed"]
     turn = seed // 4 + plan["rap"]["seed"] + bar.phrase + bar.visit + (bar.role == "Loop B")
     switch = beat_switch.double_time(plan, bar)
-    feet = _feet(plan, bar, lane, switch, turn)
+    written = _feet(plan, bar, lane, switch, turn)
+    feet = _phrase(plan, bar, lane, written)
     hands = _hands(plan, bar, lane, switch, turn, cut)
     if flow.mode(plan):
         hands = flow.hands(plan, bar, hands)
@@ -327,6 +355,8 @@ def _kit(plan, bar, lane, cut):
         hits[2] = (feet[2], "kick", 83)
     if len(feet) == 3 and bar.i % 2 and production_mix.swing_pair(plan, bar):
         hits[1] = (feet[1], "kick", 84)
+    if feet != written and len(feet) >= 2 and bar.i % 2 and feet[1] < 8:
+        hits[1] = (feet[1], "kick", 91)
     # Keep a ghost out of the way of a foot accent or a written fill.
     hands.sort(key=lambda hit: -hit[2])
     for s, voice, v in hands:
@@ -340,7 +370,17 @@ def _kit(plan, bar, lane, cut):
         gain *= (.76 + .24 * (bar.i+1) / bar.size if _groove(plan)
                  else .54 + .44 * bar.i / bar.size)
     swing = swing_for(plan)
-    return sorted((s, name, _velocity(gain * v + rng.uniform(-9, 9) * plan["humanize"]))
+    # Spend the original draws even when a kick rests. An added accent
+    # has its written strength; the hands keep their recorded dynamics.
+    accents = ({s: rng.uniform(-9, 9) for s in written if apply_swing(s, swing) < cut}
+               if feet != written else None)
+
+    def touch(s, name):
+        if accents is not None and name == "kick":
+            return accents.get(s, 0.)
+        return rng.uniform(-9, 9)
+
+    return sorted((s, name, _velocity(gain * v + touch(s, name) * plan["humanize"]))
                   for s, name, v in hits if apply_swing(s, swing) < cut)
 
 

@@ -106,7 +106,9 @@ def arrange_band(profile, roles, pinned, rng, idea, acoustic, *, hybrid=False):
                   ("live:dantranh", "live:stage73", "live:flute"),
                   ("live:vibes", "live:strings", "live:harp"),
                   ("synth:prism", "synth:velvet", "live:cello"),
-                  ("live:felt", "synth:halo", "live:glass"))
+                  ("live:felt", "synth:halo", "live:glass"),
+                  ("synth:alloy", "live:strings", "synth:vapor"),
+                  ("synth:vapor", "synth:tapekeys", "live:glass"))
         for part, sid in zip(("melody", "chords", "counter"), rng.choice(groups)):
             if sid not in pinned.values():
                 pinned.setdefault(part, sid)
@@ -122,11 +124,14 @@ def arrange_band(profile, roles, pinned, rng, idea, acoustic, *, hybrid=False):
         if hybrid and not acoustic:
             groups += ((("synth:tapekeys", "nylon", "strings"), ("clean", "synth:drift", "vibes"),
                         ("jazzgtr", "stage73", "synth:silk"),
-                        ("felt", "synth:halo", "clean"), ("clean", "felt", "synth:velvet"))
+                        ("felt", "synth:halo", "clean"), ("clean", "felt", "synth:velvet"),
+                        ("jazzgtr", "felt", "synth:vapor"), ("nylon", "stage73", "synth:alloy"))
                        if profile == "night" else
                        (("synth:prism", "strings", "cello"), ("harp", "synth:drift", "clean"),
                         ("synth:silk", "stage73", "harp"),
-                        ("felt", "synth:halo", "glass"), ("synth:prism", "synth:velvet", "cello")))
+                        ("felt", "synth:halo", "glass"), ("synth:prism", "synth:velvet", "cello"),
+                        ("synth:alloy", "synth:drift", "flute"), ("synth:vapor", "nylon", "synth:alloy"),
+                        ("synth:vapor", "synth:halo", "cello")))
         for part, role in zip(("melody", "chords", "counter"), rng.choice(groups)):
             sid = role if ":" in role else "live:" + role
             if sid not in pinned.values():

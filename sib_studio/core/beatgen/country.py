@@ -46,7 +46,7 @@ def radio_request(text):
 def roles(instruments, guitarist):
     """An acoustic named first can still accompany the requested soloist."""
     if (len(instruments) > 1 and instruments[0] in ("guitar", "nylon", "steelgtr")
-            and instruments[1] in ("solo", "harmonica", "banjo", "twang", "stickgtr", "pedalsteel")
+            and instruments[1] in ("solo", "harmonica", "banjo", "mando", "twang", "stickgtr", "pedalsteel")
             and (guitarist["solo"] != "on" or instruments[1] == "pedalsteel")):
         return [instruments[1], instruments[0], *instruments[2:]]
     return instruments

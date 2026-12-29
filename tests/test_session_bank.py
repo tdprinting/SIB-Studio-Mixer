@@ -25,7 +25,10 @@ def test_bank_contents_and_credits():
                 x, rate = sf.read(BytesIO(bank.read(clip)), dtype="float32")
                 assert rate == 44100 and .01 < abs(x).max() < .95, clip
                 assert layer in (0, 1) and 0 <= key <= 127
-    assert all(v in index for v in session.INSTRUMENTS)
+    with ZipFile(session.studio_players.BANK) as bank:
+        extra = json.loads(bank.read("index.json"))
+    assert not set(index).intersection(extra)
+    assert all(v in index or v in extra for v in session.INSTRUMENTS)
 
 
 @pytest.mark.parametrize("style", list(drums.STYLES))

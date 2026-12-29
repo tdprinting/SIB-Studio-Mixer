@@ -273,6 +273,12 @@ def closing_call(plan, source, chord):
     from . import phrases
     target = phrases.nearest(plan["melody"][0][2], chord, 60, 81)
     t, d, m, v = source[0]
+    if ((plan.get("design") or {}).get("lead_cadence") == 1 and len(source) == 2
+            and source[-1][2] == target):
+        # With a written two-note cadence, hold its resolution alone on
+        # the short final reprise. The kick now starts the bar by itself.
+        landing = source[-1][0]
+        return [(landing, 13.5-landing, target, 96)]
     if len(source) > 1:
         # On a four-bar reprise a turn back to the original pitch can
         # otherwise repeat the entire first hook. Let the kick speak alone
@@ -309,7 +315,10 @@ def held_cadence(plan, source, chord):
     start = (pickup, echo, pickup, 2)[turn-1]
     step = (spacing, spacing, 4, 6)[turn-1]
     end = min(10, start+step)
-    if start == 0 and end == 6:
+    if (plan.get("design") or {}).get("lead_cadence") == 1:
+        if (start, end) == tuple(t for t, *_ in source):
+            end = end-2 if end-start >= 5 else end+2
+    elif start == 0 and end == 6:
         end = 4  # the first chorus already used beats one and two-and
     # Invert the opening turn on the way back to the starting pitch.
     direction = 1 if second[2] >= first[2] else -1

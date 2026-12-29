@@ -25,6 +25,18 @@ $('#forget').onclick=()=>sheet('Reset Beat Maker memory?',el('p','Your saved bea
 memoryStatus()
 const auto={'':'Auto'},list=x=>Object.fromEntries(x.map(k=>[k,pretty(k)]))
 const guard=fn=>async(...args)=>{try{return await fn(...args)}catch(e){error(e)}}
+// Starting a render, switching takes or tapping Pause can cancel play()
+// while the browser is still decoding the previous WAV.
+async function playAudio(audio){
+ const source=audio.src
+ try{await audio.play()}
+ catch(e){
+  if(e.name==='AbortError'&&(audio.paused||audio.src!==source))return
+  if(e.name==='NotAllowedError'){toast('Tap Play to listen.');return}
+  // The main transport's media error handler also explains the export options.
+  if(audio!==player||!audio.error)throw e
+ }
+}
 function show(tab){
  tabs(tab)
  writingVisible(tab==="write")
@@ -108,10 +120,10 @@ const audition=guard(async data=>{
  const {bytes}=await request(data)
  if(auditionUrl)URL.revokeObjectURL(auditionUrl)
  samplePlayer.src=auditionUrl=URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}))
- await samplePlayer.play()
+ await playAudio(samplePlayer)
 })
-const control=(parent,id,title,choices,initial)=>{
- const s=select(id,choices,initial);$(parent).append(label(title,s));return s
+const control=(parent,id,title,choices,initial,groups)=>{
+ const s=select(id,choices,initial,groups);$(parent).append(label(title,s));return s
 }
 function input(parent,id,title,type,min,max,step,initial){
  const c=el('input');Object.assign(c,{id,type,min,max,step,value:initial})
@@ -173,6 +185,8 @@ async function init(){
  input('#primary','bpm','BPM','number',40,220,1,'')
  control('#primary','mood','Mood',{...auto,...list(C.moods)})
  control('#primary','length','Length',{...auto,...C.forms})
+ control('#primary','emotion','Emotion',{...auto,...C.emotions})
+ control('#primary','arc','Song arc',{...auto,...C.arcs})
  for(const [id,title,choices] of [
   ['flow','Rap flow',C.flows],['density','Density',C.density],['root','Key',{...auto,...keys}],['scale','Scale',{...auto,...list(C.scales)}],
   ['fills','Drum fills',C.fills],['bass','Bass movement',C.bass],['direction','Direction',{...auto,...C.directions}],
@@ -182,7 +196,7 @@ async function init(){
  input('#advanced','seed','Seed','number',0,999999999,1,'')
  const music={...auto,...C.melodic}
  for(const [id,title,choices] of [['voice','Vocal style',{...auto,...C.vocals}],['kit','Drum kit',{...auto,...C.kits}],['lead','Melody',music],['harmony','Chords',music],['low','Bass',{...auto,...C.bassSounds}],['reply','Counter melody',music],['palette','Palette',{session:'Recorded band',acoustic:'Acoustic',classic:'Classic'}]]){
-  const s=control('#band',id,title,choices)
+  const s=control('#band',id,title,choices,undefined,choices===music?C.instrumentGroups:null)
   if(['voice','palette'].includes(id))continue
   const hear=btn('Hear '+title.toLowerCase(),()=>audition({action:'audition',sound:s.value,root:+val('root')}),'text')
   hear.hidden=true;s.onchange=()=>hear.hidden=!s.value
@@ -234,7 +248,7 @@ async function init(){
 init().catch(error)
 function values(){
  const options={}
- for(const k of ['idea','flow','style','mood','length','scale','density','environment','progression','chord_rhythm','palette','direction'])if(val(k))options[k]=val(k)
+ for(const k of ['idea','flow','style','mood','emotion','arc','length','scale','density','environment','progression','chord_rhythm','palette','direction'])if(val(k))options[k]=val(k)
  for(const k of ['root','bpm','seed'])if(val(k)!=='')options[k]=+val(k)
  for(const k of ['glide','humanize','drive','swing','energy'])if(+val(k)>=0&&!(k==='energy'&&+val(k)===100))options[k==='drive'?'bass_drive':k]=+val(k)/100
  options.vocal_pocket=$('#pocket').checked
@@ -282,7 +296,7 @@ function transport(blob,title,detail,tag,loop,resume){
  if(!resume?.stay)show('session')
  showWave(blob)
  if(resume?.position)player.currentTime=resume.position
- if(!resume?.paused)player.play().catch(e=>{if(e.name==='NotAllowedError')toast('Tap Play to listen.')})
+ if(!resume?.paused)playAudio(player).catch(error)
 }
 function playResult(data,index,part,group,resume){
  const info=data.takes[data.clips?index:0],p=info.plan,takes=group||data.takes
@@ -349,8 +363,8 @@ $('#miniPlay').onclick=()=>$('#play').click()
 $('#miniShare').onclick=()=>$('#share').click()
 player.ontimeupdate=player.onloadedmetadata=update
 player.onerror=()=>error(Error(session?.info?'This browser could not play the mix. You can still save it or share the WAV.':'This browser could not play this file. Try WAV or AAC.'))
-$('#play').onclick=()=>player.paused?player.play().catch(error):player.pause()
-$('#restart').onclick=()=>{player.currentTime=0;player.play().catch(error)}
+$('#play').onclick=()=>player.paused?playAudio(player).catch(error):player.pause()
+$('#restart').onclick=()=>{player.currentTime=0;playAudio(player).catch(error)}
 $('#loop').onclick=()=>{player.loop=!player.loop;$('#loop').setAttribute('aria-pressed',player.loop)}
 $('#seek').oninput=e=>{if(player.duration)player.currentTime=player.duration*+e.target.value/1000}
 

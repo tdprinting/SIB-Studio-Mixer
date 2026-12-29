@@ -14,7 +14,8 @@ FEELS = {"laid back": (12., 1.04, .91), "flowing": (3., 1.10, .96),
 _STREAM = {"chords": 91, "melody": 152, "counter": 209, "bass": 288}
 _RINGING = ("live:harp", "live:dantranh", "live:kalimba", "live:vibes")
 _MALLETS = ("live:vibes", "live:harp", "live:marimba", "live:balafon", "live:pizz", "live:kalimba", "live:dantranh")
-_KEYS = ("live:grand", "live:felt", "live:piano", "live:fmkeys", "live:clavi", "live:organ", "live:stage73")
+_KEYS = ("live:grand", "live:felt", "live:piano", "live:fmkeys", "live:clavi", "live:organ", "live:stage73",
+         "live:cp80", "live:pianet", "live:wurli", "live:drawbar")
 
 
 def needs_next_pitch(plan, part):
@@ -307,7 +308,7 @@ def _interpret(plan, part, score):
     name = plan["sounds"].get(part, "")
     feel = plan.get("player_feel") or (plan.get("design") or {}).get("feel")
     amount = min(1., max(0., float(plan.get("humanize", .2))))
-    if (name == "synth:silk" and score and amount and part in ("melody", "counter")
+    if (name in ("synth:silk", "synth:vapor") and score and amount and part in ("melody", "counter")
             and part not in plan.get("edited_parts", ())):
         from . import studio_depth, synth_palette
         if studio_depth.active(plan):

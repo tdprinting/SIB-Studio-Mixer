@@ -20,7 +20,7 @@ from scipy import signal
 
 from .. import dsp
 from . import drums as D
-from . import sf_cache, session, synth_palette, texture
+from . import gm_bank, portable_synths, sf_cache, session, studio_players, synth_palette, texture
 
 SF_RATE = 44100
 GM_DRUM_NOTE = {
@@ -32,6 +32,11 @@ DEXED_NAMES = ["Brass 1", "Brass 2", "Brass 3", "Strings 1", "Strings 2", "Strin
                "Piano 2", "Piano 3", "E.Piano 1", "Guitar 1", "Guitar 2", "Syn-Lead 1", "Bass 1", "Bass 2",
                "E.Organ 1", "Pipes 1", "Harpsichord", "Clav", "Vibes", "Marimba", "Koto", "Flute 1",
                "Orch Chime", "Tubular Bells", "Steel Drum", "Timpani", "Whistle", "Voice 1", "Train", "Take Off"]
+# Closest standard MIDI programs for the original SIB FM interpretations and sampled synths.
+FM_PROGRAMS = (62, 63, 61, 48, 49, 50, 55, 0, 1, 2, 5, 24, 27, 81, 38, 39,
+               16, 19, 6, 7, 11, 12, 107, 73, 14, 14, 114, 47, 78, 54, 125, 125)
+SYNTH_PROGRAMS = {**{f"dexed:{i}": program for i, program in enumerate(FM_PROGRAMS)},
+                  "surge:pad": 89, "surge:pluck": 98, "surge:lead": 81, "surge:whine": 80, "surge:bass": 38}
 SURGE_DEFAULTS = dict(
     a_osc_1_type="Classic",
     a_osc_1_unison_voices=1,
@@ -128,6 +133,7 @@ WORD_ROLE = {"bell": "bells", "glock": "bells", "music box": "bells", "pluck": "
              "rage": "rage", "supersaw": "rage"}
 BASS_SOUNDS = {"808": "synth:808", "upright": "sf:0:32", "soft": "sf:0:33", "synth": "surge:bass"}
 WORD_ROLE.update(synth_palette.WORDS)
+WORD_ROLE.update(studio_players.WORDS)
 WORD_ROLE.update({"fm piano":"fmkeys", "fm keys":"fmkeys", "clavi":"clavi", "clavisynth":"clavi",
                   "banjo":"banjo", "ganjo":"banjo", "stage 73":"stage73","stage73":"stage73",
                   "hollowbody":"twang", "hollowbody guitar":"twang","hollowbody twang":"twang",
@@ -222,23 +228,35 @@ def have_soundfont():
     return soundfont_path() is not None
 
 
+def _gm_preset(sound_id):
+    """Only canonical GM IDs can use the shared bank."""
+    fields = sound_id.split(":")
+    if len(fields) == 3 and fields[0] == "sf" and fields[1] == "0" and fields[2] in GM_PROGRAMS:
+        return int(fields[2])
+
+
+GM_PROGRAMS = frozenset(map(str, range(128)))
+
+
 def available(sound_id):
     eng = sound_id.split(":")[0]
     if eng == "live":
         return sound_id.partition(":")[2] in session.PATCHES and session.installed()
-    if eng in ("synth",):
-        return True
+    if eng == "synth":
+        return sound_id[6:] in SYNTH_NAMES
     if eng == "kit":
         k = sound_id.split(":")[1]
         if k in session.KITS:
             return session.installed()
-        return k in ("sib", "ref") or have_soundfont()
+        return k in ("sib", "ref") or k in KIT_PRESET and (gm_bank.installed() or have_soundfont())
     if eng == "sf":
-        return have_soundfont()
+        return _gm_preset(sound_id) is not None and gm_bank.installed() or have_soundfont()
+    if portable_synths.can_play(sound_id):
+        return True
     if eng == "dexed":
-        return _vst_path("Dexed") is not None and _pedalboard()
+        return sound_id in SYNTH_PROGRAMS and _vst_path("Dexed") is not None and _pedalboard()
     if eng == "surge":
-        return _vst_path("Surge XT") is not None and _pedalboard()
+        return sound_id in SYNTH_PROGRAMS and _vst_path("Surge XT") is not None and _pedalboard()
     return False
 
 
@@ -258,14 +276,19 @@ def bass_sound(kind):
 
 
 def portable_sound(sound_id, part):
-    """Map an optional plugin/bank to the corresponding built-in patch for this instrument."""
+    """Preserve a playable ID. Substitute only for missing or user-supplied banks."""
+    if portable_synths.can_play(sound_id):
+        return sound_id
+    if gm_bank.installed() and (_gm_preset(sound_id) is not None or
+                                sound_id.startswith("kit:") and sound_id[4:] in KIT_PRESET):
+        return sound_id
     if sound_id.startswith("live:"):
         name = sound_id.partition(":")[2]
         if name in session.PATCHES:
             return sound_id if available(sound_id) else "synth:" + session.PATCHES[name][3]
     if sound_id.startswith("kit:") and sound_id[4:] in session.KITS and session.installed():
         return sound_id
-    if sound_id.startswith("synth:") or sound_id in ("kit:sib", "kit:ref"):
+    if sound_id.startswith("synth:") and available(sound_id) or sound_id in ("kit:sib", "kit:ref"):
         return sound_id
     if part == "drums":
         return "kit:sib"
@@ -281,8 +304,10 @@ def portable_role(role):
     """Give a named session player an equivalent role when using a portable bank."""
     if not role or role in ROLE_SOUNDS:
         return role
-    if role in ("stage73", "fmkeys", "clavi"):
+    if role in ("stage73", "fmkeys", "clavi", "pianet", "wurli"):
         return "rhodes"
+    if role in ("cp80", "drawbar", "mando"):
+        return {"cp80": "piano", "drawbar": "organ", "mando": "pluck"}[role]
     if role in ("steelgtr", "electric", "nylon", "twang", "jazzgtr"):
         return "guitar"
     if role in ("felt", "upright_piano"):
@@ -314,6 +339,8 @@ def label(sound_id):
         return session.PATCHES[rest][0]
     if eng == "sf":
         b, p = (int(v) for v in rest.split(":"))
+        if name := gm_bank.preset_name(b, p):
+            return "GM · " + name
         try:
             nm = SoundFontBank.get().preset_name(b, p) if SoundFontBank.loaded() else None
         except Exception:
@@ -321,7 +348,7 @@ def label(sound_id):
         return f"{nm or GM_NAMES.get(p, f'Preset {p}')}"
     if eng == "dexed":
         i = int(rest)
-        return f"Dexed · {DEXED_NAMES[i] if i < len(DEXED_NAMES) else i}"
+        return f"SIB FM · {DEXED_NAMES[i] if 0 <= i < len(DEXED_NAMES) else i}"
     if eng == "surge":
         return SURGE_RECIPES.get(rest, (rest,))[0]
     if eng == "synth":
@@ -344,39 +371,14 @@ GM_NAMES = {0: "Grand Piano", 1: "Bright Piano", 4: "Rhodes (Tine EP)", 5: "FM E
 
 def catalog(kind="melodic"):
     """[(sound_id, label)] for the UI pickers."""
-    out = []
     if kind == "drums":
         return [(f"kit:{k}", v) for k, v in KITS.items() if available(f"kit:{k}")]
     if kind == "bass":
-        ids = ["synth:808", "synth:sub", "synth:finger", "synth:round", "surge:bass", "sf:0:38", "sf:0:33", "sf:0:32"]
+        ids = ["synth:808", "synth:sub", "synth:finger", "synth:round", "surge:bass", "dexed:14", "dexed:15"]
+        ids += [f"sf:0:{p}" for p in range(32, 40)]
         ids = ["live:" + name for name in session.BASSES] + ids
         return [(i, label(i)) for i in ids if available(i)]
-    if session.installed():
-        out.extend(("live:" + name, details[0]) for name, details in session.PATCHES.items()
-                   if name not in session.BASSES)
-    seen = set()
-    for role, ids in ROLE_SOUNDS.items():
-        for i in ids:
-            if i not in seen and available(i):
-                seen.add(i)
-                out.append((i, label(i)))
-    for s in ("synth:piano", "synth:epiano", "synth:bell", "synth:arp", "synth:rage",
-              "synth:choir", "synth:pad", "synth:pluck", "synth:lead", "synth:whine", "synth:cowbell"):
-        if s not in seen:
-            seen.add(s)
-            out.append((s, label(s)))
-    for i in range(len(DEXED_NAMES)):
-        s = f"dexed:{i}"
-        if s not in seen and available(s):
-            seen.add(s)
-            out.append((s, label(s)))
-    if have_soundfont():
-        for p in range(112):
-            s = f"sf:0:{p}"
-            if s not in seen:
-                seen.add(s)
-                out.append((s, label(s)))
-    return out
+    return [item for _, group in catalog_grouped(kind) for item in group]
 
 
 def catalog_grouped(kind="melodic"):
@@ -389,16 +391,18 @@ def catalog_grouped(kind="melodic"):
             f"synth:{k}" for k in (*synth_palette.PATCHES, "piano", "epiano", "bell", "arp", "rage", "choir",
                                    "pad", "pluck", "nylon", "lead", "whine", "cowbell")
         ]),
-        ("Surge XT Synths", [f"surge:{k}" for k in SURGE_RECIPES if k != "bass" and available(f"surge:{k}")]),
-        ("Dexed FM Synths", [f"dexed:{i}" for i in range(len(DEXED_NAMES)) if available(f"dexed:{i}")]),
+        ("Surge XT · recorded", [f"surge:{k}" for k in SURGE_RECIPES if k != "bass"]),
+        ("SIB FM Synths", [f"dexed:{i}" for i in range(len(DEXED_NAMES))]),
     ]
-    if have_soundfont():
+    if gm_bank.installed() or have_soundfont():
         groups += [
-            ("Pianos, Keys & Bells", [f"sf:0:{p}" for p in list(range(0, 24))]),
-            ("Guitars, Harp & Plucks", [f"sf:0:{p}" for p in list(range(24, 32)) + [45, 46, 104, 108]]),
-            ("Strings & Choir", [f"sf:0:{p}" for p in [40, 41, 42, 48, 49, 50, 52, 53, 54, 110]]),
-            ("Winds & Brass", [f"sf:0:{p}" for p in list(range(56, 80))]),
-            ("Pads & Leads", [f"sf:0:{p}" for p in list(range(80, 104))]),
+            ("Pianos, Keys & Bells", [f"sf:0:{p}" for p in range(24)]),
+            ("Guitars, Harp & Plucks", [f"sf:0:{p}" for p in [*range(24, 32), 45, 46, *range(104,109)]]),
+            ("Strings & Choir", [f"sf:0:{p}" for p in [*range(40, 45), *range(48, 56), 110]]),
+            ("Winds & Brass", [f"sf:0:{p}" for p in [*range(56, 80), 109, 111]]),
+            ("Pads & Leads", [f"sf:0:{p}" for p in range(80, 104)]),
+            ("Bass", [f"sf:0:{p}" for p in range(32, 40)]),
+            ("Percussion & Effects", [f"sf:0:{p}" for p in [47, *range(112,128)]]),
         ]
     out = []
     seen = set()
@@ -419,7 +423,7 @@ def audition_sound(sound_id, sr=44100, root=60, samples=None):
         kit = sound_id.split(":", 1)[1]
         evs = [(0, "kick", 116), (2, "hat", 84), (4, "snare", 112), (6, "hat", 78),
                (8, "kick", 110), (10, "openhat", 82), (12, "clap", 110), (14, "hat", 90)]
-        stems = render_drums(kit, evs, 0.11, 1.0, sr, samples=samples)
+        stems = render_drums(kit, evs, 0.11, 1.0, sr, samples=samples, studio_bank=True)
         n = max((len(a) for a in stems.values()), default=int(sr))
         mix = np.zeros((n, 2), np.float32)
         for v, a in stems.items():
@@ -427,7 +431,8 @@ def audition_sound(sound_id, sr=44100, root=60, samples=None):
         m = float(np.abs(mix).max())
         # Include the clap on beat four and let the open hat close.
         return (mix * (0.85 / m) if m > 1e-6 else mix)[:int(1.76 * sr)]
-    if sound_id in ("live:bass", "live:upright", "live:softbass", "synth:808", "synth:sub", "synth:finger", "synth:round") or ":32" in sound_id or ":33" in sound_id or ":38" in sound_id or sound_id == "surge:bass":
+    if (sound_id in ("live:bass", "live:upright", "live:softbass", "synth:808", "synth:sub", "synth:finger",
+                     "synth:round", "surge:bass", "dexed:14", "dexed:15") or _gm_preset(sound_id) in range(32, 40)):
         base = 36 + (root % 12)
         notes = [(0, 4, base, 112, base + 12), (4, 4, base + 3, 100, None)]
         a = render_notes(sound_id, notes, 0.12, 1.05, sr)
@@ -866,15 +871,23 @@ def _choke_monophonic(buf, start_idx, prev_end, sr):
 
 # ---------------------------------------------------------------- one call for any sound
 def render_notes(sound_id, notes, sec_per_step, total_s, sr, swing=0.0, progress=None, drive=None, expressive=False,
-                 treatment=None, natural=False, *, align=False, section=False, history=(), offset=0, skip=()):
+                 treatment=None, natural=False, *, align=False, section=False, history=(), offset=0, skip=(),
+                 studio_bank=True):
     """notes: (step, len_steps, midi, vel[, glide_midi]) -> stereo float32 (total_s + tail)."""
     eng, _, rest = sound_id.partition(":")
+    # A pre-bank project on a workstation with its original plug-ins can
+    # still use them. New sessions use the same named voices on all devices.
+    local = studio_bank or sys.platform == "emscripten"
+    use_gm = (eng == "sf" and _gm_preset(sound_id) is not None and gm_bank.installed()
+              and (local or not have_soundfont()))
+    use_fm = (portable_synths.can_play(sound_id) and
+              (local or not (_vst_path("Dexed" if eng == "dexed" else "Surge XT") and _pedalboard())))
     ev = []
     origin = round(offset * sec_per_step * sr)
     # An attack written on one may start a few milliseconds before it. A
     # sampler can also truncate a fractional frame just before a rounded
     # region boundary. Play that small lead-in, then cut at the bar line.
-    preroll = min(origin, round(.12*sr)) if eng in ("synth", "live") else 0
+    preroll = min(origin, round(.12*sr))
     for nt in notes:
         st, ln, m, v = nt[:4]
         t = D.apply_swing(st+offset, swing) * sec_per_step
@@ -900,19 +913,27 @@ def render_notes(sound_id, notes, sec_per_step, total_s, sr, swing=0.0, progress
                              align=align, section=section, first=len(history) if ev else 0, skip=skip)
             return a[preroll:]
         eng, rest = "synth", session.PATCHES[rest][3]
+    if skip and eng in ("sf", "dexed", "surge"):
+        ev = [note for i, note in enumerate(ev, len(history)) if i not in skip]
+    if use_fm:
+        return portable_synths.render(sound_id, ev, sr, n_out)[preroll:]
     if eng == "sf":
         b, p = (int(x) for x in rest.split(":"))
-        a = SoundFontBank.get().render([(t, m, v, d) for t, m, v, d, _ in ev], total_s, b, p)
-        a = _resample(a, SF_RATE, sr)
+        played = [row[:4] for row in ev]
+        if use_gm:
+            a = gm_bank.render(played, total_s + preroll/sr, sr, b, p)
+        else:
+            a = SoundFontBank.get().render(played, total_s + preroll/sr, b, p)
+            a = _resample(a, SF_RATE, sr)
     elif eng == "dexed":
-        a = render_vst("Dexed", [(t, m, v, d) for t, m, v, d, _ in ev], total_s, sr, program=int(rest))
+        a = render_vst("Dexed", [row[:4] for row in ev], total_s + preroll/sr, sr, program=int(rest))
     elif eng == "surge":
-        a = render_vst("Surge XT", [(t, m, v, d) for t, m, v, d, _ in ev], total_s, sr,
+        a = render_vst("Surge XT", [row[:4] for row in ev], total_s + preroll/sr, sr,
                        recipe=SURGE_RECIPES.get(rest, ("", {}))[1])
     else:
         out = np.zeros((n_out, 2), np.float32)
         mono = rest in ("808", "sub", "finger", "round") or (
-            rest == "silk" and expressive and any(getattr(g, "mode", None) == "portamento" for *_, g in ev))
+            rest in ("silk", "vapor") and expressive and any(getattr(g, "mode", None) == "portamento" for *_, g in ev))
         prev_end = 0
         note_cache = {}
         variations = {} if rest in synth_palette.PATCHES else None
@@ -973,7 +994,7 @@ def _pitch_hat(x, semitones):
 
 def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None, variant=0, setup=None,
                  treatment=None, acoustic=False, *, window=None, country_feel=None, inside_kick=False,
-                 hand_mic="written", hat_pitch="flat", pad=None):
+                 hand_mic="written", hat_pitch="flat", pad=None, studio_bank=False):
     """events: (step, voice, vel). kit: sib | 808 | standard | … | ref (samples cut from a beat)."""
     n_out = int((total_s + 2.5) * sr)
     stems = {}
@@ -1016,29 +1037,52 @@ def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None
         # bar first can move a hi-hat one sample relative to the close mic.
         origin = round(start * sec_per_step * sr)
         events = sorted(events, key=lambda e: e[0])
-        history = (row for row in events if row[0] < start)
-        events = [row for row in events if start <= row[0] < end]
-    if kit in KIT_PRESET and have_soundfont():
-        bank = SoundFontBank.get()
+        # A downbeat may lead its bar. Split history and both preview edges
+        # by sequencer ownership, leaving the actual strike time for cropping.
+        from bisect import bisect_left
+
+        def boundary(step):
+            if step % 16:
+                return bisect_left(events, step, key=lambda row: row[0])
+            return bisect_left(events, step // 16, key=lambda row: D._slot(row[0], row[1])[0])
+
+        first, last = boundary(start), boundary(end)
+        history = events[:first]
+        if last < len(events) and events[last][0] < end and isinstance(swing, D._SwingV2):
+            # Removing a pickup can turn the preceding strokes into a triplet.
+            # Resolve their timing with the pickup present, then omit its audio.
+            events = D.swing_hits(events, swing)
+            swing = 0.
+        events = events[first:last]
+    if kit in KIT_PRESET and (gm_bank.installed() or have_soundfont()):
+        local = gm_bank.installed() and (studio_bank or sys.platform == "emscripten" or not have_soundfont())
+        preroll = min(max(origin, 0), round(.12*sr))
+
+        def perform(rows, duration, tail=2.5):
+            if local:
+                return gm_bank.render(rows, duration, sr, 128, KIT_PRESET[kit], drums=True, tail_s=tail)
+            wave = SoundFontBank.get().render(rows, duration, 128, KIT_PRESET[kit], drums=True, tail_s=tail)
+            return _resample(wave, SF_RATE, sr)
+
         by_voice = {}
         rolls = []
         for st, v, vel in D.swing_hits(events, swing):
             if v == "hat" and st in shifts:
                 rolls.append((int(st * sec_per_step * sr) - origin, vel, shifts[st]))
                 continue
-            t = max(0., st * sec_per_step - origin/sr)
+            frame = max(0, int(st * sec_per_step * sr) - origin + preroll)
+            t = math.nextafter(frame/sr, math.inf)
             by_voice.setdefault(v, []).append((t, GM_DRUM_NOTE.get(v, 38), vel, 0.2))
         for v, ev in by_voice.items():
-            stems[v] = _fit(_resample(bank.render(ev, total_s, 128, KIT_PRESET[kit], drums=True), SF_RATE, sr), n_out)
+            stems[v] = _fit(perform(ev, total_s + preroll/sr)[preroll:], n_out)
         if rolls:
             if "hat" not in stems:
                 stems["hat"] = np.zeros((n_out,2), np.float32)
             cache = {}
             for i, vel, shift in rolls:
                 if (vel, shift) not in cache:
-                    shot = bank.render([(0., GM_DRUM_NOTE["hat"], vel, .2)], .25, 128,
-                                       KIT_PRESET[kit], drums=True, tail_s=.2)
-                    cache[vel, shift] = _pitch_hat(_resample(shot, SF_RATE, sr), shift)
+                    shot = perform([(0., GM_DRUM_NOTE["hat"], vel, .2)], .25, .2)
+                    cache[vel, shift] = _pitch_hat(shot, shift)
                 x = cache[vel, shift]
                 first, stop = max(i,0), min(n_out, i+len(x))
                 if stop > first:

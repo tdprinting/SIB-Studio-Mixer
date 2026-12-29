@@ -153,6 +153,109 @@ def slot(bar):
     return (bar.i + 4 * (bar.role == "Loop B")) % 8
 
 
+def develop_kicks(plan, bar, written, call, reply):
+    """Repeat the opening syncopation, trading its answer between the two fours."""
+    key = mode(plan)
+    i = slot(bar)
+    verse = bar.role == "Verse"
+    seed = plan["rhythm"]["seed"]
+    # Choose once for the whole phrase. Either the call carries through
+    # beat three or the response picks up its missing accent. Reverse the
+    # exchange on a return, including the second eight of a long verse.
+    shape = random.Random(seed ^ 0x729D).randrange(6)
+    cycle = bar.visit + bar.i // 8 + int(verse)
+    short = bool((shape + cycle) % 2)
+    rest = (3, 5, 7)[(shape // 2 + cycle) % 3]
+    cue = call[1]
+    echo = min(14, cue + 8)
+    # Lift the answer from the other half of the original figure. When
+    # both feet hit the same subdivision, answer on a straight eighth.
+    catch = call[2] if key == "push" else next((s for s in reply if 2 <= s <= 7), call[-1] - 8)
+    if catch == cue or catch not in (2, 3, 5, 6, 7):
+        catch = 2 if cue == 6 else 6
+    head = (0, cue)
+
+    if i < 2:
+        if verse:
+            if i == 1 and key != "late":
+                if written[-1] >= 9:
+                    return 0, written[-1]
+                if rest == 3:
+                    return 0, echo
+                if bar.visit and not short:
+                    return 0, catch
+                return (0,)
+            return written
+        if key == "push" and short:
+            # Hand the second half of the double to the answering bar.
+            return (0, cue, written[-1]) if not i else (0, catch, written[-1])
+        if not i and key == "float" and len(written) == 3 and short and written[-1] >= 11:
+            # Feather one stroke after the clap. Keep the original landing
+            # and the full bar of air over the answering bass note.
+            return 0, cue, written[-1] - 2, written[-1]
+        if not i and key == "late" and short:
+            # Set up the delayed re-entry with a straight eighth when
+            # the call already leans on a swung sixteenth.
+            return 0, cue, 10 if cue % 2 else reply[1]
+        if not i and not key and short:
+            return (*head, *(s for s in written[2:] if s >= 9))
+        return written
+
+    if i in (2, 6):
+        if verse and not bar.visit and bar.i < 4:
+            return written
+        if bar.final_hook and written[-1] == 14:
+            return 0, cue, 14
+        if key == "push":
+            # A double is a single bass gesture. Keep the two strokes
+            # close on either side of the clap, without an octave jump.
+            if len(written) == 3 and written[1] < 8:
+                return 0, cue, min(cue + 3, catch)
+            if len(written) > 1 and written[-1] >= 9:
+                return written
+            return head if not verse else written
+        if verse:
+            if key == "late" and len(written) > 1:
+                # The isolated second foot carries the octave answer.
+                return written
+            if (i == 2) != short:
+                return head if rest != 5 else (0, catch)
+            return written if len(written) == 2 and written[-1] >= 9 else (0,)
+        if i == 2:
+            if not short and rest == 3:
+                return 0, echo
+            return head if short or rest == 5 else (0, cue, echo)
+        # Bring back the missing half of bar three. On a sparse call
+        # use the other player's offbeat instead of a second double.
+        if short and rest != 7:
+            return 0, cue, echo
+        return head if rest != 7 else (0, catch)
+
+    if i == 4:
+        if bar.final_hook:
+            return head
+        if verse:
+            return (0, catch) if rest == 7 else head
+        if len(written) > 1 and written[-1] >= 9 and (key == "late" or rest == 5):
+            return 0, written[-1]
+        return (0,)
+
+    # Bars four, six and eight already have a bass pickup writer. Leave
+    # its landing alone, alternating a light anticipation and a long rest
+    # before it. Preserve the opening verse stop and the cut into a lyric.
+    if verse and not bar.visit and bar.i < 4:
+        return written
+    if verse and not bar.visit and i == 5:
+        return (0, *written[1:])
+    tail = tuple(s for s in written if s >= 9)
+    if i == rest or verse and (i != 3 or not short):
+        return (0, *tail)
+    # Between the answer and the returning cue, lean on an eighth on
+    # the opposite beat instead of repeating the same pickup three times.
+    accent = {3: catch, 5: 6 if catch < 5 else 2, 7: cue}[i]
+    return (0, accent, *tail)
+
+
 def feet(plan, bar):
     seed = plan["rhythm"]["seed"]
     key = mode(plan)

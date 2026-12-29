@@ -16,7 +16,7 @@ import numpy as np
 from .. import analysis, dsp
 from . import rap, texture, motion, interplay, guitar, balance, ambience, flow, continuity, production_mix, studio_depth, sends
 from .drums import apply_swing, swing_for
-from . import country_trap
+from . import country_trap, echo_pocket
 
 
 def _eq(x, sr, *bands):
@@ -224,8 +224,12 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
     send = sends.route(plan, kind)
     room = functools.partial(send.reverb, plan=plan, partitioned=studio)
     natural = bool((plan.get("playing") or {}).get("country"))
+    lead_clock = None
+    if (kind == "melody" and send.echo and echo_pocket.enabled(plan)
+            and score is not None and "melody" in score):
+        lead_clock = echo_pocket.LeadClock(plan, sr, score)
     if not country_trap.active(plan):
-        a = texture.print_part(a,sr,plan,kind)
+        a = texture.print_part(a,sr,plan,kind,lead_clock=lead_clock)
     a = motion.process(a,sr,plan,kind,score=score)
     recorded = plan["sounds"].get(kind, "").startswith("live:")
     tone = production_mix.tone(plan, kind)
@@ -325,8 +329,15 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
         if natural:
             a = _eq(a,sr,("peak",2600,-1.8,1.1))
         else:
-            a = send.delay(a, sr, bpm=plan["bpm"], division="1/8D", feedback=0.28,
-                           mix=.075 if recorded else .13, ping_pong=True)
+            # Keep the continuous delay's pitch stable. Let the scored throws
+            # carry the groove and clear this quieter bed at the next pick.
+            direct = a
+            level = .075 if recorded else .13
+            a = send.delay(direct, sr, bpm=plan["bpm"], division="1/8D", feedback=0.28,
+                           mix=level*.7 if lead_clock is not None else level, ping_pong=True)
+            if lead_clock is not None:
+                lead_clock.protect(a, direct=direct)
+            del direct
         a = room(a, sr, decay_s=1.6, predelay_ms=30, mix=0.16)
         a = dsp.stereo_width(a, 1.2)
         a = a * (1 - 0.3 * (1 - duck))

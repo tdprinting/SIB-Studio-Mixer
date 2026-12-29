@@ -12,14 +12,17 @@ what it learned (up to 70 %), so beats drift toward what you like. Everything st
 """
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import os
+import random
 import time
 
 from . import drums as D
 from . import theory as T
 
 VERSION = 1
+MAX_CONFIDENCE = .7
 
 
 def brain_path():
@@ -37,6 +40,12 @@ def _tempo_bucket(bpm):
         return None
     b = float(bpm)
     return "slow" if b < 105.0 else ("mid" if b < 135.0 else "fast")
+
+
+def _positive(table):
+    # Old files can contain zeroes from a thumbs down. The phrase writer
+    # gives even a zero-weight entry a minimum chance if it reaches its pool.
+    return {k: w for k, w in table.items() if w > 0}
 
 
 class BeatBrain:
@@ -87,7 +96,7 @@ class BeatBrain:
 
     def confidence(self, style):
         w = self.data["styles"].get(style, {}).get("weight", 0.0)
-        return min(0.7, w / (w + 4.0))
+        return min(MAX_CONFIDENCE, w / (w + 4.0))
 
     def grids(self, style):
         return self.data["styles"].get(style, {}).get("grids")
@@ -95,37 +104,45 @@ class BeatBrain:
     def style_stats(self, style):
         return self.data["styles"].get(style, {})
 
-    def progressions(self, mood=None):
-        p = self.data["progressions"]
+    def _tables(self, style):
+        # Keep the original aggregate for the inspector and for v1 memories
+        # that predate per-style feedback. A new style starts with empty tables.
+        if not style:
+            return self.data
+        stats = self.style_stats(style)
+        return stats.get("taste", self.data) if stats else {}
+
+    def progressions(self, mood=None, *, style=None):
+        p = self._tables(style).get("progressions", {})
         if mood:
             out = dict(p.get(mood) or {})
             # Also blend in reference-learned progressions stored by scale ("major" / "minor")
             scale_bucket = "major" if mood in ("romantic", "happy") else "minor"
             for k, w in (p.get(scale_bucket) or {}).items():
                 out[k] = round(out.get(k, 0.0) + 0.75 * w, 3)
-            if out:
-                return out
+            if out or style:
+                return _positive(out)
         merged = {}
         for tab in p.values():
             for k, w in tab.items():
                 merged[k] = merged.get(k, 0) + w
-        return merged
+        return _positive(merged)
 
-    def melody_rhythms(self, bpm=None):
+    def melody_rhythms(self, bpm=None, *, style=None):
+        tables = self._tables(style)
         bucket = _tempo_bucket(bpm)
-        by_t = self.data.get("melody_rhythms_by_tempo") or {}
+        by_t = tables.get("melody_rhythms_by_tempo") or {}
+        merged = dict(tables.get("melody_rhythms") or {})
         if bucket and isinstance(by_t, dict) and by_t.get(bucket):
-            merged = dict(self.data.get("melody_rhythms") or {})
             for k, w in by_t[bucket].items():
                 merged[k] = round(merged.get(k, 0.0) + 1.5 * w, 3)
-            return merged
-        return self.data["melody_rhythms"]
+        return _positive(merged)
 
-    def melody_steps(self):
-        return self.data["melody_steps"]
+    def melody_steps(self, *, style=None):
+        return _positive(self._tables(style).get("melody_steps", {}))
 
-    def favourite_sound(self, part, rng=None):
-        tab = self.data["sounds"].get(part)
+    def favourite_sound(self, part, rng=None, *, style=None):
+        tab = self._tables(style).get("sounds", {}).get(part)
         if not tab:
             return None
         good = {k: w for k, w in tab.items() if w > 0.5}
@@ -136,19 +153,69 @@ class BeatBrain:
             return rng.choices(ks, [good[k] for k in ks])[0]
         return max(good, key=good.get)
 
+    def suggestions(self, style, mood, seed):
+        """Sample optional influences once, without advancing the composer's RNG."""
+        confidence = self.confidence(style)
+        if not confidence:
+            return {}
+        stats = self.style_stats(style)
+        rng = random.Random(seed ^ 0xB34A)
+        # Draw the gates first. Adding a favourite shouldn't change whether
+        # this take follows a chart. Keep most tempos and charts home-grown.
+        tempo, harmony, melody, sound = (rng.random() for _ in range(4))
+        result = {}
+        if tempo < .5 * confidence and stats.get("bpm"):
+            result["bpm"] = rng.choice(stats["bpm"])
+        if melody < confidence:
+            result["melody"] = True
+        charts = self.progressions(mood, style=style)
+        if (charts and style == "country" and "taste" not in stats
+                and confidence == MAX_CONFIDENCE):
+            # Established v1 country charts used a separate writer from
+            # band turnarounds. Keep that chart mix until new feedback.
+            result["progression"] = T.pick_progression(mood, rng, charts, confidence)
+        elif charts and harmony < .5 * confidence:
+            key = rng.choices(list(charts), weights=list(charts.values()))[0]
+            try:
+                degrees = [int(d) for d in key.split("-")]
+            except ValueError:
+                degrees = []
+            if 2 <= len(degrees) <= 8 and all(0 <= d < 7 for d in degrees):
+                result["progression"] = degrees
+        if sound < confidence:
+            # Leave two seats for the current band, even after many likes.
+            parts = [part for part in ("melody", "chords", "counter")
+                     if self.favourite_sound(part, style=style)]
+            if parts:
+                part = rng.choice(parts)
+                result["sounds"] = {part: self.favourite_sound(part, rng, style=style)}
+        return result
+
     # ------------------------------------------------------------ learning
+    def _feedback_tables(self, style):
+        return self.data, self.data["styles"][style]["taste"]
+
     def _update_style(self, style, grids, weight, swing=None, bpm=None):
-        st = self.data["styles"].setdefault(style, dict(weight=0.0, grids={}, swing=0.0, bpm=[]))
-        w0 = st["weight"]
+        st = self.data["styles"].setdefault(style, {})
+        st.setdefault("grids", {})
+        w0 = st.get("weight", 0.)
+        if "taste" not in st:
+            # Only a single-style v1 file has unambiguous provenance. Never
+            # attribute a whole mixed library to the next band being rated.
+            st["taste"] = {}
+            if w0 > 0 and len(self.data["styles"]) == 1:
+                for key in ("progressions", "sounds", "melody_steps", "melody_rhythms",
+                            "melody_rhythms_by_tempo"):
+                    st["taste"][key] = deepcopy(self.data[key])
         w1 = max(0.0, w0 + weight)
         if weight > 0:
             for v, g in grids.items():
                 old = st["grids"].get(v, D.STYLES.get(style, D.STYLES["trap"])["grids"].get(v, [0.0] * 16))
                 st["grids"][v] = [round((o * w0 + n * weight) / max(w1, 1e-9), 4) for o, n in zip(old, g)]
             if swing is not None:
-                st["swing"] = round((st["swing"] * w0 + swing * weight) / max(w1, 1e-9), 4)
+                st["swing"] = round((st.get("swing", swing) * w0 + swing * weight) / max(w1, 1e-9), 4)
             if bpm:
-                st["bpm"] = (st["bpm"] + [round(bpm, 1)])[-40:]
+                st["bpm"] = (st.get("bpm", []) + [round(bpm, 1)])[-40:]
         else:                                   # disliked: push the learned grid away from this pattern
             tmpl = D.STYLES.get(style, D.STYLES["trap"])["grids"]
             for v, g in grids.items():
@@ -164,9 +231,10 @@ class BeatBrain:
         style_mood = D.STYLES.get(style, {}).get("mood", "dark")
         key = "-".join(str(int(d)) for d in feats.get("progression", [])[:4])
         if key:
-            for bucket in {scale_bucket, style_mood}:
-                tab = self.data["progressions"].setdefault(bucket, {})
-                tab[key] = round(tab.get(key, 0) + weight, 3)
+            for tables in self._feedback_tables(style):
+                for bucket in {scale_bucket, style_mood}:
+                    tab = tables.setdefault("progressions", {}).setdefault(bucket, {})
+                    tab[key] = round(tab.get(key, 0) + weight, 3)
         self.data["examples"] += 1
         self._log("learned", name or "a beat", style)
         self.save()
@@ -176,27 +244,32 @@ class BeatBrain:
         w = 1.5 if liked else -1.0
         grids = plan_grids(plan)
         self._update_style(plan["style"], grids, w, plan.get("swing"), plan.get("bpm"))
-        mood_tab = self.data["progressions"].setdefault(plan.get("mood", "dark"), {})
+        for tables in self._feedback_tables(plan["style"]):
+            self._rate_parts(tables, plan, w)
+        self.data["ratings"] += 1
+        self._log("liked" if liked else "disliked", plan.get("title", "beat"), plan["style"])
+        self.save()
+
+    @staticmethod
+    def _rate_parts(tables, plan, w):
+        mood_tab = tables.setdefault("progressions", {}).setdefault(plan.get("mood", "dark"), {})
         key = "-".join(str(d) for d in plan["progression"])
         mood_tab[key] = round(max(0.0, mood_tab.get(key, 0) + w), 3)
         tb = _tempo_bucket(plan.get("bpm"))
-        by_t = self.data.setdefault("melody_rhythms_by_tempo", {})
+        by_t = tables.setdefault("melody_rhythms_by_tempo", {})
         tb_tab = by_t.setdefault(tb, {}) if tb else None
         for pat in plan.get("melody_rhythms", []):
-            t = self.data["melody_rhythms"]
+            t = tables.setdefault("melody_rhythms", {})
             t[pat] = round(max(0.0, t.get(pat, 0) + w), 3)
             if tb_tab is not None:
                 tb_tab[pat] = round(max(0.0, tb_tab.get(pat, 0) + w), 3)
         for step in plan.get("melody_steps", []):
-            t = self.data["melody_steps"]
+            t = tables.setdefault("melody_steps", {})
             k = str(max(-5, min(5, step)))
             t[k] = round(max(0.0, t.get(k, 0) + 0.2 * w), 3)
         for part, sid in plan.get("sounds", {}).items():
-            t = self.data["sounds"].setdefault(part, {})
+            t = tables.setdefault("sounds", {}).setdefault(part, {})
             t[sid] = round(t.get(sid, 0) + w, 3)
-        self.data["ratings"] += 1
-        self._log("liked" if liked else "disliked", plan.get("title", "beat"), plan["style"])
-        self.save()
 
     def _log(self, what, name, style):
         self.data["history"] = (self.data["history"] + [dict(t=time.time(), what=what, name=name, style=style)])[-200:]

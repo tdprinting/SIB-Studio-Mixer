@@ -246,7 +246,7 @@ def _sustain(a, step, seed, route, first_bar=None):
     return a
 
 
-def print_part(a, sr, plan, part):
+def print_part(a, sr, plan, part, *, lead_clock=None):
     """Per-genre print before the normal stem EQ, sends, levels and vocal space."""
     c = active(plan)
     bus = sends.route(plan, part)
@@ -301,11 +301,13 @@ def print_part(a, sr, plan, part):
         # full lower register, so avoid doubling this part down an octave.
         direct = _filter(a,sr,max(cutoff,3700),"lowpass")
         return room(direct, direct, 1.35, .4)
-    if sound in ("synth:tapekeys", "synth:prism", "synth:drift", "synth:silk", "synth:halo", "synth:velvet", "live:felt"):
+    if sound in ("synth:tapekeys", "synth:prism", "synth:drift", "synth:silk", "synth:halo", "synth:velvet",
+                 "synth:vapor", "synth:alloy", "live:felt"):
         # These patches already contain moving doubles. Keep the attack
         # clear, with just the darker partials feeding the stereo return.
         air = {"synth:tapekeys": .26, "synth:prism": .34, "synth:drift": .19,
-               "synth:silk": .29, "synth:velvet": .22, "synth:halo": .16, "live:felt": .39}[sound]
+               "synth:silk": .29, "synth:velvet": .22, "synth:halo": .16, "live:felt": .39,
+               "synth:alloy": .28, "synth:vapor": .24}[sound]
         send = _filter(a, sr, cutoff, "lowpass")
         return room(a, send, 1.48 if keys else 1.1, air)
     if played and sound in ("live:harp", "live:piano", "live:grand", "live:strings", "live:cello"):
@@ -339,5 +341,10 @@ def print_part(a, sr, plan, part):
         n = int(step*(3 if route in ("night","coast") else 6))
         if 0<n<len(a):
             tap = _filter(a[:-n,::-1],sr,1300,"lowpass")
+            if lead_clock is not None:
+                # This fixed tap also feeds the lead effect and ping-pong bus.
+                # Keep its stereo character behind the scored answer.
+                tap *= .4
+                lead_clock.protect(tap, n)
             a[n:] += tap*np.array([.075,.255],np.float32)
     return a

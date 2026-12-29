@@ -35,9 +35,14 @@ IDEAS = [
     "bouncy jersey club pluck",
     "late-night rap instrumental with granular Tape Keys in the hooks, nylon guitar and a deep round 808",
     "psychedelic trap instrumental with granular Drift Pad, glass lead and descending hat rolls",
+    "late night rap beat, from heartbreak to hope, felt piano chords and clean guitar replies",
+    "tense trap instrumental with Alloy Bell, Drift Pad and a deep sliding 808, tension and release",
+    "nostalgic boom bap beat with jazz guitar and upright piano",
+    "tender R&B beat with room for my voice and a slow build",
+    "country instrumental with a quiet start and a defiant finish, fiddle and steel-string guitar",
 ]
 PRESET_DEFAULTS = dict(style=None, mood=None, progression="auto", chord_rhythm="auto", flow="auto",
-                       bpm=0, energy=100, swing=-1, drive=-1, glide=-1, humanize=20)
+                       emotion=None, arc=None, bpm=0, energy=100, swing=-1, drive=-1, glide=-1, humanize=20)
 BREAKS = {0.: "Play through", .5: "Half-beat pause", 1.: "1-beat pause",
           1.5: "1½-beat pause", 2.: "2-beat pause"}
 
@@ -49,20 +54,21 @@ def compose(auto, **options):
 
 def catalog():
     """Select the portable instruments explicitly, independent of the build host's plugins."""
-    bank = E.S.session
-    bass = ["live:"+k for k in bank.BASSES] + ["synth:"+k for k in ("808", "sub", "finger", "round")]
-    sounds = {"live:"+k: v[0] for k,v in bank.PATCHES.items()}
-    sounds.update({"synth:"+k: v for k,v in E.S.SYNTH_NAMES.items()})
+    groups = {name: {k:v for k,v in rows if E.S.portable_sound(k, "melody") == k}
+              for name, rows in E.S.catalog_grouped()}
+    melodic = {k:v for rows in groups.values() for k,v in rows.items()}
+    bass = {k:v for k,v in E.S.catalog("bass") if E.S.portable_sound(k, "bass") == k}
+    kits = {k:v for k,v in E.S.catalog("drums") if k != "kit:ref" and E.S.portable_sound(k, "drums") == k}
     return dict(
         presets=E.BEAT_PRESETS, defaults=PRESET_DEFAULTS, ideas=IDEAS,
         styles={k:v["name"] for k,v in E.D.STYLES.items()},
-        sounds=sounds, melodic={k:v for k,v in sounds.items() if k not in bass},
-        bassSounds={k:sounds[k] for k in bass},
-        kits={"kit:"+k:E.S.KITS[k] for k in (*bank.KITS, "sib")},
+        sounds={**melodic, **bass}, melodic=melodic, bassSounds=bass, kits=kits,
+        instrumentGroups={name:list(rows) for name, rows in groups.items() if rows},
         scales=list(E.T.SCALES), forms={k:v[0] for k,v in E.SONG_FORMS.items()},
         flows=E.song_flow.CHOICES, fills=E.rhythm.FILL_MODES, bass=E.rhythm.BASS_MODES,
         density=E.balance.DENSITY, ambience=E.ambience.SCENES, ambienceLevels=E.ambience.LEVELS,
         vocals=E.voices.MODES, credit=E.voices.CREDIT, moods=list(E.T.MOODS),
+        emotions=E.expression.EMOTIONS, arcs=E.expression.ARCS,
         directions={k:v.name for k,v in E.production.DIRECTIONS.items()},
         progressions={**{k:v[0] for k,v in E.T.NAMED_PROGRESSIONS.items()}, **E.country.CHANGES},
         qualities=E.T.QUALITY_LABELS, chordRhythms=E.T.CHORD_RHYTHMS,
@@ -102,6 +108,12 @@ def settings(p, *, include_inactive=False):
 
     band = "Performance"
     add(band, "density", "Density", p.get("density", "original"), E.balance.DENSITY)
+    if E.expression.available(dict(p, density="balanced")):
+        emotion, arc = E.expression.settings(dict(p, density="balanced"))
+        for key, label, value, choices in (("emotion", "Emotion", emotion, E.expression.EMOTIONS),
+                                           ("arc", "Song arc", arc, E.expression.ARCS)):
+            add(band, key, label, value, choices, when={"density": [k for k in E.balance.DENSITY if k != "original"]},
+                enabled=E.expression.available(p))
     if any(s.startswith("live:") and k not in edited for k,s in p["sounds"].items()):
         add(band, "feel", "Player feel", p.get("player_feel"),
             {None:"As arranged", **{k:k.capitalize() for k in E.performance.FEELS}})
@@ -244,6 +256,8 @@ def apply_settings(plan, changes):
             p = dict(p, player_feel=v)
         elif k == "density":
             p = dict(p, density=v)
+    if "emotion" in changes or "arc" in changes:
+        p = E.expression.change(p, emotion=changes.get("emotion"), arc=changes.get("arc"))
     sub = {k:changes[k] for k in ("tone","lower","pickups","presence") if k in changes}
     if sub:
         p = E.sub_bass.change(p,**sub)

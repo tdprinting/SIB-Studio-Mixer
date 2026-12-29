@@ -32,7 +32,10 @@ def test_portable_catalog_matches_desktop_and_each_preset_has_working_defaults()
     assert len(c["presets"]) == len(E.BEAT_PRESETS) >= 73
     assert set(c["forms"]) == set(E.SONG_FORMS)
     assert set(c["sounds"]) == set(c["melodic"]) | set(c["bassSounds"])
-    assert set(c["kits"]) == {"kit:"+k for k in (*E.S.session.KITS, "sib")}
+    assert set(c["kits"]) == set(dict(E.S.catalog("drums"))) - {"kit:ref"}
+    assert c["melodic"] == dict(E.S.catalog("melodic"))
+    assert c["bassSounds"] == dict(E.S.catalog("bass"))
+    assert [i for ids in c["instrumentGroups"].values() for i in ids] == list(c["melodic"])
     assert set(c["directions"]) == set(E.production.DIRECTIONS)
     for i,spec in enumerate(c["presets"]):
         opts = {**c["defaults"], **spec, "seed": i}
@@ -158,13 +161,25 @@ def test_single_hook_preview_stays_compact(tmp_path):
     assert wav.subtype == "PCM_16" and wav.frames == round(4*240*wav.samplerate/145)
 
 
+def test_unavailable_user_sounds_are_only_substituted_during_playback(tmp_path):
+    p = plan(length="loop", bpm=152)
+    p["sounds"].update(melody="sf:4:52", counter="synth:external", drums="kit:ref")
+    data = E.serializable_plan(p)
+    info, = through_worker(action="inspect", plan=data)["takes"]
+    assert info["substitutions"] == dict(melody="synth:piano", counter="synth:piano", drums="kit:sib")
+    assert info["plan"]["sounds"] == p["sounds"]
+    through_worker(action="midi", plan=data)
+    E.write_midi(p, tmp_path/"original.mid")
+    assert (tmp_path/"song.mid").read_bytes() == (tmp_path/"original.mid").read_bytes()
+
+
 def test_recording_and_stem_pack_keep_original_desktop_choices(tmp_path):
     p = plan(length="loop", bpm=152)
     p["sounds"]["melody"] = "sf:0:52"
     data = E.serializable_plan(p)
     info = through_worker(action="inspect", plan=data)["takes"][0]
     assert info["plan"]["sounds"] == p["sounds"]
-    assert info["substitutions"]["melody"].startswith("synth:")
+    assert info["substitutions"] == {}
     assert through_worker(action="chart",plan=data)["chart"].strip() == E.chord_chart(p).strip()
     result = through_worker(action="recording",plan=data,sr=44100)
     recording = tmp_path/"output.wav"

@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import re
 
-from . import synth_palette
+from . import studio_players, synth_palette
 
 
-_PATCH = "|".join(re.escape(s) for s in sorted(synth_palette.WORDS, key=len, reverse=True))
-_LEADS = ("synth:lead", "synth:silk", "synth:rage", "synth:whine", "surge:lead", "surge:whine",
+_PATCH = "|".join(re.escape(s) for s in sorted((*synth_palette.WORDS, *studio_players.WORDS),
+                                               key=len, reverse=True))
+_LEADS = ("synth:lead", "synth:silk", "synth:vapor", "synth:rage", "synth:whine", "surge:lead", "surge:whine",
           "sf:0:80", "sf:0:81")
 
 _INTRO_COUNT = r"(?:one|two|four|eight|[1248])[ -]bars?"
@@ -303,17 +304,20 @@ _EXCLUDE = {
     "acoustic guitar": ("guitar", "nylon", "steelgtr", "stickgtr"),
     "clean guitar": ("clean",), "nylon guitar": ("nylon",), "jazz guitar": ("jazzgtr",),
     "steel-string guitar": ("steelgtr",), "steel string guitar": ("steelgtr",),
-    "piano": ("grand", "piano", "felt", "stage73", "fmkeys"),
-    "electric piano": ("stage73", "fmkeys"), "stage73": ("stage73",), "stage 73": ("stage73",),
+    "piano": ("grand", "piano", "felt", "stage73", "fmkeys", "cp80", "pianet", "wurli"),
+    "electric piano": ("stage73", "fmkeys", "cp80", "pianet", "wurli"),
+    "stage73": ("stage73",), "stage 73": ("stage73",),
     "fiddle": ("solo",), "flute": ("flute",), "harmonica": ("harmonica",),
     "banjo": ("banjo",), "strings": ("strings", "pizz", "cello", "solo"),
-    "organ": ("organ",), "harp": ("harp",), "cello": ("cello",), "sax": ("sax",),
+    "organ": ("organ", "drawbar"), "harp": ("harp",), "cello": ("cello",), "sax": ("sax",),
     "brass": ("brass", "trumpet", "horn"), "trumpet": ("brass", "trumpet"), "bell": ("vibes",),
 }
 
 
 def player_sounds(item):
     """Sound IDs covered by a named performer, including portable alternatives."""
+    if item in studio_players.WORDS:
+        return {"live:"+studio_players.WORDS[item]}
     if item in synth_palette.WORDS:
         return {"synth:"+synth_palette.WORDS[item]}
     if re.fullmatch(_FELT, item):
@@ -330,16 +334,18 @@ def player_sounds(item):
     if name == "guitar":
         blocked.update("sf:0:"+str(n) for n in range(24,32))
     if name == "piano":
-        blocked.update(("synth:tapekeys", "synth:epiano", "synth:piano", "dexed:7"))
+        blocked.update(("synth:tapekeys", "synth:epiano", "synth:piano", "dexed:7", "dexed:8", "dexed:9", "dexed:10"))
         blocked.update("sf:0:"+str(n) for n in range(6))
     elif name == "electric piano":
-        blocked.update(("synth:tapekeys", "synth:epiano", "sf:0:4", "sf:0:5"))
+        blocked.update(("synth:tapekeys", "synth:epiano", "sf:0:2", "sf:0:4", "sf:0:5", "dexed:10"))
+    elif name == "organ":
+        blocked.update(("dexed:16", "sf:0:16", "sf:0:17", "sf:0:18", "sf:0:19"))
     elif name == "pad":
         blocked.update(("synth:pad", "synth:drift", "synth:halo", "surge:pad"))
     elif name == "brass":
         blocked.add("synth:velvet")
     elif name == "bell":
-        blocked.update(("synth:bell", "synth:prism"))
+        blocked.update(("synth:bell", "synth:prism", "synth:alloy"))
     return blocked
 
 
