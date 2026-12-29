@@ -88,11 +88,11 @@ function input(parent,id,title,type,min,max,step,initial){
 const val=id=>$('#'+id)?.value
 function metadata(){
  const name=C.presets[+val('preset')]?.name||'Custom beat'
- $('#presetName').textContent=name.split(' · ').at(-1)
+ $('#presetName').textContent=name.split(' Â· ').at(-1)
  $('#tag').textContent=val('preset')===''?'CUSTOM':'PRESET '+String(+val('preset')+1).padStart(2,'0')
  if(!val('preset'))$('#presetName').textContent='Custom beat'
  const bpm=val('bpm')?val('bpm')+' BPM':'Auto tempo'
- $('#meta').replaceChildren(el('span',C.styles[val('style')]||'Auto genre'),el('span',bpm+'  ·  '+(val('mood')?pretty(val('mood')):'Auto mood')))
+ $('#meta').replaceChildren(el('span',C.styles[val('style')]||'Auto genre'),el('span',bpm+'  Â·  '+(val('mood')?pretty(val('mood')):'Auto mood')))
  $('#position').textContent=val('preset')===''?'Custom':(+val('preset')+1)+' / '+C.presets.length
  repaint()
 }
@@ -101,7 +101,7 @@ function preset(i){
  const p=i===''?{}:C.presets[+i]
  for(const [id,init] of Object.entries({idea:'',bpm:'',mood:'',style:'',length:'auto_song',humanize:26,glide:-1,drive:-1,swing:-1,energy:100,root:'',scale:'',seed:'',flow:'auto',density:'balanced',environment:'rain',progression:'auto',chord_rhythm:'auto',direction:'',palette:'session',fills:'auto',bass:'auto',voice:'',lead:'',kit:'',harmony:'',low:'',reply:''})){
   const control=$('#'+id)
-  control.value=p[id]??init
+  control.value=id==='bpm'&&p.bpm===0?'':p[id]??init
   if(control.type==='range')control.oninput()
  }
  metadata()
@@ -112,11 +112,11 @@ async function init(){
     .catch(()=>toast('Offline mode needs HTTPS.'))
  }
  C=await(await fetch('catalog.json')).json()
- $('#credits').textContent='SIB Studio Mixer '+C.version+' · Tevin Dahl and Erik Lewis. '+C.credit
+ $('#credits').textContent='SIB Studio Mixer '+C.version+' Â· Tevin Dahl and Erik Lewis. '+C.credit
  C.presets.forEach((p,i)=>$('#preset').add(new Option(p.name,String(i))))
  $('#preset').add(new Option('Custom beat',''))
  control('#primary','style','Genre',{...auto,...C.styles})
- input('#primary','bpm','Tempo · BPM','number',40,220,1,'')
+ input('#primary','bpm','Tempo Â· BPM','number',40,220,1,'')
  control('#primary','mood','Mood',{...auto,...list(C.moods)})
  control('#primary','length','Length',C.forms)
  for(const [id,title,choices] of [
@@ -222,7 +222,7 @@ function playResult(data,index,part,group){
   const b=btn(t.plan.take||'Take '+(i+1),()=>rerender({},part,i))
   b.setAttribute('aria-pressed',index===i);holder.append(b)
  })
- transport(audio,title,[C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' · '),part==='full'?'FULL MIX':'4 BARS  /  '+part.toUpperCase(),part!=='full'||p.length.startsWith('loop')&&!p.custom_sections)
+ transport(audio,title,[C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' Â· '),part==='full'?'FULL MIX':'4 BARS  /  '+part.toUpperCase(),part!=='full'||p.length.startsWith('loop')&&!p.custom_sections)
  editor(info,C,(ops,section=part)=>rerender(ops,section,index,true),section=>rerender({},section),part,history.length?undo:null)
 }
 const rerender=guard(async(ops,part,index=session.index,edited=false)=>{
@@ -235,7 +235,7 @@ const rerender=guard(async(ops,part,index=session.index,edited=false)=>{
  if(switching){
   if(paused)player.pause()
   if(position)player.currentTime=position
-  toast(ops.scene?'Atmospheric FX · '+C.ambience[ops.scene]:ops.beatVocals?'Beat vocals on':'Beat vocals off')
+  toast(ops.scene?'Atmospheric FX Â· '+C.ambience[ops.scene]:ops.beatVocals?'Beat vocals on':'Beat vocals off')
  }
 })
 const undo=guard(async()=>{
@@ -266,7 +266,7 @@ function raw(audio,name,description,project=null){
  transport(audio,name,description,project?'PROJECT PREVIEW':'AUDIO',false)
  if(project){
   const target=$('#project')
-  project.tracks.forEach(t=>target.append(el('p',t.name+' · '+t.clips.length+' clips'+(t.mute?' · Muted':t.solo?' · Solo':''))))
+  project.tracks.forEach(t=>target.append(el('p',t.name+' Â· '+t.clips.length+' clips'+(t.mute?' Â· Muted':t.solo?' Â· Solo':''))))
 
  }
 }
@@ -285,18 +285,18 @@ const openFiles=guard(async selected=>{
   const p=JSON.parse(await doc.text()),folder=projectDir(doc)
   if(!Array.isArray(p.tracks)||!p.files)throw Error('This is not a SIB desktop session.')
   const printed=resolveMedia(files,'SIB preview.wav',folder)
-  if(printed)return raw(printed,p.name,'Desktop print · effects included',p)
+  if(printed)return raw(printed,p.name,'Desktop print Â· effects included',p)
   if(!sources(p).length&&p.lyrics?.text){openWriting(p);show('write');return}
   const missing=[...new Set(sources(p).map(({c})=>p.files[c.file_id]?.path).filter(s=>!s||!resolveMedia(files,s,folder)))]
   if(missing.length){
    pendingFiles=files
-   sheet('Add project audio',el('p','The .sibproj stores edits separately from the recordings. Select the matching files from Audio, or open a ZIP containing the project and Audio folder.'),el('p',missing.slice(0,8).join(' · ')),
+   sheet('Add project audio',el('p','The .sibproj stores edits separately from the recordings. Select the matching files from Audio, or open a ZIP containing the project and Audio folder.'),el('p',missing.slice(0,8).join(' Â· ')),
     ...(p.lyrics?.text?[btn('Open lyrics without audio',()=>{pendingFiles=[];close();openWriting(p);show('write')})]:[]),
     btn('Select matching audio',()=>{close();$('#files').click()},'main'),btn('Cancel',()=>{pendingFiles=[];close()}))
    return
   }
   work(true);$('#cancel').hidden=true
-  try{raw(await preview(p,files,folder,progress),p.name,'Clip preview · levels, fades and pan · desktop effects bypassed',p)}
+  try{raw(await preview(p,files,folder,progress),p.name,'Clip preview Â· levels, fades and pan Â· desktop effects bypassed',p)}
   finally{work(false);$('#cancel').hidden=false}
  }else if(beats.length>1){
    sheet('Choose a beat',...beats.map(f=>btn(f.name,()=>{close();openFiles([f])})))
@@ -366,7 +366,7 @@ $('#share').onclick=()=>{
      close()
      const data=await request({action,plan:p,part:'full',sr:16000})
      const file=new File([data.bytes],base+extension,{type:mime})
-     sheet(label,el('p',file.name+' · '+(file.size/1e6).toFixed(1)+' MB'),btn('Share or save to Files',()=>send(file),'main'))
+     sheet(label,el('p',file.name+' Â· '+(file.size/1e6).toFixed(1)+' MB'),btn('Share or save to Files',()=>send(file),'main'))
     })))
   }
   if(p.vocal_hook)buttons.push(el('p',C.credit))
@@ -421,12 +421,12 @@ $('#toWindows').onclick=()=>{
  const s=session,doc=windowsProject()
  const options=[]
  if(doc.lyrics.text.trim()){
-  options.push(btn('Lyrics project · .sibproj',()=>{
+  options.push(btn('Lyrics project Â· .sibproj',()=>{
    send(new File([JSON.stringify(doc)],filename(doc.name)+' - Lyrics.sibproj',{type:'application/octet-stream'}))
   },'main'))
  }
  if(s?.info&&s.part==='full'){
-  options.push(btn('Beat and lyrics · ZIP',guard(async()=>{
+  options.push(btn('Beat and lyrics Â· ZIP',guard(async()=>{
    const bytes=new Uint8Array(await s.audio.arrayBuffer())
    const view=new DataView(bytes.buffer)
    const rate=view.getUint32(24,true),channels=view.getUint16(22,true),block=view.getUint16(32,true)
@@ -454,5 +454,5 @@ $('#toWindows').onclick=()=>{
   }))
  }
  if(!options.length){close();show('write');toast('Write a line first.');return}
- sheet('Send to Windows',el('p','Open the .sibproj in Windows, or use Lyrics → Import lyrics from iPhone to update a song without changing its tracks.'),...options)
+ sheet('Send to Windows',el('p','Open the .sibproj in Windows, or use Lyrics â†’ Import lyrics from iPhone to update a song without changing its tracks.'),...options)
 }
