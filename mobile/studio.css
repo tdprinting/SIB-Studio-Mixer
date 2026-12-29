@@ -294,3 +294,7 @@ button.vocalSwitch span{margin-left:auto;color:var(--muted)}
 button.vocalSwitch[aria-checked=true] :is(span,svg){color:var(--hot)}
 #voice:disabled{opacity:.5}
 @media(max-height:735px) and (max-width:480px){.choices{margin:-5px 0}.hero{margin-bottom:2px;padding-block:6px}.hint{display:none}#primary{margin:4px 0}#generate{margin-top:3px}}
+
+#voiceControl .fields{margin:8px 0 12px;gap:10px}
+#voiceControl .fields label{min-width:0}
+#voiceControl .fields label:only-child{grid-column:1/-1}

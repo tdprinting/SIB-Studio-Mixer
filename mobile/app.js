@@ -223,19 +223,19 @@ function playResult(data,index,part,group){
   b.setAttribute('aria-pressed',index===i);holder.append(b)
  })
  transport(audio,title,[C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' · '),part==='full'?'FULL MIX':'4 BARS  /  '+part.toUpperCase(),part!=='full'||p.length.startsWith('loop')&&!p.custom_sections)
- editor(info,C,(ops,section=part)=>rerender(ops,section,index,true),section=>rerender({},section),part,history.length?undo:null)
+ editor(info,C,(ops,section=part,notice)=>rerender(ops,section,index,true,notice),section=>rerender({},section),part,history.length?undo:null)
 }
-const rerender=guard(async(ops,part,index=session.index,edited=false)=>{
+const rerender=guard(async(ops,part,index=session.index,edited=false,notice)=>{
  const prev=session,plan=prev.takes[index].plan
  const position=player.currentTime,paused=player.paused
- const switching=Object.hasOwn(ops,'beatVocals')||ops.scene
+ const switching=notice||Object.hasOwn(ops,'beatVocals')
  const data=await request({action:'render',plan,part,edit:ops})
  if(edited){history.push({index,plan,part:prev.part});if(history.length>10)history.shift()}
  playResult(data,index,part,prev.takes)
  if(switching){
   if(paused)player.pause()
   if(position)player.currentTime=position
-  toast(ops.scene?'Atmospheric FX · '+C.ambience[ops.scene]:ops.beatVocals?'Beat vocals on':'Beat vocals off')
+  toast(notice||(ops.beatVocals?'Beat vocals on':'Beat vocals off'))
  }
 })
 const undo=guard(async()=>{

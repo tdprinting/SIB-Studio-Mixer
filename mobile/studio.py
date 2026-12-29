@@ -90,8 +90,10 @@ def edit(p,ops):
         p=producer.expand(p,ops["form"])
     if ops.get("sounds"):
         p=dict(p,sounds=dict(p["sounds"],**ops["sounds"]))
-    if ops.get("scene") in E.ambience.SCENES:
-        p=E.ambience.change(p,scene=ops["scene"])
+    scene=ops.get("scene")
+    level=ops.get("sceneLevel")
+    if scene in E.ambience.SCENES or level in E.ambience.LEVELS:
+        p=E.ambience.change(p,scene=scene,level=level)
     if ops.get("voice") and ops["voice"]!=(p.get("vocal_hook") or {}).get("mode","off"):
         p=voices.change(p,ops["voice"])
     for k,v in ops.get("layers",{}).items():
