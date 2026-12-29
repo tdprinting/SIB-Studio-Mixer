@@ -142,6 +142,9 @@ class FeatureMixin:
             lm.addAction(self._act(f"Loop {n} bars for writing", lambda _=False, n=n: self.loop_bars(n)))
         # Vocal menu
         vm = mb.addMenu("&Vocal")
+        vm.addAction(self._act("Build a beat around a vocal…",
+                               lambda: (self._show_tab(self.beatmaker), self.beatmaker.open_vocal_beat())))
+        vm.addSeparator()
         vm.addAction(self._act("Strip silence (split into phrases)", self.strip_silence))
         vm.addAction(self._act("Align vocal stack…", self.align_to_lead))
         vm.addAction(self._act("Quantize vocal phrases…", lambda: self.quantize()))

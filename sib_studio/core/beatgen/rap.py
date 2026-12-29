@@ -46,21 +46,33 @@ def scene(text, direction):
         return "space"
 
 
-def reference_lane(text):
+def _reference(text):
+    text = production.reference_text(text)
     for lane, words in (
         ("bay",r"g[- ]?eazy|bay lights|bay area"),
         ("soul",r"j\.? ?cole|crate soul|soul rap"),
         ("bars",r"joyn?er(?: lucas)?|cut time|technical rap|fast rap"),
         ("orbit",r"travis scott|night orbit|space trap"),
     ):
-        if re.search(r"\b(?:"+words+r")\b", text or "",re.I):
-            return lane
+        if re.search(r"\b(?:"+words+r")\b", text,re.I):
+            return lane, None
+    color = production.color_hint(text)
+    return (production.COLORS[color].lane, color) if color else (None, None)
+
+
+def reference_lane(text):
+    return _reference(text)[0]
 
 
 def design(text, style, direction, seed):
     from . import backbeat, hi_hats
     text = backbeat.style_text(hi_hats.style_text(text))
-    wanted=reference_lane(text)
+    wanted, color = _reference(text)
+    # These hints fill an unspecified band. A producer direction or another
+    # genre overrides them, even if it shares the same phrase writer.
+    if color and (direction or style != {"bay":"westcoast", "bars":"trap",
+                                          "soul":"boombap", "orbit":"melodic_trap"}[wanted]):
+        wanted = color = None
     if direction in ("night", "haze") and style in ("trap", "melodic_trap"):
         wanted = wanted or "orbit"
     if direction and not wanted:
@@ -82,8 +94,11 @@ def design(text, style, direction, seed):
         version = 2 if lane=="orbit" and not switch else 1
         low_break = bool(re.search(r"\bbass break\b",text or "",re.I))
         low_break |= version==1 and (lane=="orbit" or seed%3==0)
-        return dict(version=version,lane=lane,seed=seed,intro=intro,low_break=low_break,
-                    phrasing=1 if switch else 2)
+        result = dict(version=version,lane=lane,seed=seed,intro=intro,low_break=low_break,
+                      phrasing=1 if switch else 2)
+        if color:
+            result["color"] = color
+        return result
 
 
 def steady(plan):
@@ -111,7 +126,7 @@ def automatic(plan):
 
 
 def thin_rhythm(plan,bar,kit,low):
-    """Let the backbeat carry four bars without moving any surviving hits."""
+    """Let the backbeat carry a break without moving any surviving hits."""
     if not automatic(plan) or {"drums","bass"}.intersection(plan.get("edited_parts",())):
         return kit,low
     if bar.role=="Intro" and plan["rap"].get("intro")=="staged":
@@ -119,7 +134,14 @@ def thin_rhythm(plan,bar,kit,low):
             return [],[]
     elif (bar.role=="Verse" and not bar.visit and plan["rap"].get("low_break")
             and bar.i//4==(1 if bar.size>=12 else 0)):
-        pass
+        if ((plan.get("design") or {}).get("phrase_development") == 1
+                and not re.search(r"\bbass break\b", plan.get("idea") or "", re.I)):
+            # Keep the first bar, breathe on the second, then bring the
+            # low end back as a single paired accent before playing out.
+            if bar.i % 4 in (0, 3):
+                return kit,low
+            if bar.i % 4 == 2 and low and low[0][-1] is None:
+                return [hit for hit in kit if hit[1]!="kick" or abs(hit[0]-low[0][0]) < .36],low[:1]
     else:
         return kit,low
     return [hit for hit in kit if hit[1]!="kick"],[]
@@ -156,7 +178,10 @@ _TRIOS = {
 def band(rap, mood=None, *, hybrid=False):
     mood = {"close": "float", "space": "late"}.get(rap.get("scene"), mood)
     choices = _TRIOS[rap["lane"]]
-    if rap["lane"] == "orbit" and mood == "float":
+    color = production.COLORS.get(rap.get("color"))
+    if color and not mood:
+        choices = color.trios
+    elif rap["lane"] == "orbit" and mood == "float":
         choices = (("clean", "stage73", "grand"), ("grand", "nylon", "strings"),
                    ("vibes", "stage73", "harp"), ("jazzgtr", "fmkeys", "flute"),
                    ("stage73", "clean", "glass"), ("harp", "grand", "cello"))
@@ -447,6 +472,7 @@ def accompany(plan, bar, degree, keys):
     phase = (rap["seed"] + bar.visit + bar.phrase) % 4
     turn = (i + phase) % 4
     main = shell if verse else voices
+    color = rap.get("color") if (plan.get("design") or {}).get("studio_pocket") == 1 else None
     if verse and i % 8 == 7 and lane in ("bars", "soul"):
         return []
     if bar.role == "Bridge" and i < bar.size // 2:
@@ -463,6 +489,22 @@ def accompany(plan, bar, degree, keys):
     elif lane == "bars" and verse and i % 4 == 3:
         # Stop the chord with the drums before the next run of syllables.
         hits = [(0, 1.8, voices[:1], 76)] if second else []
+    elif color == "conversational" and bar.role in ("Verse", "Hook"):
+        # Leave a full half bar for a line, then punctuate the reply well
+        # clear of the clap. Bring the first half back under the last hook.
+        answer = (10, 12, 11, 10)[phase]
+        hits = [] if i % 2 and not bar.final_hook else [(0, 2.2, main, 83)]
+        if i % 2 or second or bar.final_hook:
+            hits.append((answer, 1.36, high, 74))
+    elif color == "bass_first" and bar.role in ("Verse", "Hook"):
+        # Expose the bass attack before a single upper-shell stroke. Land
+        # together on the answering bar, with a pickup into each turnaround.
+        if not i % 2:
+            hits = [((3, 5, 3, 6)[phase], 1.55, high, 78)]
+        else:
+            hits = [(0, 2.85, main, 83)]
+        if not verse and i % 4 == 2:
+            hits.append((13, 1.38, voices[-1:], 69))
     elif lane == "bars":
         hits = [(0, 3.5 if turn % 2 else 5.6, main, 87)]
         if second and i % 2 == 0:

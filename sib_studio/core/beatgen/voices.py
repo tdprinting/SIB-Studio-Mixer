@@ -42,11 +42,13 @@ def used(plan):
     return VOICE in plan.get("sounds",{}).values()
 
 
-def save_mix(path, audio, sr, plan):
+def save_mix(path, audio, sr, plan, *, part=None):
     import soundfile as sf
+    from . import credits
+    note = CREDIT if part == "singer" else credits.for_plan(plan, part)
     with sf.SoundFile(path,"w",samplerate=sr,channels=audio.shape[1],subtype="PCM_24") as f:
-        if used(plan):
-            f.comment = CREDIT
+        if note:
+            f.comment = note
         f.write(audio)
 
 

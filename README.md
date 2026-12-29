@@ -33,8 +33,75 @@ Open Lyrics online once to cache its dictionary before working offline.
 - For a rendered beat, choose **Beat and lyrics · ZIP**, extract the archive on Windows and open **Song.sibproj**. The package contains the stereo beat, a lead vocal track, the lyric sheet and a separate editable beat plan.
 - Transfers are file-based. Drafts and edits do not sync automatically.
 
-Mobile runs the 1.29 beat engine locally. For travel, open **Offline** and download the instruments
+Mobile runs the 1.30 beat engine locally. For travel, open **Offline** and download the instruments
 over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.
+
+## New in 1.30
+
+Start in **Beat Maker** on Windows or **Create** on iPhone. Both use the same 85 presets,
+229 melody choices, 19 bass choices and 29 drum kits. Try the five newest presets.
+
+| Preset | Starting tempo | What to listen for |
+| --- | ---: | --- |
+| Trap · Cold iron | 146 | Tubular bells, grand piano and Night wire drums |
+| Rap · Platform nine | 92 | Bridge electric guitar, Wurlitzer and a loose Dust cut groove |
+| Pop · Open windows | 108 | C5 grand, picked bass and handpan responses over Flash |
+| Rap · Palm shadows | 98 | Pianet T and clipped electric guitar over a West Coast rhythm |
+| Trap · Ink water | 130 | Handpan, piano and nylon guitar with late bass entries |
+
+### Build a new beat for a vocal take
+
+On Windows choose **Beat Maker → Build around a vocal…** or **Vocal → Build a beat around a vocal…**.
+Use a track or a single clip from the current song, open another **.sibproj** with its Audio folder,
+or choose an isolated vocal file. **Analyze take** reads the dry performance locally. For a track
+recorded to a click, start with **Project grid**. For a free performance, listen to **Vocal pulse**
+and check the half and double tempo buttons. You can also set the key, tempo, style and mood by hand.
+
+You can choose an iPhone **.m4a** voice memo directly. If the FFmpeg command is unavailable,
+the desktop app tries its built-in Qt decoder. This also works for instrument clips,
+hum and tap recordings, reference beats and direct track imports. The original stays in place.
+The vocal builder accepts ten minutes, instrument analysis uses up to two minutes and
+the hum and drum tools use up to 36 seconds. For unsupported codecs, use a WAV export.
+
+1. Choose **Fit take** to follow the recording or **Full song** to finish a short idea with
+   instrumental verses and hooks. **Generate beat** auditions three new scores against the vocal.
+2. Use **New beat** to try another band. The version picker recalls earlier scores for this take.
+   **Original** preserves the vocal timing. **Gentle** and **Tight** move phrases at quiet boundaries.
+   Use **A/B** (Alt+A) to switch between **Original + beat** and **Vocal + beat** at the
+   current playback position. You can also listen to the voice or beat alone.
+3. **Save new song…** writes a separate project with a beat track, an editable vocal track and
+   an editable beat plan. Use **Add both to song** to insert the pair in your open project instead.
+   That updates its grid and section markers and mutes previous beat tracks and the source track
+   if it belongs to that project. Undo restores the previous session.
+
+The backing follows 4/4 time. Work with up to ten minutes and 256 bars, including the lead-in
+and ending. A beat plan made here carries the arrangement, chord and vocal timing cues.
+Share the rendered mix or the complete project folder when the listener needs the actual voice.
+
+### Play an old melody with a new band
+
+Use **Songbook** in Beat Maker or **Songbook · Classical & old school** in Create on iPhone.
+Choose one of seven [classical](docs/CLASSICAL_BOOK.md) and [early American](docs/OLD_SONGBOOK.md)
+themes. **Play the theme** opens the first hook with the transcribed melody. **Chop & flip**
+reorders fragments against the beat. Try Beethoven over melodic trap, Joplin with boom bap,
+or Foster with a country rhythm section. Choose **Original melody** to return to fresh compositions.
+
+### Move the same beat between phone and desktop
+
+Use the same **Seed** and controls on both devices to repeat a take. Share the
+**Editable SIB beat** to keep edits, the actual song arrangement and any recorded phrases.
+On iPhone, opening a **Beat and lyrics** ZIP lets you select the editable beat with its lyrics.
+You can still open the rendered audio as a project preview.
+
+In **Record & sample**, choose **Replay my melody** to use a new instrument, **Keep my recording**
+to play your cleaned phrase, or **Follow my groove** to pick up tempo, key, chords and drum feel
+from your own beat. **Keep drum hits and 808** includes short samples in the file you share.
+Windows also offers this choice when saving an extracted kit. Keep this off to share analysis only.
+Use **Sample credits** on the iPhone share sheet for a printable copy of the relevant credits.
+
+[1.30 handoff and verification](docs/HANDOFF_130.md) · [Piano and guitar](docs/SESSION_COLORS.md) ·
+[Drum kits](docs/STUDIO_KITS.md) · [Bass and percussion](docs/ACCENT_PLAYERS.md) ·
+[Producer research and listening notes](docs/PRODUCTION_130.md)
 
 ## New in 1.29.1
 
@@ -43,11 +110,11 @@ Try **Rap · Still here** for a move from hurt to hope, **Trap · Pressure drop*
 and release, or **Country · Dust settles** for a quiet start and a stronger finish. Change
 the interpretation of an existing take to keep its instruments, tempo and chord chart.
 
-The shared catalog includes 225 melody choices, 18 bass choices and 26 kits. Try
+Try
 `country shuffle with mandolin lead and acoustic guitar chords` or
 `nostalgic R&B instrumental with Wurlitzer chords and clean guitar replies`.
 
-[Current handoff and verification](docs/HANDOFF_129.md) · [Studio player credits](docs/STUDIO_PLAYERS.md)
+[1.29.1 handoff and verification](docs/HANDOFF_129.md) · [Studio player credits](docs/STUDIO_PLAYERS.md)
 
 ## New in 1.28
 

@@ -92,6 +92,7 @@ def test_a_pickup_can_move_toward_a_hook_without_rewriting_it_or_a_solo():
 
 @pytest.mark.parametrize("text,seed", [
     ("Travis Scott type beat", 6229),
+    ("Travis Scott type beat", 6237),
     ("country music", 6233),
     ("country radio instrumental with a pedal steel guitar and a fiddle", 6261),
     ("country shuffle, harmonica melody, piano and upright bass", 6238),
@@ -116,7 +117,12 @@ def test_outro_crossings_are_connected_without_moving_the_verses(text, seed):
         end = [note for note,row in zip(played,line) if roles[int(row[0]//16)] == "Outro"]
         return [abs(k-m) for (t,d,m,*_), (u,_,k,*_) in pairwise(end)
                 if (drums.apply_swing(u,sw)-drums.apply_swing(t,sw)-d)*15/p["bpm"] < .24]
-    assert max(jumps(a["melody"])) > 7
+    # The atmospheric line at 6229 now arrives by step even without
+    # the register pass. 6237 still needs the octave correction.
+    if seed == 6229:
+        assert max(jumps(a["melody"])) <= 7
+    else:
+        assert max(jumps(a["melody"])) > 7
     assert max(jumps(b["melody"]), default=0) <= 7
 
 

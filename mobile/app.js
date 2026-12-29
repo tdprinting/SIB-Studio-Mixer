@@ -5,7 +5,8 @@ import {library,save,loadAudio,offline,share} from './storage.js'
 import {editor} from './editor.js'
 
 const player=$('#player'),keys=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
-let C,worker,cancelJob,session,clip,rec,recTimer,pads=[],padStart,history=[],pendingFiles=[],busy=false
+let C,worker,cancelJob,session,clip,rec,recTimer,pads=[],padStart,history=[],pendingFiles=[],busy=false,micPending=false
+let drumClip,phraseRevision=0
 let cacheReady,memory,auditionUrl
 const samplePlayer=new Audio()
 const memoryKey='sib-beat-memory-v1'
@@ -33,6 +34,10 @@ async function playAudio(audio){
  catch(e){
   if(e.name==='AbortError'&&(audio.paused||audio.src!==source))return
   if(e.name==='NotAllowedError'){toast('Tap Play to listen.');return}
+  if(audio.id==='phraseAudio'&&(audio.error?.code===4||e.name==='NotSupportedError')){
+   toast('The phrase is ready. This browser cannot play the preview.')
+   return
+  }
   // The main transport's media error handler also explains the export options.
   if(audio!==player||!audio.error)throw e
  }
@@ -78,19 +83,19 @@ async function keepAwake(){
 document.addEventListener('visibilitychange',keepAwake)
 function work(state,quiet=false){
  busy=state
- for(const b of all('#voiceControl button,#voiceControl select,#save,#share'))b.disabled=state
+ for(const b of all('#voiceControl button,#voiceControl select,#save,#share,#previewPhrase'))b.disabled=state
  refreshMini();$('#status').hidden=!state;$('#generate').disabled=state
  if(state)keepAwake()
  else if(wake){wake.release().catch(()=>{});wake=null}
   if(state){
-   $('#alert').hidden=true;samplePlayer.pause();$('#inputAudio').pause()
+   $('#alert').hidden=true;samplePlayer.pause();pauseInputs()
    if(!quiet){player.pause();window.scrollTo(0,0)}
    progress('Preparing the studio',.01)
   }
 }
 async function request(data){
  if(busy)throw Error('Wait for the current render or cancel it first.')
- work(true,['rate','listen','audition'].includes(data.action))
+ work(true,['rate','listen','audition','guide'].includes(data.action))
  if(data.action==='compose'||data.action==='rate'||data.edit?.reroll)data.memory=memory
  try{
   if(!worker&&cacheReady){
@@ -103,13 +108,19 @@ async function request(data){
    worker.onerror=e=>{worker.terminate();worker=null;no(Error(e.message||'The audio engine stopped. Retry a shorter section.'))}
    worker.onmessage=({data:m})=>{
      if(m.message)progress(m.message,m.progress)
-     if(m.error)no(Error(m.error))
+     if(m.error){
+      // A failed first download can leave an incomplete WebAssembly
+      // runtime. Drop it, but keep the current session and previous audio.
+      if(m.restart){worker.terminate();worker=null}
+      no(Error(m.error))
+      return
+     }
      if(m.result){
       if(m.result.memory)updateMemory(m.result.memory)
       ok(m.result)
      }
    }
-   worker.postMessage(data,data.audio?[data.audio]:[])
+   worker.postMessage(data,[data.audio,data.drumAudio].filter(Boolean))
   })
  }finally{work(false);cancelJob=null}
 }
@@ -140,8 +151,14 @@ function metadata(){
  $('#presetName').textContent=name.split(' · ').at(-1)
  $('#tag').textContent=val('preset')===''?'CUSTOM':'PRESET  '+String(+val('preset')+1).padStart(2,'0')+' / '+C.presets.length
  if(!val('preset'))$('#presetName').textContent='Custom beat'
- const bpm=val('bpm')?val('bpm')+' BPM':'Auto tempo'
- $('#meta').replaceChildren(el('span',C.styles[val('style')]||'Auto genre'),el('span',bpm+'  ·  '+(val('mood')?pretty(val('mood')):'Auto mood')))
+ const theme=C.songbook.find(s=>s.id===val('themeId'))
+ if(theme){
+  $('#tag').textContent='SONGBOOK · '+C.themeModes[val('themeMode')].toUpperCase()
+  $('#presetName').textContent=theme.title.split(',')[0]
+ }
+ const tempo=val('bpm')||theme?.bpm
+ const bpm=tempo?tempo+' BPM':'Auto tempo'
+ $('#meta').replaceChildren(el('span',C.styles[val('style')||theme?.style]||'Auto genre'),el('span',bpm+'  ·  '+(val('mood')?pretty(val('mood')):'Auto mood')))
  repaint()
 }
 let inherited={},replaceIdea=false
@@ -151,6 +168,8 @@ function setField(id,value){
  if(control.type==='range')control.oninput()
 }
 function preset(i){
+ initialPreset=false
+ clearTheme()
  $('#preset').value=i
  const p=i===''?{}:C.presets[+i]
  inherited={}
@@ -164,7 +183,35 @@ function preset(i){
   for(const b of all('#band .text'))b.hidden=true
  }
  metadata()
+ resetGuide()
 }
+function clearTheme(){
+ $('#themeId').value=''
+ $('#themeMode').value='replay'
+ $('#themeMode').parentElement.hidden=true
+ $('#themeNote').textContent='Play a historical theme with your band or chop its notes into a new groove. Choose any genre above.'
+}
+function selectTheme(){
+ const theme=C.songbook.find(s=>s.id===val('themeId'))
+ if(!theme){clearTheme();metadata();return}
+ if(clip||pads.length||rec||micPending){
+  clearTheme()
+  metadata()
+  return toast('Finish and reset your recording or taps before choosing a Songbook theme.')
+ }
+ if(val('source')==='reference'){$('#source').value='replay';captureFields()}
+ // Release only the untouched startup preset. A chosen preset can score the theme.
+ if(val('preset')==='0'&&val('idea')===C.presets[0].idea&&initialPreset){
+  for(const [id,original] of Object.entries(inherited))if(val(id)===original)setField(id,C.defaults[id])
+  inherited={}
+  $('#preset').value=''
+  $('#idea').value=''
+ }
+ $('#themeMode').parentElement.hidden=false
+ $('#themeNote').textContent=theme.composer+' · '+theme.year+' · '+theme.bars+' bars. Auto uses '+theme.key+' at '+theme.bpm+' BPM. Choose any genre above.'
+ metadata()
+}
+let initialPreset=true
 async function init(){
  if('serviceWorker' in navigator){
   cacheReady=navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready)
@@ -181,16 +228,27 @@ async function init(){
  }
  C.presets.forEach((p,i)=>$('#preset').add(new Option(p.name,String(i))))
  $('#preset').add(new Option('Custom beat',''))
+ for(const s of C.songbook)$('#themeId').add(new Option(s.title+' · '+s.category,s.id))
+ for(const [key,name] of Object.entries(C.themeModes))$('#themeMode').add(new Option(name,key))
+ $('#themeId').onchange=selectTheme
+ $('#themeMode').onchange=metadata
  control('#primary','style','Genre',{...auto,...C.styles})
  input('#primary','bpm','BPM','number',40,220,1,'')
  control('#primary','mood','Mood',{...auto,...list(C.moods)})
  control('#primary','length','Length',{...auto,...C.forms})
  control('#primary','emotion','Emotion',{...auto,...C.emotions})
  control('#primary','arc','Song arc',{...auto,...C.arcs})
+ control('#phraseFields','clipPlayer','Replay with',C.clipPlayers,'auto')
+ for(const [i,key] of ['phraseBars','rhythmBars'].entries()){
+  const counts=C.sketchBars[i].map(n=>[n,n===1?'1 bar':n+' bars'])
+  const s=control('#phraseFields',key,i?'Drum length':'Melody length',{})
+  s.add(new Option('Auto bars','0'))
+  for(const [n,title] of counts)s.add(new Option(title,n))
+ }
  for(const [id,title,choices] of [
   ['flow','Rap flow',C.flows],['density','Density',C.density],['root','Key',{...auto,...keys}],['scale','Scale',{...auto,...list(C.scales)}],
   ['fills','Drum fills',C.fills],['bass','Bass movement',C.bass],['direction','Direction',{...auto,...C.directions}],
-   ['environment','Ambience',C.ambience],['progression','Progression',C.progressions],
+   ['environment','Ambience',C.createScenes],['progression','Progression',C.progressions],
    ['chord_rhythm','Chord rhythm',C.chordRhythms]])control('#advanced',id,title,choices)
  for(const [id,title,min,max] of [['energy','Energy',40,130],['humanize','Humanize',0,100],['glide','808 glide',-1,100],['drive','808 punch',-1,100],['swing','Swing',-1,40]])input('#advanced',id,title,'range',min,max,1,C.defaults[id])
  input('#advanced','seed','Seed','number',0,999999999,1,'')
@@ -202,7 +260,7 @@ async function init(){
   hear.hidden=true;s.onchange=()=>hear.hidden=!s.value
   s.parentElement.after(hear)
  }
- $('#preset').onchange=()=>preset(val('preset'))
+ $('#preset').onchange=()=>{initialPreset=false;preset(val('preset'))}
  const step=delta=>{
   const n=C.presets.length,i=val('preset')===''?(delta>0?-1:0):+val('preset')
   preset(String((i+delta+n)%n))
@@ -238,9 +296,10 @@ async function init(){
   replaceIdea=false
  }
  $('#compose').oninput=metadata
- preset('');preset('0')
+ for(const field of ['#idea','#bpm'])$(field).addEventListener('input',resetGuide)
+ preset('');preset('0');initialPreset=true
  $('#generate').disabled=false
- for(const q of ['#environment option[value=off]','#voice option[value=off]'])$(q)?.remove()
+ $('#voice option[value=off]')?.remove()
  $('#layers').append($('#voice').parentElement,$('#environment').parentElement)
  resetLayers()
  show('make')
@@ -248,6 +307,7 @@ async function init(){
 init().catch(error)
 function values(){
  const options={}
+ if(val('themeId'))Object.assign(options,{theme_id:val('themeId'),theme_mode:val('themeMode')})
  for(const k of ['idea','flow','style','mood','emotion','arc','length','scale','density','environment','progression','chord_rhythm','palette','direction'])if(val(k))options[k]=val(k)
  for(const k of ['root','bpm','seed'])if(val(k)!=='')options[k]=+val(k)
  for(const k of ['glide','humanize','drive','swing','energy'])if(+val(k)>=0&&!(k==='energy'&&+val(k)===100))options[k==='drive'?'bass_drive':k]=+val(k)/100
@@ -274,9 +334,8 @@ function resetLayers(){
 }
 vocals.onchange=atmosphere.onchange=showLayers
 const submit=guard(async()=>{
- if(rec?.state==='recording')return toast('Stop the recording first.')
- const audio=clip?await mono(clip):{}
- const data=await request({action:'compose',...values(),...audio,source:clip?val('source'):null,pads,takes:$('#takes').checked,part:'Hook'})
+ if(rec||micPending)return toast('Finish recording before generating a beat.')
+ const data=await request({action:'compose',...values(),...await phraseData(),takes:$('#takes').checked,part:'Hook'})
  resetLayers()
  attachWriting(takeTitle(data.takes[0].plan),data.takes[0].plan.bpm)
  history=[];playResult(data,0,'Hook')
@@ -379,11 +438,15 @@ function raw(audio,name,description,project=null){
 
  }
 }
-async function openBeat(plan){
+async function openBeat(plan,project){
  const part=plan.length?.startsWith('loop')?'full':'Hook'
  const result=await request({action:'render',plan,part})
- attachWriting(takeTitle(plan),plan.bpm)
+ attachWriting(takeTitle(plan),plan.bpm,undefined,project)
  history=[];playResult(result,0,part)
+}
+async function readBeat(file,project){
+ if(file.size>25e6)throw Error('This plan is too large for mobile. Use a WAV preview.')
+ return openBeat(JSON.parse(await file.text()),project)
 }
 const openFiles=guard(async selected=>{
  if(!selected.length||busy)return
@@ -393,6 +456,15 @@ const openFiles=guard(async selected=>{
  if(doc){
   const p=JSON.parse(await doc.text()),folder=projectDir(doc)
   if(!Array.isArray(p.tracks)||!p.files)throw Error('This is not a SIB desktop session.')
+   if(beats.length){
+    const choices=beats.map(f=>btn(beats.length===1?'Open editable beat':f.name,guard(async()=>{
+     close()
+     await readBeat(f,projectDir(f)===folder?p:undefined)
+    }),'main'))
+    sheet('Open session',el('p','Edit the beat in Beat Maker or listen to the project mix.'),...choices,
+      btn('Preview project',()=>{close();openFiles(files.filter(f=>!beats.includes(f)))}))
+    return
+   }
   const printed=resolveMedia(files,'SIB preview.wav',folder)
   if(printed)return raw(printed,p.name,'Desktop print · effects included',p)
   if(!sources(p).length&&p.lyrics?.text){openWriting(p);show('write');return}
@@ -411,8 +483,7 @@ const openFiles=guard(async selected=>{
    sheet('Choose a beat',...beats.map(f=>btn(f.name,()=>{close();openFiles([f])})))
  }else if(beats.length||files.find(f=>/\.json$/i.test(f.name))){
    const f=beats[0]||files.find(f=>/\.json$/i.test(f.name))
-   if(f.size>25e6)throw Error('This plan is too large for mobile. Use a WAV preview.')
-   await openBeat(JSON.parse(await f.text()))
+   await readBeat(f)
  }else if(files.length){
    const f=files[0]
    raw(f,f.name,'From Files')
@@ -493,6 +564,7 @@ $('#share').onclick=()=>{
     if(session!==s&&session.part==='full'&&session.takes===s.takes)$('#share').click()
   },'main'))
   buttons.push(btn('Editable SIB beat',()=>send(new File([JSON.stringify(p,null,1)],base+'.sibbeat.json',{type:'application/json'}))))
+  if(s.info.credits)buttons.push(btn('Sample credits',()=>send(new File([s.info.credits],base+' - Credits.txt',{type:'text/plain'}))))
    for(const [action,label,extension,mime] of [['midi','MIDI file','.mid','audio/midi'],['chart','Timestamped chords',' - Chords.txt','text/plain'],['master','Studio master · 24-bit WAV',' - Master.wav','audio/wav'],['recording','Recording mix · 24-bit WAV',' - Recording.wav','audio/wav'],['stems','Stems, mix, MIDI & project','.zip','application/zip']]){
     if(action==='chart'&&s.info.chords?.length===0)continue
     buttons.push(btn(label,guard(async()=>{
@@ -514,40 +586,174 @@ $('#share').onclick=()=>{
  buttons.push(btn('Windows project with lyrics',()=>$('#toWindows').click()))
  sheet('Export',...buttons)
 }
-function attach(file){
- clip=file
- const a=$('#inputAudio')
+function pauseInputs(){
+ for(const a of all('#capture audio'))a.pause()
+}
+function audioSource(id,file){
+ const a=$(id)
+ a.pause()
  if(a.src)URL.revokeObjectURL(a.src)
  a.hidden=!file
- if(file){a.src=URL.createObjectURL(file);$('#captureInfo').textContent=file.name||'Recording'}
- else{a.pause();a.removeAttribute('src');$('#captureInfo').textContent=''}
+ if(file)a.src=URL.createObjectURL(file)
+ else a.removeAttribute('src')
 }
-$('#clip').onclick=()=>$('#clipFile').click()
-$('#clipFile').onchange=e=>{if(e.target.files[0])attach(e.target.files[0]);e.target.value=''}
-$('#record').onclick=guard(async()=>{
- if(rec?.state==='recording'){rec.stop();return}
- player.pause();$('#inputAudio').pause()
- const stream=await navigator.mediaDevices.getUserMedia({audio:true})
- const chunks=[]
- try{
-  rec=new MediaRecorder(stream)
-  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
-  rec.onstop=()=>{
-   stream.getTracks().forEach(t=>t.stop());clearTimeout(recTimer)
-   attach(new Blob(chunks,{type:rec.mimeType}))
-   $('#record').classList.remove('recording');$('#record').textContent='Record';icon($('#record'),'mic')
-  }
-  rec.start();$('#record').classList.add('recording');$('#record').textContent='Stop recording'
-  recTimer=setTimeout(()=>{if(rec.state==='recording')rec.stop()},60000)
- }catch(e){stream.getTracks().forEach(t=>t.stop());throw e}
+function resetGuide(){
+ phraseRevision++
+ audioSource('#phraseAudio',null)
+ $('#phraseInfo').textContent=''
+}
+function drumOnly(){return !!clip&&['beatbox','taps'].includes(val('source'))}
+function captureFields(){
+ resetGuide()
+ const follow=val('source')==='reference'
+ $('#referenceFields').hidden=!follow
+ $('#refNote').textContent=$('#refKit').checked?'Short hits will be saved in shared beats. This replaces your kit choice.':'Only the groove analysis travels with your beat.'
+ const melody=!!clip&&!drumOnly()&&!follow,instrument=melody&&val('source')!=='hum'
+ const extra=melody&&!!drumClip,drums=drumOnly()||extra
+ $('#phraseFields').hidden=follow||!clip&&!pads.length
+ $('#phraseGuide').hidden=follow?!clip:!clip&&!pads.length
+ $('#phraseBars').parentElement.hidden=!melody
+ $('#rhythmBars').parentElement.hidden=!drums&&!pads.length
+ $('#startField').hidden=!instrument||$('#phraseStart').options.length<2
+ $('#clipPlayer').parentElement.hidden=!instrument||val('source')!=='replay'
+ $('#cleanField').hidden=!instrument||val('source')!=='sample'
+ $('#extraDrums').hidden=!melody
+ $('#drumTake').hidden=!extra
+ $('#pads').hidden=follow||drums
+ $('#padInfo').textContent=follow?(clip?'Groove ready':'Choose a beat'):extra?'Using paired drums':drums?'Using recorded rhythm':pads.length?pads.length+' hits captured':'Tap a rhythm'
+ $('#previewPhrase').textContent=follow?'Analyze groove':instrument?'Preview & find starts':'Preview phrase'
+ if(!extra)$('#drumAudio').pause()
+}
+function attach(file,drums=false){
+ if(file&&val('themeId')){clearTheme();metadata()}
+ if(drums)drumClip=file
+ else{
+  clip=file
+  $('#phraseStart').replaceChildren(new Option('Auto phrase',''))
+  $('#clipPlayer').value='auto'
+  $('#cleanClip').checked=true
+   if(!file)$('#refKit').checked=false
+ }
+ audioSource(drums?'#drumAudio':'#inputAudio',file)
+ $(drums?'#drumName':'#captureInfo').textContent=file?file.name||'Recording':''
+ captureFields()
+}
+async function phraseData(){
+ if(val('source')==='reference'){
+  if(!clip)throw Error('Record or choose your own beat to follow its groove.')
+  const rev=phraseRevision,take=await mono(clip,44100,60)
+  if(rev!==phraseRevision)throw Error('Your recording changed. Please try again.')
+  return {source:'reference',...take,useRefTempo:$('#refTempo').checked,useRefKit:$('#refKit').checked}
+ }
+ if(!clip&&!pads.length)return {}
+ const rev=phraseRevision,source=clip?val('source'):null
+ const extra=clip&&!drumOnly()&&drumClip
+ const phrase={bars:+val('phraseBars'),rhythmBars:+val('rhythmBars'),player:val('clipPlayer'),
+   clean:$('#cleanClip').checked,index:val('phraseStart')===''?null:+val('phraseStart')}
+ const data={source,phrase,pads:extra||drumOnly()?[]:pads}
+ if(clip)Object.assign(data,await mono(clip))
+ if(extra){
+  const take=await mono(extra)
+  Object.assign(data,{drumSource:val('drumSource'),drumAudio:take.audio,drumRate:take.rate})
+ }
+ if(rev!==phraseRevision)throw Error('The recording changed. Preview your current phrase again.')
+ return data
+}
+$('#previewPhrase').onclick=guard(async()=>{
+ if(rec||micPending)return toast('Finish recording before previewing the phrase.')
+ player.pause()
+ const rev=phraseRevision
+ const data=await request({action:'guide',options:values().options,...await phraseData()})
+ if(rev!==phraseRevision)return
+ if(data.reference){
+  $('#phraseInfo').textContent=[data.bpm+' BPM',data.key,data.style,data.kit.length?'Found '+data.kit.join(', '):'No clear individual hits'].join(' · ')
+  if(data.bytes){audioSource('#phraseAudio',new Blob([data.bytes],{type:'audio/wav'}));await playAudio($('#phraseAudio'))}
+  return
+ }
+ if(data.starts.length){
+  const s=$('#phraseStart'),prior=s.value
+  s.replaceChildren(new Option('Auto phrase',''),...data.starts.map(([i,title])=>new Option(title,i)))
+  if([...s.options].some(o=>o.value===prior))s.value=prior
+  $('#startField').hidden=false
+ }
+ const about=[data.bpm+' BPM']
+ if(data.notes)about.push(data.notes+(data.notes===1?' note':' notes'))
+ if(data.hits)about.push(data.hits+(data.hits===1?' hit':' hits'))
+ if(data.starts.length)about.push('from '+data.start.toFixed(2)+' s')
+ if(C.melodic[data.player])about.push(C.melodic[data.player])
+ $('#phraseInfo').textContent=about.join(' · ')
+ audioSource('#phraseAudio',new Blob([data.bytes],{type:'audio/wav'}))
+ await playAudio($('#phraseAudio'))
 })
+for(const a of all('#capture audio'))a.onplay=()=>{
+ player.pause()
+ for(const other of all('#capture audio'))if(other!==a)other.pause()
+}
+$('#source').onchange=()=>{
+ if(val('source')!=='reference')$('#refKit').checked=false
+ else if(val('themeId')){clearTheme();metadata()}
+ captureFields()
+}
+$('#refTempo').onchange=$('#refKit').onchange=captureFields
+$('#phraseFields').onchange=$('#drumSource').onchange=resetGuide
+$('#pairDrums').onclick=()=>{
+ const fields=$('#drumControls')
+ fields.hidden=!fields.hidden
+ $('#pairDrums').setAttribute('aria-expanded',String(!fields.hidden))
+ if(fields.hidden)$('#drumAudio').pause()
+}
+$('#clearDrums').onclick=()=>attach(null,true)
+function microphone(button,drums){
+ return guard(async()=>{
+  if(micPending)return
+  if(rec){if(rec.state==='recording')rec.stop();return}
+  player.pause();pauseInputs()
+  const chunks=[]
+  let stream
+  function release(){
+   stream?.getTracks().forEach(t=>t.stop())
+   clearTimeout(recTimer)
+   micPending=false
+   rec=null
+   button.classList.remove('recording');button.textContent='Record';icon(button,'mic')
+   for(const b of all('#capture button,#capture select'))b.disabled=false
+  }
+  for(const b of all('#capture button,#capture select'))b.disabled=true
+  try{
+   micPending=true
+   stream=await navigator.mediaDevices.getUserMedia({audio:true})
+   rec=new MediaRecorder(stream)
+   micPending=false
+   rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
+   rec.onstop=()=>{
+    const file=new Blob(chunks,{type:rec.mimeType})
+    release()
+    if(file.size)attach(file,drums)
+    else toast('No audio recorded. Try again.')
+   }
+   rec.start();button.disabled=false;button.classList.add('recording');button.textContent='Stop'
+   const short=drums||['beatbox','taps','hum'].includes(val('source'))
+   recTimer=setTimeout(()=>{if(rec?.state==='recording')rec.stop()},short?C.takeSeconds*1000:60000)
+  }catch(e){release();throw e}
+ })
+}
+for(const [record,load,input,drums] of [['#record','#clip','#clipFile',false],['#recordDrums','#loadDrums','#drumFile',true]]){
+ $(load).onclick=()=>$(input).click()
+ $(input).onchange=e=>{if(e.target.files[0])attach(e.target.files[0],drums);e.target.value=''}
+ $(record).onclick=microphone($(record),drums)
+}
 let context
 for(const b of all('[data-hit]'))b.onpointerdown=e=>{
  e.preventDefault()
+ if(rec||micPending||b.disabled)return
+ if(val('themeId')){clearTheme();metadata()}
  const now=performance.now(),type=b.dataset.hit
- if(!pads.length||now-padStart>16000){pads=[];padStart=now}
- pads.push([(now-padStart)/1000,type,100]);$('#padInfo').textContent=pads.length+' hits captured'
- context??=new AudioContext();context.resume()
+ if(!pads.length||now-padStart>C.takeSeconds*1000){pads=[];padStart=now}
+ pads.push([(now-padStart)/1000,type,108]);captureFields()
+ const Context=globalThis.AudioContext||globalThis.webkitAudioContext
+ // The pad timestamp is still useful when the device has no monitor.
+ if(!Context)return
+ try{context??=new Context();context.resume().catch(()=>{})}catch{return}
  const osc=context.createOscillator(),g=context.createGain(),t=context.currentTime
  osc.type=type==='kick'?'sine':'triangle'
  osc.frequency.setValueAtTime({kick:145,snare:400,hat:7000}[type],t)
@@ -555,7 +761,16 @@ for(const b of all('[data-hit]'))b.onpointerdown=e=>{
  g.gain.setValueAtTime(.21,t);g.gain.exponentialRampToValueAtTime(.001,t+.12)
  osc.connect(g).connect(context.destination);osc.start();osc.stop(t+.13)
 }
-$('#resetCapture').onclick=()=>{pads=[];attach(null);$('#padInfo').textContent='Tap a rhythm'}
+$('#resetCapture').onclick=()=>{
+ pads=[]
+ $('#source').value='replay'
+ $('#refTempo').checked=true
+ $('#refKit').checked=false
+ $('#drumControls').hidden=true
+ $('#pairDrums').setAttribute('aria-expanded','false')
+ for(const id of ['#phraseBars','#rhythmBars'])$(id).value='0'
+ attach(null,true);attach(null)
+}
 
 $('#toWindows').onclick=()=>{
  const s=session,doc=windowsProject()
@@ -582,6 +797,7 @@ $('#toWindows').onclick=()=>{
    project.tracks=[{name:s.name,kind:'beat',role:'Beat',clips:[{file_id:'beat',start:0,length:Math.round(length*project.sr/rate),name:s.name}]},
     {name:'Lead vocal',kind:'vocal',role:'Lead',clips:[]}]
    const zip=fflate.zipSync({'Song.sibproj':fflate.strToU8(JSON.stringify(project)),
+    ...(s.info.credits?{'Credits.txt':fflate.strToU8(s.info.credits)}:{}),
     'Audio/Beat.wav':bytes,'Beat.sibbeat.json':fflate.strToU8(JSON.stringify(s.info.plan))},{level:0})
    const file=new File([zip],project.name+' - SIB.zip',{type:'application/zip'})
    sheet('Ready for Windows',el('p','Extract the ZIP on your PC, then open Song.sibproj. The mix, lyrics and an empty lead vocal track are ready together.'),

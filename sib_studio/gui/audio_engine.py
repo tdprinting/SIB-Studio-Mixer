@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from collections import deque
+from queue import Empty, SimpleQueue
 from typing import NamedTuple
 
 import numpy as np
@@ -264,6 +265,9 @@ class TrackRunner:
         self.running = False
         self.lead_s = self.LEAD_S
         self._stop = threading.Event()
+        # One pending wake-up is enough. SimpleQueue.put never waits for
+        # room, and the device callback never waits for a worker lock.
+        self._wake = SimpleQueue()
         self._queue = _RenderQueue(0, None, engine._source_revision)
         self.misses = 0
         self.fallback_frames = 0
@@ -313,10 +317,18 @@ class TrackRunner:
             return
         self.block = max(self.MIN_CHUNK, self.e.blocksize)
         # Batch playback DSP separately from the microphone / device callback.
-        if getattr(self,"fixed_dsp_frames",None) is None and sum(len(t["rack"]) for t in self.e.tracks if t["rack"] and
-               hasattr(t["rack"],"__len__")) >= 10:
-            self.block = max(self.block,2048)
         self.lead_s = self.LEAD_S
+        if getattr(self, "fixed_dsp_frames", None) is None:
+            inserts = sum(len(t["rack"]) for t in self.e.tracks
+                          if t["rack"] and hasattr(t["rack"], "__len__"))
+            if inserts >= 10:
+                self.block = max(self.block, 2048)
+                # At 128 frames the device can request sixteen slices during
+                # one DSP block. Reserve a couple of extra playback blocks
+                # for a dense mix. Live mic monitoring stays on the device
+                # buffer and the worker releases this reserve when stable.
+                if inserts >= 20 and self.e.blocksize <= 256:
+                    self.lead_s = max(self.LEAD_S, min(.19, 5 * self.block / self.e.sr))
         self.reposition(int(pos), self.e.active_loop)
         self._stop = threading.Event()
         started = time.perf_counter()
@@ -331,6 +343,7 @@ class TrackRunner:
     def stop(self):
         self.running = False
         self._stop.set()
+        self._notify()
         t = self.thread
         if t is not None and t.is_alive():
             t.join(timeout=0.5)
@@ -341,6 +354,18 @@ class TrackRunner:
     def reposition(self, position, loop):
         """Swap queues at a transport boundary. In-flight chunks stay with the old queue."""
         self._queue = _RenderQueue(position, loop, self.e._source_revision)
+        self._notify()
+
+    def _notify(self):
+        if self._wake.empty():
+            self._wake.put(None)
+
+    def _consumed(self, q, end):
+        # Publish the cursor before waking the producer. A short callback
+        # can consume several slices of the same prepared block.
+        q.consumed = end
+        if q.produced - end < self.lead:
+            self._notify()
 
     def sync(self, position, loop, seek=False):
         q = self._queue
@@ -446,19 +471,26 @@ class TrackRunner:
 
     def _run(self, stop):
         seen_misses = self.misses
-        next_reduction = time.monotonic() + 12.0
+        next_grow = time.monotonic()
+        next_reduction = next_grow + 12.0
         while not stop.is_set():
             now = time.monotonic()
-            if self.misses != seen_misses:
+            q = self._queue
+            lag = q.consumed - q.produced
+            # A slow burst of inserts can consume most of the headroom
+            # without underrunning yet. Give it room before the next burst.
+            low = q.consumed > 0 and -lag <= self.lead // 3
+            if self.misses != seen_misses or (low and now >= next_grow):
                 seen_misses = self.misses
                 self.lead_s = min(self.MAX_LEAD_S, self.lead_s * 1.4)
                 next_reduction = now + 12.0
+                next_grow = now + 1.0
             elif now >= next_reduction:
                 self.lead_s = max(self.LEAD_S, self.lead_s / 1.2)
                 next_reduction = now + 12.0
-            q = self._queue
-            lag = q.consumed - q.produced
-            if lag >= self.block:
+            # Catch up through a short scheduling slip with the same
+            # reverb, delay and dynamics state. Jump only after a stall.
+            if lag >= max(2 * self.block, int(.035 * self.e.sr)):
                 # Reserve time for latency priming while the callback continues with the dry tracks.
                 guard = max(3 * self.block, int(0.06 * self.e.sr))
                 device_block = self.e.blocksize
@@ -469,7 +501,10 @@ class TrackRunner:
             if q.produced - q.consumed < self.lead:
                 self._produce(q)
             else:
-                stop.wait(0.002)
+                try:
+                    self._wake.get(timeout=.1)
+                except Empty:
+                    pass
 
     def take(self, out, routes):
         """Copy the prepared mix, or return time-aligned wet tracks after a mixer edit."""
@@ -480,17 +515,17 @@ class TrackRunner:
         while f and f[0].start + self.block <= start:
             f.popleft()
         if q.produced < end or not f or f[0].start > start:
-            q.consumed = end
             self.misses += 1
             self.fallback_frames += frames
             self._fallback_run += frames
             self.longest_fallback = max(self.longest_fallback, self._fallback_run)
+            self._consumed(q, end)
             return False, None
         self._fallback_run = 0
         first = f[0]
         offset = start - first.start
         if offset + frames <= self.block:
-            q.consumed = end
+            self._consumed(q, end)
             if first.meter is not None:
                 self._publish_meter(first)
             if first.routes is routes:
@@ -510,7 +545,7 @@ class TrackRunner:
             cursor += count
             if cursor == piece.start + self.block:
                 f.popleft()
-        q.consumed = end
+        self._consumed(q, end)
         if all(piece.routes is routes for piece, _, _ in parts):
             for piece, dest, source in parts:
                 out[dest] = piece.mix[source]

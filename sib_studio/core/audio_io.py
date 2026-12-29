@@ -74,6 +74,17 @@ def _load_ffmpeg(path: str) -> tuple[np.ndarray, int]:
     return data.copy(), sr
 
 
+def load_import(path: str, target_sr: int) -> tuple[np.ndarray, int]:
+    """Open a file the user explicitly picked, including a phone voice memo."""
+    if os.path.splitext(path)[1].lower() in (".m4a", ".aac", ".wma") and not find_ffmpeg():
+        from .phone_audio import decode
+        audio, limited = decode(path, target_sr, 2, 3600)
+        if limited:
+            raise ValueError("For recordings longer than an hour, import a WAV or install FFmpeg.")
+        return audio, target_sr
+    return load_audio(path, target_sr)
+
+
 def load_audio(path: str, target_sr: int | None = None) -> tuple[np.ndarray, int]:
     """Load any supported audio file -> (float32 (n, ch), sample_rate)."""
     ext = os.path.splitext(path)[1].lower()

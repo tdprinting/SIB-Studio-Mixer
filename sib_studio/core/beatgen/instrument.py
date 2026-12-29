@@ -19,8 +19,9 @@ MAX_SECONDS = 120
 HOP = 110
 
 
-def read(path, task=None):
-    """Decode a bounded mono excerpt, including phone recordings via Studio's FFmpeg."""
+def read(path, task=None, *, seconds=MAX_SECONDS):
+    """Decode a bounded mono excerpt from an explicitly chosen file."""
+    seconds = min(MAX_SECONDS, max(1, int(seconds)))
     def check():
         if task is not None and task.cancelled:
             raise InterruptedError
@@ -36,7 +37,7 @@ def read(path, task=None):
             if not 4000 <= rate <= 384000:
                 raise ValueError("Choose audio sampled between 4 and 384 kHz.")
             blocks = []
-            size = rate * MAX_SECONDS
+            size = rate * seconds
             for block in source.blocks(frames=min(size, source.frames), blocksize=rate,
                                        dtype="float32", always_2d=True):
                 check()
@@ -44,9 +45,11 @@ def read(path, task=None):
             return np.concatenate(blocks) if blocks else np.empty(0), rate, source.frames > size
     exe = audio_io.find_ffmpeg()
     if not exe:
-        raise ValueError("Install FFmpeg for M4A and AAC, or import a WAV or FLAC file.")
+        from ..phone_audio import decode
+        samples, limited = decode(path, RATE, 1, seconds, task)
+        return samples[:, 0], RATE, limited
     command = [exe, "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-               "-i", os.path.abspath(path), "-map", "0:a:0", "-t", str(MAX_SECONDS+1),
+               "-i", os.path.abspath(path), "-map", "0:a:0", "-t", str(seconds+1),
                "-ac", "1", "-ar", str(RATE), "-f", "f32le", "-"]
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
@@ -67,7 +70,7 @@ def read(path, task=None):
     if proc.returncode or not data:
         raise ValueError("Could not decode this recording. Try exporting it as WAV.")
     samples = np.frombuffer(data, "<f4")
-    return samples[:RATE*MAX_SECONDS], RATE, len(samples) > RATE*MAX_SECONDS
+    return samples[:RATE*seconds], RATE, len(samples) > RATE*seconds
 
 
 @dataclass(frozen=True)

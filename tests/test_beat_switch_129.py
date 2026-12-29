@@ -411,7 +411,7 @@ def test_turn_changes_meter_without_moving_the_tempo_or_erasing_the_original_gro
         patterns.add(kicks)
         hats.add(tuple(round(t) for t,k,v in kit(ev,after,2) if k in ("hat","openhat")))
         assert all(t-after in kicks for t,*_ in ev["bass"] if after <= t < after+32)
-        hook = next(regions(p,"Hook"))[0]
+        hook = compare.passages(p)["Hook"][0]
         assert variation.signature(p)["kick"] == [t for t,k,v in kit(ev,hook,2) if k == "kick"]
         assert compare.passages(p)["Beat switch"][0] == after
         assert compare.chart(p,"Beat switch")[0] != compare.chart(p,"Verse")[0]

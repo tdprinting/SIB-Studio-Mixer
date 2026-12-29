@@ -37,7 +37,7 @@ def fetch(name):
 
 def engine_bundle():
     """Keep the original sample zones. A phone only downloads the groups it plays."""
-    from sib_studio.core.beatgen import gm_bank
+    from sib_studio.core.beatgen import gm_bank, session
     packs = {}
     with ZipFile(OUT/"engine.zip", "w", ZIP_DEFLATED) as engine:
         core = ROOT/"sib_studio/core"
@@ -47,14 +47,27 @@ def engine_bundle():
                     DATA/"Greenback.wav", DATA/"vocal-phrases.zip"]:
             engine.write(src, src.relative_to(ROOT).as_posix())
         for name, prefix in (("session-v1.zip", "s-"), ("session-players.zip", "p-"),
-                             ("studio-players.zip", "studio-"), ("Studio-Synths-v1.zip", "synth-")):
+                             ("studio-players.zip", "studio-"), ("Studio-Synths-v1.zip", "synth-"),
+                             ("accent-players.zip", "accent-"), ("session-colors.zip", "colors-"),
+                             ("studio-kits.zip", "kit-")):
             path = DATA/name
             index = OUT/name
             with ZipFile(path) as source, ZipFile(index,"w",ZIP_DEFLATED) as mini:
                 for item in source.namelist():
                     if not item.endswith(".flac"):
                         mini.writestr(item,source.read(item))
-                for group, rows in json.loads(source.read("index.json")).items():
+                groups = json.loads(source.read("index.json"))
+                if name == "studio-kits.zip":
+                    # One request per kit, including alternate takes, velocity
+                    # layers and credits. Keep the original groups in the index.
+                    if groups.keys() != session.STUDIO_KIT_GROUPS.keys():
+                        raise ValueError("The mobile drum groups and Windows kit definitions differ.")
+                    kits = {}
+                    for group, rows in groups.items():
+                        kit = session.STUDIO_KIT_GROUPS[group]
+                        kits.setdefault(kit, []).extend(rows)
+                    groups = kits
+                for group, rows in groups.items():
                     key = prefix+group
                     if not all(c.isalnum() or c in "_-" for c in key):
                         raise ValueError(key)
@@ -65,6 +78,10 @@ def engine_bundle():
                                 pack.writestr(notice, source.read(notice), compress_type=ZIP_DEFLATED)
                         if name == "Studio-Synths-v1.zip":
                             pack.writestr("sources.json", source.read("sources.json"), compress_type=ZIP_DEFLATED)
+                        if name in ("studio-kits.zip", "accent-players.zip", "session-colors.zip"):
+                            for notice in source.namelist():
+                                if not notice.endswith(".flac") and notice != "index.json":
+                                    pack.writestr(notice, source.read(notice), compress_type=ZIP_DEFLATED)
                         for f in files:
                             if f in packs:
                                 raise ValueError(f"Ambiguous sample: {f}")
@@ -118,7 +135,10 @@ def main():
         shutil.copyfile(ROOT/"assets/brand/booth"/name, OUT/name)
     for f in ("Session-credits.txt","Cabinet-credits.txt","CMUDICT_LICENSE.txt","WORD_FREQ_LICENSE.txt"):
         shutil.copyfile(DATA/f,OUT/f)
-    shutil.copyfile(ROOT/"docs/STUDIO_PLAYERS.md", OUT/"Studio-players-credits.txt")
+    credits = [ROOT/"docs"/f for f in ("STUDIO_PLAYERS.md", "SESSION_COLORS.md", "ACCENT_PLAYERS.md")]
+    credits.append(DATA/"Studio-Kits-credits.txt")
+    (OUT/"Studio-players-credits.txt").write_text(
+        "\n\n".join(path.read_text(encoding="utf-8") for path in credits), encoding="utf-8")
     (OUT/".nojekyll").touch()
     manifest = {p.relative_to(OUT).as_posix():p.stat().st_size for p in sorted(OUT.rglob("*"))
                 if p.is_file() and p.name not in ("files.json","sw.js",".nojekyll")}

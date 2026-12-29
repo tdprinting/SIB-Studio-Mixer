@@ -1,7 +1,9 @@
 """Portable Beat Maker controls. Keep IDs, availability and edits with the players."""
 from __future__ import annotations
 
-from . import compare, engine as E, producer
+from pathlib import Path
+
+from . import compare, engine as E, instrument, producer, sketching, songbook
 
 
 IDEAS = [
@@ -45,6 +47,113 @@ PRESET_DEFAULTS = dict(style=None, mood=None, progression="auto", chord_rhythm="
                        emotion=None, arc=None, bpm=0, energy=100, swing=-1, drive=-1, glide=-1, humanize=20)
 BREAKS = {0.: "Play through", .5: "Half-beat pause", 1.: "1-beat pause",
           1.5: "1½-beat pause", 2.: "2-beat pause"}
+SCENES = {key: name for key, name in E.ambience.SCENES.items() if key not in ("auto", "off")}
+CLIP_PLAYERS = {
+    "auto": "Auto instrument", "band": "Match genre", "live:steelgtr": "Steel-string",
+    "live:nylon": "Nylon guitar", "live:clean": "Clean electric", "live:twang": "Twang guitar",
+    "live:grand": "Grand piano", "live:stage73": "Electric piano", "live:solo": "Fiddle",
+    "live:c5grand": "C5 concert grand", "live:bridgegtr": "Bridge electric guitar",
+    "live:handpan": "Handpan", "live:chimes": "Tubular bells",
+    "": "Notes only",
+}
+SKETCH_BARS = ((1, 2, 4, 8), (1, 2, 4))
+TAKE_SECONDS = 36
+
+
+def sketch(sung, played, bpm=None, *, index=None, bars=0, rhythm_bars=0, keep=False,
+           player="auto", clean=True):
+    """Follow a stable tapped pulse, then the melody. An explicit tempo wins."""
+    if isinstance(sung, instrument.Take):
+        if player not in CLIP_PLAYERS:
+            raise ValueError("Choose a player for this recording.")
+        target = bpm or (sketching.tempo(played) if len(played) >= 3 else None)
+        return instrument.build(sung, index=index, bpm=target, bars=bars, keep=keep, played=played,
+                                rhythm_bars=rhythm_bars, player=player, clean=clean)
+    tempo = bpm or sketching.tempo(played if len(played) >= 3 else sung)
+    return sketching.snap(int(tempo), sung, played, bars, rhythm_bars)
+
+
+def clip_starts(take):
+    """Use the same detected attacks for both platform menus."""
+    return [(i, f"From {take.events[i][0]:.2f} s") for i in instrument.starts(take, 8)[1]]
+
+
+def change_sounds(plan, changes):
+    """A new player replaces the heard source. Keep the original clip available."""
+    if any(k not in E.PARTS or not isinstance(v, str) or not v for k, v in changes.items()):
+        raise ValueError("Choose a Beat Maker player.")
+    p = dict(plan, sounds={**plan["sounds"], **changes})
+    if "melody" in changes and plan.get("instrument_clip"):
+        p["instrument_clip"] = dict(plan["instrument_clip"], enabled=False)
+    if "counter" in changes and changes["counter"] != E.voices.VOICE:
+        p.pop("vocal_hook", None)
+    if "_fallbacks" in plan:
+        p["_fallbacks"] = {k: pair for k, pair in plan["_fallbacks"].items() if k not in changes}
+    return p
+
+
+def _players(plan):
+    """The singer temporarily parks the Counter instrument for replies and vocal-off playback."""
+    players = dict(plan["sounds"])
+    if E.voices.active(plan) and plan["vocal_hook"].get("sound"):
+        players["counter"] = plan["vocal_hook"]["sound"]
+    return players
+
+
+def _with_players(plan, players):
+    p = dict(plan, sounds=dict(players))
+    if E.voices.active(plan) and plan["vocal_hook"].get("sound"):
+        p["vocal_hook"] = dict(plan["vocal_hook"], sound=players["counter"])
+        p["sounds"]["counter"] = E.voices.VOICE
+    return p
+
+
+def playback_plan(plan, *, desktop=False, reference=False):
+    """Use available players locally. Never lose a saved ID because a bank is absent."""
+    saved = _players(plan)
+    sounds = dict(saved)
+    for part, sid in saved.items():
+        if sid == "kit:ref":
+            if not reference and not E.portable_kit.unpack(plan):
+                sounds[part] = "kit:sib"
+        elif not desktop or not E.S.available(sid):
+            sounds[part] = E.S.portable_sound(sid, part)
+    if sounds == saved:
+        return plan
+    p = _with_players(plan, sounds)
+    if desktop:
+        # The desktop editor keeps the playable version open. Mobile keeps the
+        # original model and only substitutes temporarily in its audio worker.
+        p["_fallbacks"] = {k: (sid, sounds[k]) for k, sid in saved.items() if sounds[k] != sid}
+    return p
+
+
+def exchange_plan(plan):
+    """Restore unavailable choices unless a new instrument has taken their place."""
+    if not plan.get("_fallbacks"):
+        return plan
+    sounds = _players(plan)
+    for k, (saved, local) in plan["_fallbacks"].items():
+        if sounds.get(k) == local:
+            sounds[k] = saved
+    p = _with_players(plan, sounds)
+    p.pop("_fallbacks")
+    return p
+
+
+def stem_metadata(local, original, written):
+    """Audio uses the audible players. MIDI and the editable plan keep the source IDs."""
+    saved, heard = _players(original), _players(local)
+    if saved == heard:
+        return
+    files = [Path(name) for name in written]
+    E.save_plan_json(original, next(f for f in files if f.name.endswith(".sibbeat.json")))
+    E.write_midi(original, next(f for f in files if f.suffix == ".mid"))
+    with next(f for f in files if f.name == "Stem notes.txt").open("a", encoding="utf8") as notes:
+        notes.write("\nPlayback substitutes (original choices saved in the beat plan)\n")
+        for key, sound in saved.items():
+            if heard[key] != sound:
+                notes.write(f"{key}: {sound} → {heard[key]}\n")
 
 
 def compose(auto, **options):
@@ -61,12 +170,14 @@ def catalog():
     kits = {k:v for k,v in E.S.catalog("drums") if k != "kit:ref" and E.S.portable_sound(k, "drums") == k}
     return dict(
         presets=E.BEAT_PRESETS, defaults=PRESET_DEFAULTS, ideas=IDEAS,
+        songbook=songbook.catalog(), themeModes=songbook.MODES,
         styles={k:v["name"] for k,v in E.D.STYLES.items()},
         sounds={**melodic, **bass}, melodic=melodic, bassSounds=bass, kits=kits,
         instrumentGroups={name:list(rows) for name, rows in groups.items() if rows},
         scales=list(E.T.SCALES), forms={k:v[0] for k,v in E.SONG_FORMS.items()},
         flows=E.song_flow.CHOICES, fills=E.rhythm.FILL_MODES, bass=E.rhythm.BASS_MODES,
         density=E.balance.DENSITY, ambience=E.ambience.SCENES, ambienceLevels=E.ambience.LEVELS,
+        createScenes=SCENES, clipPlayers=CLIP_PLAYERS, sketchBars=SKETCH_BARS, takeSeconds=TAKE_SECONDS,
         vocals=E.voices.MODES, credit=E.voices.CREDIT, moods=list(E.T.MOODS),
         emotions=E.expression.EMOTIONS, arcs=E.expression.ARCS,
         directions={k:v.name for k,v in E.production.DIRECTIONS.items()},

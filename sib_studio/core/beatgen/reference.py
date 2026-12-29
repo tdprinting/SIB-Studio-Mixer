@@ -108,7 +108,7 @@ def analyse(x, sr, progress=None):
     mono = _mono(x)
     m = signal.resample_poly(mono, TSR, sr) if sr != TSR else mono
     rep("Finding the drums…", 0.3)
-    f, t, Z = signal.stft(m, fs=TSR, nperseg=1024, noverlap=1024 - HOP)
+    f, t, Z = analysis.beat_stft(m, fs=TSR, nperseg=1024, noverlap=1024 - HOP)
     S = np.abs(Z)
     low, low_e = _band_flux(S, f, 30, 120)
     mid, _ = _band_flux(S, f, 180, 4000)
@@ -192,7 +192,7 @@ def _progression(m, bpm, offset, root, scale):
     """Most common 4-bar chord loop as scale degrees."""
     tsr2 = 11025
     y = signal.resample_poly(m, 1, 2)
-    f, t, Z = signal.stft(y, fs=tsr2, nperseg=4096, noverlap=4096 - 1024)
+    f, t, Z = analysis.beat_stft(y, fs=tsr2, nperseg=4096, noverlap=4096 - 1024)
     S = np.abs(Z)
     keep = (f > 70) & (f < 2000)
     pcs = (np.round(12 * np.log2(f[keep] / 440.0)) + 9) % 12

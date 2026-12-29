@@ -12,10 +12,10 @@ from . import singing
 FEELS = {"laid back": (12., 1.04, .91), "flowing": (3., 1.10, .96),
          "driving": (-5., .90, .86)}
 _STREAM = {"chords": 91, "melody": 152, "counter": 209, "bass": 288}
-_RINGING = ("live:harp", "live:dantranh", "live:kalimba", "live:vibes")
-_MALLETS = ("live:vibes", "live:harp", "live:marimba", "live:balafon", "live:pizz", "live:kalimba", "live:dantranh")
+_RINGING = ("live:harp", "live:dantranh", "live:kalimba", "live:vibes", "live:handpan", "live:chimes")
+_MALLETS = (*_RINGING, "live:marimba", "live:balafon", "live:pizz")
 _KEYS = ("live:grand", "live:felt", "live:piano", "live:fmkeys", "live:clavi", "live:organ", "live:stage73",
-         "live:cp80", "live:pianet", "live:wurli", "live:drawbar")
+         "live:cp80", "live:pianet", "live:wurli", "live:drawbar", "live:c5grand")
 
 
 def needs_next_pitch(plan, part):
@@ -330,7 +330,7 @@ def _interpret(plan, part, score):
     touch_at = expression(plan, part, plan.get("arrangement_seed", plan["seed"]) ^ _STREAM[part])
     name = name[5:]
     natural = (plan.get("design") or {}).get("performance") == 2
-    guitar = name in ("clean", "guitar", "stickgtr", "nylon", "jazzgtr", "steelgtr", "banjo", "twang")
+    guitar = name in ("clean", "guitar", "stickgtr", "nylon", "jazzgtr", "steelgtr", "banjo", "twang", "bridgegtr")
     piano = plan["sounds"][part] in _KEYS
     wind = name in ("flute", "sax", "trumpet", "clarinet", "ocarina", "horn", "brass", "harmonica")
     bass = part == "bass"

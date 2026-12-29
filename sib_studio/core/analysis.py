@@ -182,11 +182,50 @@ def rms_db(x) -> float:
 
 
 # --------------------------------------------------------------------------- spectrum
+def _windows(x, n_fft, hop):
+    """Yield hop-aligned tiles without a multi-gigabyte intermediate stride view.
+
+    scipy.signal constructs every possible window before selecting the hops.
+    That logical view alone can overflow 32-bit NumPy on a phone, even for
+    ten seconds of input. Split at frame boundaries, never in the FFT.
+    """
+    frames = 1+(len(x)-n_fft)//hop
+    per_tile = max(1, (1 << 30)//(n_fft*x.itemsize*hop))
+    for i in range(0,frames,per_tile):
+        n = min(frames-i,per_tile)
+        yield i,n,x[i*hop:(i+n-1)*hop+n_fft]
+
+
+def beat_stft(x, fs, nperseg, noverlap):
+    """Mono, even Hann frames with the same time zero and end padding as signal.stft."""
+    if len(x) < nperseg or len(x)*nperseg*x.itemsize <= 1 << 30:
+        return signal.stft(x,fs=fs,nperseg=nperseg,noverlap=noverlap)
+    hop = nperseg-noverlap
+    padded = np.pad(x,(nperseg//2,nperseg//2+(-len(x))%hop))
+    frames = 1+(len(padded)-nperseg)//hop
+    result = None
+    for start,n,tile in _windows(padded,nperseg,hop):
+        freqs,_,z = signal.stft(tile,fs=fs,nperseg=nperseg,noverlap=noverlap,boundary=None,padded=False)
+        if result is None:
+            result = np.empty((len(freqs),frames),dtype=z.dtype,order="F")
+        result[:,start:start+n] = z
+    return freqs,np.arange(frames)*hop/fs,result
+
+
 def average_spectrum(x, sr, n_fft=4096):
     mono = to_mono(x)
     if len(mono) < n_fft:
         mono = np.pad(mono, (0, n_fft - len(mono)))
-    f, p = signal.welch(mono, fs=sr, nperseg=n_fft)
+    if len(mono)*n_fft*mono.itemsize <= 1 << 30:
+        f, p = signal.welch(mono, fs=sr, nperseg=n_fft)
+    else:
+        power = np.zeros(n_fft//2+1)
+        count = 0
+        for _,n,tile in _windows(mono,n_fft,n_fft-n_fft//2):
+            f, part = signal.welch(tile, fs=sr, nperseg=n_fft)
+            power += n*part
+            count += n
+        p = (power/count).astype(part.dtype)
     return f, 10 * np.log10(np.maximum(p, 1e-20))
 
 
@@ -215,7 +254,7 @@ def detect_tuning(x, sr, max_seconds=90) -> float:
     mono = resample(mono, sr, 22050)[:, 0]
     sr = 22050
     n_fft = 8192
-    f, t, Z = signal.stft(mono, fs=sr, nperseg=n_fft, noverlap=n_fft // 2)
+    f, t, Z = beat_stft(mono, fs=sr, nperseg=n_fft, noverlap=n_fft // 2)
     mag = np.abs(Z)
     band = (f > 80) & (f < 2000)
     fb = f[band]
@@ -251,7 +290,7 @@ def chroma(x, sr, tuning_cents=0.0, fmin=55.0, fmax=5000.0, bass_weight=1.5, max
     tsr = 11025
     m = resample(mono, sr, tsr)[:, 0]
     n_fft = 4096
-    f, t, Z = signal.stft(m, fs=tsr, nperseg=n_fft, noverlap=n_fft * 3 // 4)
+    f, t, Z = beat_stft(m, fs=tsr, nperseg=n_fft, noverlap=n_fft * 3 // 4)
     mag = np.log1p(100 * np.abs(Z))
     ref = 440.0 * 2 ** (tuning_cents / 1200)
     ch = np.zeros((12, mag.shape[1]))
@@ -289,7 +328,7 @@ def onset_envelope(x, sr, hop=256):
     tsr = 22050
     m = resample(mono, sr, tsr)[:, 0]
     n_fft = 1024
-    f, t, Z = signal.stft(m, fs=tsr, nperseg=n_fft, noverlap=n_fft - hop)
+    f, t, Z = beat_stft(m, fs=tsr, nperseg=n_fft, noverlap=n_fft - hop)
     mag = np.log1p(10 * np.abs(Z))
     # weight low end a bit more (kicks/808) and highs (hats)
     flux = np.maximum(np.diff(mag, axis=1), 0)

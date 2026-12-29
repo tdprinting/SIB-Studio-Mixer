@@ -15,6 +15,94 @@ export function wav(samples,rate) {
   for(let i=0,k=44;i<n;i++)for(let j=0;j<ch;j++,k+=2)d.setInt16(k,Math.round(samples[j][i]*32100/peak),true)
   return new Blob([bytes],{type:'audio/wav'})
 }
+
+// A saved SIB session may be opened offline before the engine is installed.
+// Read its PCM directly if Web Audio is missing or refuses the WAV container.
+function pcmWave(buffer,rate,limit){
+  const view=new DataView(buffer),size=buffer.byteLength
+  const invalid=()=>{throw Error('This browser could not read the audio. Choose a mono or stereo PCM WAV.')}
+  if(size<44||view.getUint32(0)!==0x52494646||view.getUint32(8)!==0x57415645)invalid()
+  let fmt=0,start=0,bytes=0
+  for(let i=12;i+8<=size;){
+    const tag=view.getUint32(i),n=view.getUint32(i+4,true),p=i+8
+    if(p+n>size)invalid()
+    if(tag===0x666d7420&&n>=16){
+      fmt=p
+      if(view.getUint16(p,true)===65534&&n<40)invalid()
+    }
+    if(tag===0x64617461){start=p;bytes=n;break}
+    i=p+n+n%2
+  }
+  if(!fmt||!start||!bytes)invalid()
+  const channels=view.getUint16(fmt+2,true),source=view.getUint32(fmt+4,true)
+  const width=view.getUint16(fmt+14,true)/8,stride=channels*width
+  let kind=view.getUint16(fmt,true)
+  if(kind===65534)kind=view.getUint16(fmt+24,true)
+  if((kind!==1&&!(kind===3&&width===4))||![1,2,3,4].includes(width)
+     ||![1,2].includes(channels)||view.getUint16(fmt+12,true)!==stride||bytes%stride
+     ||source<4000||source>384000)invalid()
+  const total=bytes/stride
+  if(!limit&&total>source*600)throw Error('Use a desktop preview for audio longer than ten minutes.')
+  const frames=limit?Math.min(total,source*limit):total
+  const length=Math.round(frames*rate/source)
+  const sample=kind===3?p=>view.getFloat32(p,true):
+    width===1?p=>(view.getUint8(p)-128)/128:
+    width===2?p=>view.getInt16(p,true)/32768:
+    width===3?p=>(view.getUint16(p,true)+65536*view.getInt8(p+2))/8388608:
+    p=>view.getInt32(p,true)/2147483648
+  const table=source===rate?null:resampleTable(rate/source)
+  const tracks=[]
+  for(let c=0;c<channels;c++){
+    const out=new Float32Array(length)
+    // A rolling window bounds memory even for high-rate masters.
+    const ring=new Float32Array(64)
+    let loaded=0
+    for(let i=0;i<length;i++){
+      if(!table)out[i]=sample(start+i*stride+c*width)
+      else{
+        const pos=i*source/rate,center=Math.floor(pos)
+        const weights=table[Math.round((pos-center)*128)]
+        const end=Math.min(frames,center+17)
+        for(;loaded<end;loaded++)ring[loaded&63]=sample(start+loaded*stride+c*width)
+        let sum=0
+        for(let j=Math.max(0,center-15);j<end;j++)sum+=ring[j&63]*weights[j-center+15]
+        out[i]=sum
+      }
+      if(!Number.isFinite(out[i]))invalid()
+    }
+    tracks.push(out)
+  }
+  return {length,numberOfChannels:channels,getChannelData:i=>tracks[i]}
+}
+
+function resampleTable(ratio){
+  // Windowed sinc keeps cymbals above the analysis Nyquist frequency
+  // from folding back into the melody. Each phase has unity DC gain.
+  const cutoff=.92*Math.min(1,ratio)
+  return Array.from({length:129},(_,step)=>{
+    const row=new Float32Array(32)
+    let sum=0
+    for(let i=0;i<32;i++){
+      const x=i-15-step/128
+      const sinc=x?Math.sin(Math.PI*cutoff*x)/(Math.PI*x):cutoff
+      row[i]=sinc*(.5+.5*Math.cos(Math.PI*x/16))
+      sum+=row[i]
+    }
+    return row.map(x=>x/sum)
+  })
+}
+
+function decoder(channels,rate){
+  const Offline=globalThis.OfflineAudioContext||globalThis.webkitOfflineAudioContext
+  let context
+  try{if(Offline)context=new Offline(channels,1,rate)}catch{}
+  return async(file,limit)=>{
+    if(context){
+      try{return await context.decodeAudioData(await file.arrayBuffer())}catch{}
+    }
+    return pcmWave(await file.arrayBuffer(),rate,limit)
+  }
+}
 export async function unpack(files) {
   const zip=files.find(f=>/\.zip$/i.test(f.name))
   if(!zip)return files
@@ -46,13 +134,13 @@ export async function preview(p,files,folder,progress){
   const rate=24000, scale=rate/sr, len=Math.ceil(events.reduce((n,{c})=>Math.max(n,c.start+c.length),0)*scale)
   if(!Number.isSafeInteger(len)||len<1||len>rate*600||events.length>5000||sr<4000||sr>384000)throw Error('Use a printed desktop preview for a large session.')
   const left=new Float32Array(len),right=new Float32Array(len)
-  const ctx=new OfflineAudioContext(2,1,rate)
+  const decode=decoder(2,rate)
   const ids=[...new Set(events.map(x=>x.c.file_id))]
   for(const [idx,id] of ids.entries()){
     progress('Opening audio '+(idx+1)+' of '+ids.length,idx/ids.length)
     const file=resolveMedia(files,p.files[id]?.path,folder)
     if(!file||file.size>150e6)throw Error('Add the matching project audio or a smaller desktop preview.')
-    const data=await ctx.decodeAudioData(await file.arrayBuffer())
+    const data=await decode(file)
     const a=data.getChannelData(0), b=data.getChannelData(data.numberOfChannels>1?1:0)
     for(const {c,t} of events.filter(row=>row.c.file_id===id)){
       const start=Math.round(c.start*scale),offset=Math.round((c.src_in||0)*scale)
@@ -78,10 +166,10 @@ export async function preview(p,files,folder,progress){
   }
   return wav([left,right],rate)
 }
-export async function mono(file){
+export async function mono(file,rate=22050,seconds=120){
   if(file.size>80e6)throw Error('Choose an audio clip under 80 MB.')
-  const rate=22050,ctx=new OfflineAudioContext(1,1,rate),data=await ctx.decodeAudioData(await file.arrayBuffer())
-  const y=new Float32Array(Math.min(data.length,rate*120))
+  const data=await decoder(1,rate)(file,seconds)
+  const y=new Float32Array(Math.min(data.length,rate*seconds))
   for(let ch=0;ch<data.numberOfChannels;ch++){
     const a=data.getChannelData(ch)
     for(let i=0;i<y.length;i++)y[i]+=a[i]/data.numberOfChannels

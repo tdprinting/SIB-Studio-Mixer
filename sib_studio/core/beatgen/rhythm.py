@@ -4,7 +4,7 @@ from __future__ import annotations
 import random
 from . import theory as T, genres, rap_drums, interplay, balance, after_hours, beat_switch, sub_bass
 from .drums import apply_swing, swing_for
-from . import country_trap
+from . import country_trap, drumcraft
 
 # Accent pairs, in sixteenths. The first is the main cell, the second its reply.
 CELLS = {
@@ -597,6 +597,7 @@ def play(plan, bar, hits, bass, degree, dest, drums_on, bass_on, next_role):
         kit, start = genres.country_kit(plan,bar,cut,rng), cut
     else:
         kit,start = _kit(plan,bar,hits,next_role,cut,switch,rng)
+        kit = drumcraft.shape(plan, bar, kit, start, next_role)
         if (plan.get("sketch") or {}).get("follow"):
             from .reinterpret import pocket
             kit = pocket(plan,bar,kit,start)

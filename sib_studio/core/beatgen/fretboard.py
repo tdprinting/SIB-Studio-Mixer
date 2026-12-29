@@ -187,7 +187,34 @@ _ROLLS = (
 )
 
 
-def _finger_roll(bar, seed, low, alternate, notes):
+def _upper_answer(bar, seed, head, line):
+    """Answer a recurring roll on the same three strings, over a steady thumb."""
+    if bar.role not in ("Verse", "Hook") or bar.cut < 12:
+        return line
+    # The first pair establishes the roll. Leave it recognisable at the
+    # next entrance. Between statements the high voice can ring through an
+    # omitted pluck. Use a wider response on the last refrain.
+    slot = bar.i % 4
+    if slot == 0 or (slot == 1 and not (bar.phrase or bar.visit)):
+        return line
+    rising = (seed // 6 + bar.phrase + bar.visit) % 2
+    start, landing = ("i", "a") if rising else ("a", "i")
+    if slot == 1:
+        return {2: head[0], 4: head[1], 10: start, 12: "m"}
+    if slot == 2:
+        # The short rest before beat three separates the top string
+        # from the existing thumb-and-finger pinch on a return.
+        if bar.final_hook or (bar.role == "Verse" and bar.visit):
+            return {2: "i", 4: "m", 10: "m", 12: "i"}
+        return {2: head[0], 4: head[1], 6: head[2], 12: landing}
+    if bar.role == "Verse":
+        return {4: landing, 6: "m"}
+    if bar.final_hook:
+        return {2: "m", 4: "a", 6: "m", 10: "i", 12: "m"}
+    return {4: start, 6: "m", 10: landing}
+
+
+def _finger_roll(bar, seed, low, alternate, notes, *, develop=False):
     upper = [m for m in notes if m > low][-3:]
     if not upper:
         return [(0, 7.8, 81, [low]), (8, 7.6, 74, [low])]
@@ -195,11 +222,14 @@ def _finger_roll(bar, seed, low, alternate, notes):
     head, call, answer = _ROLLS[seed % len(_ROLLS)]
     tail = answer if bar.i % 2 else call
     line = dict(zip((2, 4, 6, 10, 12, 14), head + tail))
+    if develop and len(upper) == 3:
+        line = _upper_answer(bar, seed, head, line)
     # Keep the bass clock audible in every section. An occasional fifth
     # on beat three is a reply, provided it leaves the fingers free.
     bass = low
     if (bar.i % 2 and (alternate-low) % 12 == 7 and
-            alternate < fingers["m"] and alternate not in (fingers[head[-1]], fingers[tail[0]])):
+            alternate < fingers["m"] and alternate not in
+            (fingers.get(line.get(6)), fingers.get(line.get(10)))):
         bass = alternate
     hits = [(0, 7.85, 87, [low]), (8, 7.65, 78, [bass])]
     verse = bar.role == "Verse"
@@ -507,9 +537,17 @@ def accompany(plan, bar, degree, keys, previous=None, *, gesture=None):
     keys = [m for m in keys if m % 12 in scale]
     style = plan["style"]
     rolling = rap.steady(plan)
-    if not keys or not bar.cut or (not rolling and style in _RAP + _TRAP and bar.role == "Verse"
-                                   and bar.i % 4 == 3 and not bar.visit):
+    if not keys or not bar.cut:
         return [], previous
+    breath = (not rolling and style in _RAP + _TRAP and bar.role == "Verse"
+              and bar.i % 4 == 3 and not bar.visit)
+    if breath:
+        from . import phrase_development
+        theme = plan.get("songbook") and plan["design"].get("theme_accompaniment") == 1
+        if (not (theme or phrase_development.connect(plan)) or bar.cut < 12
+                or bar.last and (bar.cut < 16 or theme)
+                or plan["guitar"]["mode"] != "auto"):
+            return [], previous
     root = scale[degree % len(scale)]
     pcs = frozenset(m % 12 for m in keys)
     country = style == "country"
@@ -538,7 +576,14 @@ def accompany(plan, bar, degree, keys, previous=None, *, gesture=None):
         if not rolling and bar.role == "Hook" and style in _TRAP and (bar.i % 4 == 0 or bar.final_hook):
             pick = False
         mode = "pick" if pick else "strum"
-    if bar.role == "Outro" and bar.last:
+    if breath:
+        # Keep one finger down while the strumming hand rests. Use the
+        # real grip so the held string and the answer can ring together.
+        inner = notes[len(notes)//2]
+        hits = [(4, 8., 59, [inner])] if bar.last else [(0, 9., 63, [inner])]
+        if not bar.last and bar.phrase % 2 and notes[-1] != inner:
+            hits.append((7, 5., 55, [notes[-1]]))
+    elif bar.role == "Outro" and bar.last:
         hits = [(0, 13., 76, notes)] if mode == "strum" else [
             (i * 2, 13. - i * 2, 79 - i * 3, [m]) for i, m in enumerate(notes)]
     elif (country and acoustic and plan["guitar"]["mode"] == "auto"
@@ -547,7 +592,13 @@ def accompany(plan, bar, degree, keys, previous=None, *, gesture=None):
         from . import country_trap
         hits = country_trap.guitar(plan, bar, seed, low, alternate, notes)
     elif mode == "pick" and rolling:
-        hits = (_finger_roll(bar, seed, low, alternate, notes) if acoustic
+        develop = ((plan.get("design") or {}).get("phrase_development") == 1
+                   and plan["guitar"]["mode"] == "auto"
+                   and not (plan.get("custom_sections") or plan.get("sketch")
+                            or plan.get("reference") or plan.get("vocal_fit")
+                            or plan.get("instrument_clip") or plan.get("take") == "Space")
+                   and "chords" not in plan.get("edited_parts", ()))
+        hits = (_finger_roll(bar, seed, low, alternate, notes, develop=develop) if acoustic
                 else _rolling_pick(bar,seed,low,notes))
     elif mode == "pick":
         fast_swing = ((plan.get("playing") or {}).get("country") == "trap"

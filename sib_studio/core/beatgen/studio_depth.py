@@ -35,7 +35,11 @@ def _band(x, sr, low, high):
 
 def break_contrast(plan):
     """Leave room for a longer stop on the final return, in tempo with the take."""
-    if (plan.get("length") != "auto_song" or plan.get("custom_sections") or not active(plan)
+    # A generated singer has its own written lead-in to the last hook.
+    instrumental = ((plan.get("design") or {}).get("phrase_development") == 1
+                    and not plan.get("vocal_hook"))
+    pop = plan.get("style") == "pop" and instrumental
+    if (plan.get("length") != "auto_song" or plan.get("custom_sections") or not (active(plan) or pop)
             or plan.get("density") == "original"
             or plan["style"] == "country" and not country_trap.active(plan)):
         return {}
@@ -44,6 +48,12 @@ def break_contrast(plan):
     # At slower tempos a full beat can be nearly a second. Let the drummer
     # play through the early changes and reserve a short breath for the end.
     choice = plan["design"]["motif"] % 4
+    if instrumental:
+        # Keep room tone and the pickup running into most refrains. A
+        # full-band stop is a special move, saved for one late return.
+        rest = 0. if choice < 2 else .5 if choice == 2 or plan["bpm"] < 112 else 1.
+        return (dict(hook_drop_beats=0., final_hook_drop_beats=rest)
+                if rest else dict(hook_drop_beats=0.))
     if choice == 0:
         return {}
     if plan["bpm"] < 112 or choice == 1:

@@ -1,0 +1,33 @@
+SIB Studio Mixer drum kits
+Flash, Dust cut and Night wire
+
+These kits contain adapted single strikes from the following libraries.
+
+Wilkinson Audio, Naked Drums, SFZ and FLAC edition by kinwie
+https://sfzinstruments.github.io/drums/naked_drums/
+https://github.com/sfzinstruments/WilkinsonAudio.NakedDrums/tree/407732a548606ac715ad8f3fbac63d9f4df77c0d
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+The source and the kit sounds that use this material retain CC BY 4.0.
+See CC-BY-4.0.txt and Wilkinson-NakedDrums-README.md.
+No endorsement is implied.
+
+FreePats World Percussion, 5 September 2020
+Cajón, tambourine, castanets and darbuka by Xavimart, Gonzalo and Roberto.
+Hand claps recorded by Roberto. Sound preparation by Roberto.
+https://github.com/freepats/world-percussion/tree/e54eb2912a0d6d4444ab205d52f778e27da0fc96
+FreePats Synthesizer Percussion, 18 July 2022
+Electronic hits made by Roberto with Yoshimi and Geonkick.
+https://github.com/freepats/synthesizer-percussion/tree/39bbabce8e0e10aa259d5d94fca329f668733185
+Both FreePats sound sources are dedicated to the public domain under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+See CC0.txt, FreePats-world-README.txt and FreePats-synth-README.md.
+No pictures or demonstration performances are included.
+
+SIB selected individual drum and percussion strikes, combined microphones
+and hand layers, adjusted tuning, filtered frequency bands, shaped attacks
+and decays, added soft saturation, and calibrated levels. The kit sounds
+are mono 44.1 kHz FLAC files with two dynamic layers and three alternating
+takes per pad. The bank includes a sources.json mapping each output file
+to the input recordings and their checksums. Keep these notices with any
+redistributed samples and credit the original sounds when sharing adaptations.

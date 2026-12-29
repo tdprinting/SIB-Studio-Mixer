@@ -244,6 +244,11 @@ _MORE_SECTIONS = re.compile(
     rf"(?:\s*,\s*(?:(?:and|or) )?|\s+(?:and|or|&) )(?:(?:{_PREP}) )?{_SECTION}"
     r"(?! (?:melody|lead|guitar|vocals?|singer|bass|drums?|chords?|solo)\b)", re.I)
 _HATS = r"(?:hi(?:gh)?[ -]?)?hats?"
+PICKED_BASS = re.compile(r"\b(?:pick|picked|plectrum)[ -](?:electric )?bass\b", re.I)
+DRUM_KITS = {"flash pop": "flashpop", "flash": "flashpop", "dust cut": "dustcut", "night wire": "nightwire"}
+_KIT_NAME = "|".join(DRUM_KITS)
+_KIT_SUFFIX = r"(?:drum kits?|kits?|drums?)"
+KIT_REQUEST = re.compile(rf"\b({_KIT_NAME}) {_KIT_SUFFIX}\b", re.I)
 _KIT = (r"kicks?(?: drums?)?|bass drums?|snares?(?: drums?)?|(?:hand[ -]?)?claps?|"
         r"rim(?:[ -]?(?:shot|click))?s?|side[ -]?sticks?|snaps?|shakers?|"
         rf"(?:closed|open) {_HATS}")
@@ -271,10 +276,10 @@ _NO_VERSE = re.compile(
     _NEGATIVE.pattern + rf"(?:a |the |any )?(?:(?P<visit>{_VISITS})[ -])?"
     r"(?:verse (?:melod(?:y|ies)|tune|lead(?: melody| line)?)|melodic verses?)\b"
     r"(?! (?:synth|guitar|vocal|singer)s?\b)", re.I)
-PLAYER = (rf"(?:{_PATCH}|{_FELT}|(?:electric |acoustic |clean |nylon |jazz |steel[ -]string )?guitars?|"
+PLAYER = (rf"(?:{_PATCH}|{_FELT}|{PICKED_BASS.pattern}|(?:electric |acoustic |clean |nylon |jazz |steel[ -]string )?guitars?|"
           r"(?:pedal|lap)[ -]steel(?: guitar)?|steel guitar|grand piano|electric piano|pianos?|"
           r"keys|rhodes|stage ?73|fiddles?|banjos?|harmonicas?|strings|flutes?|pads?|organs?|"
-          r"harps?|cellos?|sax(?:ophones?)?|brass|trumpets?|bells?)")
+          r"harps?|cellos?|sax(?:ophones?)?|brass|trumpets?|bells?|chimes?|hand ?pans?)")
 LEAD_PLAYER = re.compile(rf"\blead (?={PLAYER}\b|synths?\b)", re.I)
 _JOB_WORD = r"(?:lead(?: melody| line)?|melody|counter[ -]?melody|repl(?:y|ies)|answers?|rhythm|chords?|chord part)"
 WORDLESS_HOOK = r"wordless (?:refrains?|hooks?|chorus(?:es)?)"
@@ -287,6 +292,7 @@ _OMIT_ITEM = re.compile(
     r"(?P<cuts>(?:vocal )?(?:chops?|chopping|stutters?|chopped vocals?))|"
     r"(?P<voice>(?:lead |female |male |wordless )*(?:vocals?|voices?|singers?|singing|duet))|"
     rf"(?P<hats>{_HATS})|(?P<backbeat>back[ -]?beat)|"
+    rf"(?P<named_kit>{_KIT_NAME})(?: {_KIT_SUFFIX})?|"
     rf"(?P<kit>{_KIT}|crash(?:es| cymbals?)?|ride(?:s| cymbals?)?|cymbals?|toms?|percussion)|"
     r"(?P<synth>synth[ -]leads?|lead synths?|synth bass)|"
     r"(?P<low>808s?(?: bass)?|sub[ -]?bass)|"
@@ -299,23 +305,26 @@ _OMIT_ITEM = re.compile(
     r"chops?|rolls?|slides?|glides?|sliding|gliding|portamento|pickups?|runs?|movement|harmonics?)\b)", re.I)
 
 _EXCLUDE = {
-    "guitar": ("guitar", "clean", "jazzgtr", "steelgtr", "nylon", "twang", "stickgtr", "pedalsteel"),
-    "electric guitar": ("clean", "jazzgtr", "twang", "pedalsteel"),
+    "guitar": ("guitar", "clean", "bridgegtr", "jazzgtr", "steelgtr", "nylon", "twang", "stickgtr", "pedalsteel"),
+    "electric guitar": ("clean", "bridgegtr", "jazzgtr", "twang", "pedalsteel"),
     "acoustic guitar": ("guitar", "nylon", "steelgtr", "stickgtr"),
     "clean guitar": ("clean",), "nylon guitar": ("nylon",), "jazz guitar": ("jazzgtr",),
     "steel-string guitar": ("steelgtr",), "steel string guitar": ("steelgtr",),
-    "piano": ("grand", "piano", "felt", "stage73", "fmkeys", "cp80", "pianet", "wurli"),
+    "piano": ("grand", "c5grand", "piano", "felt", "stage73", "fmkeys", "cp80", "pianet", "wurli"),
     "electric piano": ("stage73", "fmkeys", "cp80", "pianet", "wurli"),
     "stage73": ("stage73",), "stage 73": ("stage73",),
     "fiddle": ("solo",), "flute": ("flute",), "harmonica": ("harmonica",),
     "banjo": ("banjo",), "strings": ("strings", "pizz", "cello", "solo"),
     "organ": ("organ", "drawbar"), "harp": ("harp",), "cello": ("cello",), "sax": ("sax",),
-    "brass": ("brass", "trumpet", "horn"), "trumpet": ("brass", "trumpet"), "bell": ("vibes",),
+    "brass": ("brass", "trumpet", "horn"), "trumpet": ("brass", "trumpet"),
+    "bell": ("vibes", "chimes"), "chime": ("chimes",), "handpan": ("handpan",), "hand pan": ("handpan",),
 }
 
 
 def player_sounds(item):
     """Sound IDs covered by a named performer, including portable alternatives."""
+    if PICKED_BASS.fullmatch(item):
+        return {"live:pickbass"}
     if item in studio_players.WORDS:
         return {"live:"+studio_players.WORDS[item]}
     if item in synth_palette.WORDS:
@@ -323,7 +332,7 @@ def player_sounds(item):
     if re.fullmatch(_FELT, item):
         return {"live:felt"}
     if item == "grand piano":
-        return {"live:grand", "live:felt", "synth:piano", "sf:0:0"}
+        return {"live:grand", "live:c5grand", "live:felt", "synth:piano", "sf:0:0"}
     if item.startswith(("pedal", "lap", "steel guitar")):
         return {"live:pedalsteel"}
     name = {"keys": "piano", "rhodes": "electric piano", "strings": "strings", "brass": "brass",
@@ -573,6 +582,8 @@ def omissions(text, intent=None):
                     intent["no_solo"] = True
             elif match.lastgroup in ("voice", "solo", "hats", "backbeat"):
                 intent["no_"+match.lastgroup] = True
+            elif match["named_kit"]:
+                blocked.add("kit:"+DRUM_KITS[item])
             elif match["kit"]:
                 intent["omit_hits"] = sorted(set(intent.get("omit_hits", ())).union(_kit_voices(match)))
             elif match["low"] or item == "synth bass":

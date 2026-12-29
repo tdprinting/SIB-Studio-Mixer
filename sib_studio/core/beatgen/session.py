@@ -16,10 +16,11 @@ import numpy as np
 from scipy import signal
 import soundfile as sf
 
-from . import kit_attack, recorded_tone, studio_players, synth_palette
+from . import kit_attack, prompt, recorded_tone, studio_players, synth_palette
 
 BANK = Path(__file__).resolve().parents[2] / "data" / "session-v1.zip"
 PLAYERS = BANK.with_name("session-players.zip")
+KIT_BANK = BANK.with_name("studio-kits.zip")
 
 # Display name, GM program for MIDI export, release in seconds, synth fallback.
 INSTRUMENTS = {
@@ -27,6 +28,7 @@ INSTRUMENTS = {
     "piano": ("Knight upright piano", 0, .36, "piano"),
     "guitar": ("Acoustic archtop", 25, .22, "nylon"),
     "clean": ("Clean electric guitar", 27, .16, "nylon"),
+    "bridgegtr": ("Bridge electric guitar", 27, .20, "nylon"),
     "vibes": ("Soft vibraphone", 11, .49, "bell"),
     "harp": ("Concert harp", 46, .39, "pluck"),
     "marimba": ("Wood marimba", 12, .19, "pluck"),
@@ -62,7 +64,7 @@ INSTRUMENTS = {
     "upright": ("Plucked double bass", 32, .14, "finger"),
     **studio_players.INSTRUMENTS,
 }
-BASSES = ("bass", "upright", "softbass")
+BASSES = ("bass", "upright", "softbass", "pickbass")
 # These are playable presets. INSTRUMENTS is the list of actual sample
 # groups in the bank. The steel sound is performed on the electric takes.
 PATCHES = {**INSTRUMENTS,
@@ -115,6 +117,15 @@ KITS = {
     "roadhouse": Kit("Country · Roadhouse", "feltKick", "edge", "tipHat", "tipOpen", "stick", "rim", "tamb",
                      (-3, 1, 0), .171, (91, 83, 60, 63)),
 }
+STUDIO_KIT_GROUPS = {}
+for _id, _title, _decay, _thresholds in (
+    ("flashpop", "Pop · Flash", .18, (106,86,69,74)),
+    ("dustcut", "Rap · Dust cut", .118, (104,82,66,72)),
+    ("nightwire", "Trap · Night wire", .09, (106,86,70,74)),
+):
+    _groups = tuple(_id+v for v in ("Kick","Snare","Hat","Openhat","Clap","Rim","Perc"))
+    KITS[_id] = Kit(_title, *_groups, (0,0,0), _decay, _thresholds)
+    STUDIO_KIT_GROUPS.update(dict.fromkeys(_groups, _id))
 
 
 def kit_choices(style, feel):
@@ -126,11 +137,17 @@ def kit_choices(style, feel):
             return ("roadhouse", "country")
         return ("country", "roadhouse") if feel == "highway" else (style,)
     if style == "rnb":
-        return ("rnb", "softroom", "rnb", "dryroom")
+        return ("rnb", "softroom", "rnb", "dryroom", "dustcut")
     if style in ("trap", "melodic_trap"):
         if feel in ("float", "swing"):
-            return (style, "dryroom", style, "softroom")
-        return (style, "wideclap", style, "dryroom")
+            return (style, "dryroom", style, "softroom", "dustcut", "nightwire")
+        return (style, "wideclap", style, "dryroom", "nightwire", "nightwire")
+    if style in ("boombap", "westcoast"):
+        return (style, "dustcut", style, "dryroom")
+    if style == "pop":
+        return ("flashpop", "pop", "flashpop", "dryroom")
+    if style == "drill":
+        return ("drill", "nightwire", "drill")
     return (style,)
 
 # Lead pool, harmony pool, response pool, bass. The sampled-only setting swaps
@@ -173,7 +190,8 @@ EXTRA_PLAYERS = {
 }
 
 ROLE = {
-    **{key: key for key in studio_players.INSTRUMENTS},
+    **{key: key for key in studio_players.INSTRUMENTS if key not in BASSES},
+    "bridgegtr": "bridgegtr",
     "pedalsteel": "pedalsteel",
     "felt": "felt",
     "voxair": "voxair",
@@ -195,7 +213,7 @@ SYNTH_ROLES = {**{name: name for name in synth_palette.PATCHES},
 SOLOISTS = frozenset(("sax", "flute", "trumpet", "clarinet", "ocarina", "solo", "harmonica", "brass",
                       "pedalsteel"))
 KEYBOARDS = frozenset(("piano", "grand", "upright_piano", "rhodes", "stage73", "fmkeys", "tapekeys",
-                       "felt", "organ", "pianet", "cp80", "wurli", "drawbar"))
+                       "felt", "organ", "pianet", "cp80", "wurli", "drawbar", "c5grand"))
 
 
 def arrange_roles(roles, *, vocal=False, solo=False):
@@ -247,6 +265,9 @@ def _zones():
     zones = _load_zones(BANK)
     if zones:
         zones.update(_load_zones(studio_players.BANK))
+        zones.update(_load_zones(studio_players.COLORS))
+        zones.update(_load_zones(studio_players.ACCENTS))
+        zones.update(_load_zones(KIT_BANK))
     return zones
 
 
@@ -281,8 +302,19 @@ def installed():
     return bool(_zones())
 
 
+PICKED_BASS = prompt.PICKED_BASS
+
+
 def bass_sound(style, idea, acoustic):
     bass = PALETTES[style][3]
+    if PICKED_BASS.search(idea):
+        # Recasting reads the original idea. Ignore declined bass requests
+        # before matching either "picked" or the embedded "electric bass".
+        idea, excluded, _ = prompt.omissions(idea)
+        if bass == "808" and "synth:808" in excluded:
+            bass = "bass"
+        if PICKED_BASS.search(idea) and "live:pickbass" not in excluded:
+            return "live:pickbass"
     if re.search(r"\b(upright|double|acoustic) bass\b", idea, re.I):
         bass = "upright"
     elif re.search(r"\b((electric|finger|live|fingered) bass|bass guitar)\b", idea, re.I):
@@ -339,6 +371,12 @@ def _sample_bytes(file):
     path = PLAYERS if file.startswith("players/") else BANK
     if file.startswith("studio/"):
         path = studio_players.BANK
+    elif file.startswith("colors/"):
+        path = studio_players.COLORS
+    elif file.startswith("accents/"):
+        path = studio_players.ACCENTS
+    elif file.startswith("kits/"):
+        path = KIT_BANK
     scope = _open_banks.get()
     if scope is None:
         # A one-shot audition has no owning render.
@@ -376,7 +414,7 @@ def kit_file(style, voice, velocity, counts, *, country_feel=None, inside_kick=F
     """Select a microphone take. Auditions can advance the kit without decoding it."""
     kit = KITS[style]
     shells = ("brush" if style in ("lofi","pluggnb","country") else "room" if style in
-              ("rnb","pop","westcoast","afro","latin_trap","softroom","roadhouse") else "dry")
+              ("rnb","pop","westcoast","afro","latin_trap","softroom","roadhouse","flashpop") else "dry")
     group = getattr(kit, voice, None) if voice in ("kick", "snare", "clap", "hat", "openhat", "rim", "perc") else {
         "snap": "slap", "crash": "crash", "cowbell": "cowbell", "shaker": "shaker", "logdrum": "djembe",
         "htom": shells+"htom", "ltom": shells+"ltom", "ride": shells+"Ride",
@@ -580,13 +618,15 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             if name in ("solo", "harmonica"):
                 from . import country_player
                 return country_player.play(name, events, sr, frames, index, _stroke, _wave, first=first)
-            return guitar.play(name, events, sr, frames, index, _stroke, _wave, first=first)
+            return guitar.play(name, events, sr, frames, index, _stroke, _wave, first=first,
+                               skip=skip if name == "bridgegtr" else ())
     out = np.zeros((frames, 2), np.float32)
     counts = {}
     mono = name in BASSES or (name in SOLOISTS and not section)
+    picked = expressive and name == "pickbass"
     release = int(sr * PATCHES["felt" if felt else name][2])
     bowed = natural and name in ("strings", "cello", "solo")
-    resonant = natural and name in ("grand", "piano", "stage73", "fmkeys", "harp", "dantranh", "vibes", "kalimba")
+    resonant = natural and name in ("grand", "piano", "stage73", "fmkeys", "harp", "dantranh", "vibes", "kalimba", "c5grand")
     if resonant:
         release += round(sr*(.24 if name in ("harp", "vibes", "dantranh") else .11))
     last_end = {}
@@ -624,7 +664,7 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
                     root = min(neighbor, key=lambda k: (abs(k - note), k))
             counts[strike] = counts.get(strike, 0) + 1
         if name not in studio_players.INSTRUMENTS:
-            threshold = {"fmkeys": 108, "solo": 99, "clavi": 99, "stage73": 96, "twang": 88}.get(name, 86)
+            threshold = {"fmkeys": 108, "solo": 99, "clavi": 99, "stage73": 96, "twang": 88, "bridgegtr": 88}.get(name, 86)
             file = _stroke(group, root, not felt and velocity >= threshold, counts, index)
         if i < first or i in skip:
             continue
@@ -639,12 +679,25 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             trim, gain, support = preparation[key]
             wave = wave[trim:]
         gate = max(1, int(duration * sr))
+        tail = release
+        if picked:
+            tail = studio_players.bass_release(duration, note, sr)
+            available = frames - start
+            if i + 1 < len(events):
+                available = min(available, int(events[i+1][0]*sr) - start)
+            if min(gate, available) > len(wave):
+                wave = recorded_tone.sustain(wave, sr, min(available, gate + tail))
+        elif expressive and natural and name == "c5grand":
+            # Brief stabs release the low keys cleanly. The top strings
+            # can resonate a little longer, as can held pedal chords.
+            treble = min(1., max(0., (note - 54)/22.))
+            tail = min(release, round(sr*(.155 + .70*duration + .045*treble)))
         if name == "drawbar" and min(frames-start, gate+release) > len(wave):
             wave = recorded_tone.sustain(wave, sr, min(frames-start, gate+release))
         elif (align and name in recorded_tone.SUSTAINED and gate+round(.05*sr) > len(wave)
                 and frames-start > len(wave)):
             wave = recorded_tone.sustain(wave, sr, min(frames-start, gate+release))
-        length = min(len(wave), frames - start, gate + release)
+        length = min(len(wave), frames - start, gate + tail)
         fade = max(0, length - gate)
         if (mono and i + 1 < len(events)) or i in restrike:
             # A sung attack rises more slowly than a new string strike.
@@ -675,8 +728,13 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
                                   "harmonica","brass","horn") and duration > .48:
             swell = min(length, round(sr * .42))
             phrase[:swell] *= np.linspace(.88, 1., swell, dtype=np.float32)[:, None]
-        fade = min(length, max(round(.003 * sr), fade))
-        phrase[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None] ** 2
+        if picked:
+            studio_players.damp_bass(phrase, gate, note, sr)
+        else:
+            fade = min(length, max(round(.003 * sr), fade))
+            phrase[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None] ** 2
+        if expressive and name == "c5grand":
+            phrase = studio_players.seat(phrase, studio_players.grand_position(note))
         if name == "pianet":
             studio_players.key_return(phrase, gate, note, velocity, sr, index, _wave)
         out[start:start+length] += phrase

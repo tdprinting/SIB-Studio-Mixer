@@ -43,6 +43,72 @@ DIRECTIONS = {
 }
 
 
+@dataclass(frozen=True)
+class Color:
+    """Hints for an existing rap band, with the first groove favored on auto."""
+    lane: str
+    tempos: tuple[int, int]
+    flows: tuple[str, ...]
+    trios: tuple[tuple[str, str, str], ...]
+
+
+# Pick a lead, accompaniment and reply as a unit. The actual players still go
+# through the same instrument locks, acoustic palette and exclusions as usual.
+COLORS = {
+    "funk": Color("bay", (88, 103), ("swing", "push", "late"), (
+        ("clavi", "wurli", "sax"), ("clean", "drawbar", "trumpet"),
+        ("fmkeys", "clavi", "flute"), ("jazzgtr", "pianet", "sax"),
+        ("clavi", "stage73", "clean"), ("clean", "wurli", "flute"))),
+    "cinematic": Color("soul", (82, 99), ("push", "swing", "late"), (
+        ("cp80", "strings", "horn"), ("clean", "grand", "cello"),
+        ("grand", "cello", "flute"), ("pizz", "piano", "solo"),
+        ("steelgtr", "strings", "cp80"), ("felt", "strings", "clarinet"))),
+    "bass_first": Color("bars", (132, 158), ("push", "late", "swing"), (
+        ("pizz", "clavi", "horn"), ("glass", "pianet", "clean"),
+        ("clavi", "pizz", "trumpet"), ("marimba", "cp80", "flute"),
+        ("harp", "piano", "pizz"), ("vibes", "clavi", "brass"))),
+    "conversational": Color("bars", (98, 114), ("late", "swing", "float"), (
+        ("clavi", "pianet", "clarinet"), ("marimba", "wurli", "pizz"),
+        ("pizz", "pianet", "flute"), ("clean", "clavi", "vibes"),
+        ("glass", "pizz", "sax"), ("vibes", "pianet", "clean"))),
+    "crossover": Color("orbit", (118, 142), ("float", "swing", "push"), (
+        ("clean", "cp80", "vibes"), ("grand", "nylon", "strings"),
+        ("nylon", "pianet", "flute"), ("jazzgtr", "stage73", "harp"),
+        ("cp80", "clean", "cello"), ("steelgtr", "wurli", "glass"))),
+}
+
+_COLOR_WORDS = {
+    "funk": r"snoop(?: dogg)?|funk rap",
+    "cinematic": r"eminem|cinematic rap|orchestral rap",
+    "bass_first": r"lil['’]? wayne|bass[ -]first rap",
+    "conversational": r"lil['’]? dicky|conversational rap|deadpan rap",
+    "crossover": r"cardiff (?:brothers|bros)|hook[ -]led rap|crossover rap",
+}
+_COLOR = re.compile(r"\b(?:" + "|".join(
+    f"(?P<{name}>{words})" for name, words in _COLOR_WORDS.items()) + r")\b", re.I)
+_REFERENCE = (r"(?:drake|travis scott|joyn?er(?: lucas)?|g[- ]?eazy|j\.? ?cole|"
+              + "|".join(_COLOR_WORDS.values()) + r")\b")
+_DECLINED = re.compile(
+    r"\b(?:no|not|without|avoid|skip|except|instead of|rather than|anything but|nothing like|don['’]t)"
+    r"\s+(?:(?:like|use|want)\s+)?(?:(?:an?|any|the)\s+)?" + _REFERENCE +
+    r"(?:\s*(?:,|and|or|/|&)\s*" + _REFERENCE + r")*", re.I)
+
+
+def reference_text(text):
+    """A declined comparison should not choose a direction or a band."""
+    return _DECLINED.sub(" ", text or "")
+
+
+def color_hint(text):
+    match = _COLOR.search(text)
+    return match.lastgroup if match else None
+
+
+def color_flow(rap):
+    flows = COLORS[rap["color"]].flows
+    return random.Random(rap["seed"] ^ 0x6A17).choice((*flows, flows[0]))
+
+
 def steady_groove(text):
     """A negated transition is a request to keep the pocket through the bridge."""
     from . import beat_switch
@@ -53,7 +119,7 @@ def steady_groove(text):
 
 def select(idea, seed):
     from . import backbeat, hi_hats
-    text = backbeat.style_text(hi_hats.style_text(idea)).lower()
+    text = reference_text(backbeat.style_text(hi_hats.style_text(idea))).lower()
     steady = steady_groove(text)
     for key, d in DIRECTIONS.items():
         if d.name.lower() in text and not (key == "switch" and steady):

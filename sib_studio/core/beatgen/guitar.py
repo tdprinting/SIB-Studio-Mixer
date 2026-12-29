@@ -5,10 +5,10 @@ import re
 
 import numpy as np
 
-from . import drums, guitar_solo, rap, theory
+from . import drums, guitar_solo, rap, studio_players, theory
 
-SOUNDS = ("live:guitar","live:nylon","live:clean","live:jazzgtr","live:steelgtr","live:twang")
-ROLES = ("guitar","nylon","electric","jazzgtr","steelgtr","twang")
+SOUNDS = ("live:guitar","live:nylon","live:clean","live:jazzgtr","live:steelgtr","live:twang","live:bridgegtr")
+ROLES = ("guitar","nylon","electric","jazzgtr","steelgtr","twang","bridgegtr")
 MODES = {"auto":"Follow the song","strum":"Strum","pick":"Fingerpick","written":"As written"}
 
 
@@ -238,7 +238,10 @@ def perform(plan,part,score,feel,strength):
     balanced=expressive or cfg.get("version")==2
     steady=rap.steady(plan)
     natural = (plan.get("design") or {}).get("performance") == 2
-    electric=plan["sounds"][part] in ("live:clean","live:jazzgtr","live:twang")
+    electric=plan["sounds"][part] in ("live:clean","live:jazzgtr","live:twang","live:bridgegtr")
+    bridge_lead = (part == "melody" and plan["sounds"][part] == "live:bridgegtr"
+                   and (plan.get("design") or {}).get("phrase_development") == 1
+                   and not (plan.get("songbook") or plan.get("vocal_fit")))
     playing=getattr(score,"solos",set())
     fingers=getattr(score,"fingers",{})
     prev=None
@@ -296,6 +299,14 @@ def perform(plan,part,score,feel,strength):
                     velocity = max(1, round(.89*velocity))
                 elif sec >= .28 and velocity >= 75:
                     velocity = max(1, round(.95*velocity))
+            if bridge_lead and not solo and m >= 66:
+                # The high bridge pickup really cuts through. A softer
+                # stroke on the answering finger keeps successive plucks
+                # distinct without making each one another hard accent.
+                reply = connected or (prev and 0 <= gap < .24 and abs(last-m) <= 4)
+                if reply or down % 4:
+                    soft = True
+                    velocity = max(1, round(velocity*(.87 if reply else .94)))
             answer = natural and not solo and connected and abs(m-last) >= 2
             room = t-last_gesture >= (11 if solo else 28)
             if (room and connected and cfg["slides"] and sec>.14 and
@@ -436,7 +447,35 @@ def _warp(wave,touch,n,sr,cents=0.):
     return wave[indices]*(1-frac)+wave[np.minimum(indices+1,len(wave)-1)]*frac
 
 
-def play(name, events, sr, frames, index, stroke, sample, *, first=0):
+def _bridge_grip(signal, string, note, attack):
+    """Seat the fretboard across the keys, with a quiet opposite pick."""
+    positions = (.19, .17, .075, -.07, -.17, -.24)
+    pan = positions[string] if string < 6 else max(-.23, min(.18, (54-note)*.017))
+    spread = studio_players.seat(signal, pan)
+    n = min(len(signal), len(attack))
+    if n < 3:
+        return spread
+    # Use the actual other stroke at the same pitch, never a delayed
+    # copy. Keep coherent attacks quieter to avoid a spike or a hollow
+    # downmix. Only the primary string sustains into the next grip.
+    main = signal[:n, 0]
+    other = attack[:n]
+    energy = float(np.dot(main, main))
+    extra = float(np.dot(other, other))
+    if min(energy, extra) < 1.e-10:
+        return spread
+    linked = min(1., abs(float(np.dot(main, other))) / (energy*extra)**.5)
+    amount = min(.27, .21*(energy/extra)**.5)*(1.-linked)
+    head = other*amount
+    if n < len(attack):
+        head *= np.linspace(1., 0., n, dtype=np.float32)
+    close, far = (1.29, .53) if pan >= 0 else (.53, 1.29)
+    spread[:n, 0] += close*head
+    spread[:n, 1] += far*head
+    return spread
+
+
+def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
     """Recorded attacks and hand noises with independent string releases."""
     out=np.zeros((frames,2),np.float32)
     counts={}
@@ -451,6 +490,7 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0):
         overlap = .013 if touch.expressive and touch.mode in ("slide","legato") else 0.
         next_by_string[touch.string]=round((t+overlap)*sr)
     waves={}
+    picks={}
     def pick(group,m,hard,balance=False,*,skip=False):
         root=min(index[group],key=lambda k:(abs(m-k),k))
         file=stroke(group,root,hard,counts,index)
@@ -461,7 +501,7 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0):
             wave=sample(file,m-root,sr)
             trim,gain,cents=_calibrate(wave,m,sr) if balance else (0,1.,0.)
             waves[key]=wave[trim:],gain,cents
-        return waves[key]
+        return (*waves[key], root, file)
     for i,(t,m,v,d,touch) in enumerate(events):
         a=round(t*sr)
         if a>=frames or d<=0 or v<=0:
@@ -484,12 +524,12 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0):
         if group not in index:
             group=name
         sound = "twang_release" if name=="twang" and touch.noise=="gtr_release" else touch.noise
-        if i < first:
+        if i < first or i in skip:
             pick(group, m, hard, skip=True)
             if sound and sound in index:
                 pick(sound, events[i-1][1] if touch.noise=="gtr_release" else 0, False, skip=True)
             continue
-        wave,gain,cents=pick(group,m,hard,touch.balanced)
+        wave,gain,cents,root,file=pick(group,m,hard,touch.balanced)
         mute=touch.mode=="mute"
         release=.035 if mute else .12 if touch.string<0 else .28
         if touch.expressive and touch.string<0 and not mute:
@@ -499,6 +539,20 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0):
         if n<3:
             continue
         signal=_warp(wave,touch,n,sr,cents)*(gain*(v/112.)**1.23)
+        if name=="bridgegtr" and touch.string>=0:
+            # Looking up a companion must not consume the next pick.
+            # The high frets have one dynamic, the lower frets two.
+            layers=index[group][root]
+            takes=layers[int(hard and 1 in layers)]
+            head=()
+            if len(takes)>1 and not (touch.speed or touch.depth):
+                other=takes[(takes.index(file)+len(takes)//2)%len(takes)]
+                key=other,m-root
+                if key not in picks:
+                    front=sample(other,m-root,sr)[:round(.09*sr),0]
+                    picks[key]=front*np.linspace(1.,0.,len(front),dtype=np.float32)**2
+                head=picks[key]
+            signal=_bridge_grip(signal,touch.string,m,head)
         if touch.balanced:
             # A hammer-on has much less pick energy than a fresh attack.
             seconds=.026 if touch.mode in ("legato","slide") else .006 if touch.string<0 else .0018

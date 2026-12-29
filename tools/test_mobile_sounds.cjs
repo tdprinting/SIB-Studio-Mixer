@@ -59,7 +59,9 @@ const wk=process.argv.includes('--webkit'),all=process.argv.includes('--all')
    }
    const chosen=['dexed:1','dexed:14','dexed:29','surge:pad','surge:lead','surge:pluck','surge:whine','surge:bass',
     'sf:0:0','sf:0:33','sf:0:52','sf:0:73','sf:0:110','kit:808','kit:standard','kit:electronic',
-    'live:cp80','live:wurli','live:mando','live:drawbar','live:pianet','synth:alloy','synth:vapor']
+    'live:cp80','live:wurli','live:mando','live:drawbar','live:pianet','synth:alloy','synth:vapor',
+    'live:c5grand','live:bridgegtr','live:handpan','live:chimes','live:pickbass',
+    'kit:flashpop','kit:dustcut','kit:nightwire']
    const ids=all?[...new Set([...chosen,...Object.keys(catalog.sounds),...Object.keys(catalog.kits)])]:chosen
    window.measures={}
    for(const sound of ids){

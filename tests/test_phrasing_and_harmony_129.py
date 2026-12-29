@@ -101,8 +101,12 @@ def test_suspended_strings_hand_over_to_the_upper_bow_on_an_early_passing_note(s
     assert chord[1:] == [n for n in before["chords"] if n[0]//16 == bar][1:]
 
 
-def test_new_pre_hook_restores_the_lower_bow_after_the_passing_ninth_is_gone():
+@pytest.mark.parametrize("pause,held", [(0.,15.05), (.5,13.05), (1.,11.05)])
+def test_new_pre_hook_restores_the_lower_bow_after_the_passing_ninth_is_gone(pause,held):
     p = E.make_plan("psychedelic trap", seed=2373, flow="auto", length="auto_song")
+    # Check the whole release and both kinds of final stop independently
+    # of the producer's choice of break for a newly generated song.
+    p["transitions"]["final_hook_drop_beats"]=pause
     reharmonized = songcraft.change(p, "pre_hook_theme", False)
     p = songcraft.change(p, "pre_hook_changes", False)
     old = E.arrange(songcraft.change(p, "pre_hook_theme", False))[0]
@@ -111,7 +115,7 @@ def test_new_pre_hook_restores_the_lower_bow_after_the_passing_ninth_is_gone():
         return [n for n in data["chords"] if n[0]//16 == 59]
     a, b = chord(old), chord(score)
     assert b[1:] == a[1:] and a[0][2:] == b[0][2:]
-    assert a[0][1] < 3 and b[0][1] == pytest.approx(13.05)
+    assert a[0][1] < 3 and b[0][1] == pytest.approx(held)
     assert all(abs(m-b[0][2]) not in (1, 13) for t,d,m,v in score["melody"] if t//16 == 59)
     assert E.song_chords(p)[59] == "C#sus2" and E.song_chords(reharmonized)[59] == "G#m"
     assert chord(E.arrange(reharmonized)[0])[0] == b[0]

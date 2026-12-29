@@ -16,7 +16,7 @@ import numpy as np
 
 from . import dsp
 from .automation import SEND_OFF_DB, control_curve, send_gain
-from .audio_io import load_audio, save_audio, to_stereo
+from .audio_io import load_audio, load_import, save_audio, to_stereo
 from .effects import detector_source, process_chain, sanitize_instance, REGISTRY, new_instance
 from . import presets, vocal_throws
 
@@ -195,7 +195,7 @@ class AudioPool:
         return fid
 
     def import_file(self, path: str, name: str | None = None) -> str:
-        data, sr = load_audio(path, target_sr=self.project.sr)
+        data, sr = load_import(path, target_sr=self.project.sr)
         return self.add_array(data, name or os.path.splitext(os.path.basename(path))[0])
 
     def get(self, fid: str) -> np.ndarray:

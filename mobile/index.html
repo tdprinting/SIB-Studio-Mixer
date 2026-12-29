@@ -40,13 +40,41 @@
 <div class="fields" id="layers" hidden></div>
 <button type="submit" class="main" id="generate" data-icon="wave" disabled>Generate beat</button>
 
+<details id="songbook"><summary data-icon="keys">Songbook · Classical &amp; old school</summary>
+<div class="fields">
+<label class="wide">Melody<select id="themeId"><option value="">Original melody</option></select></label>
+<label class="wide" hidden>Performance<select id="themeMode"></select></label>
+</div>
+<small id="themeNote" role="status">Play a historical theme with your band or chop its notes into a new groove. Choose any genre above.</small>
+</details>
 <details id="capture"><summary data-icon="mic">Record & sample</summary>
-<div class="fields"><label class="wide">Source<select id="source"><option value="replay">Replay my melody</option><option value="sample">Keep my recording</option><option value="hum">Hum a melody</option><option value="beatbox">Beatbox</option></select></label></div>
+<div class="fields"><label class="wide">Source<select id="source"><option value="replay">Replay my melody</option><option value="sample">Keep my recording</option><option value="hum">Hum a melody</option><option value="beatbox">Beatbox</option><option value="taps">Taps to kick</option><option value="reference">Follow my groove</option></select></label></div>
+<div id="referenceFields" hidden>
+<p>Play your own beat for 4–60 seconds. SIB listens for the pulse, swing and chords on this device.</p>
+<label class="switch"><input type="checkbox" id="refTempo" checked> Follow tempo and key</label>
+<label class="switch"><input type="checkbox" id="refKit"> Keep drum hits and 808</label>
+<small id="refNote">Only the groove analysis travels with your beat.</small>
+</div>
 <div class="row equal"><button id="record" data-icon="mic" type="button">Record</button><button id="clip" type="button" data-icon="folder">Audio file</button></div>
 <input hidden type="file" id="clipFile" accept="audio/*,.m4a,.wav,.mp3,.flac">
 <audio controls id="inputAudio" hidden></audio><p id="captureInfo"></p>
+<div id="phraseFields" class="fields" hidden>
+<label id="startField" hidden>Phrase start<select id="phraseStart"><option value="">Auto phrase</option></select></label>
+<label id="cleanField" class="switch"><input type="checkbox" id="cleanClip" checked> Clean up recording</label>
+</div>
+<div id="extraDrums" hidden><button id="pairDrums" type="button" class="text" aria-expanded="false" aria-controls="drumControls">Pair with a drum take</button>
+<div id="drumControls" hidden>
+<label>Drum source<select id="drumSource"><option value="beatbox">Beatbox</option><option value="taps">Taps to kick</option></select></label>
+<div class="row equal"><button type="button" id="recordDrums" data-icon="mic">Record</button><button type="button" id="loadDrums" data-icon="folder">Audio file</button></div>
+<input hidden type="file" id="drumFile" accept="audio/*,.m4a,.wav,.mp3,.flac">
+<div id="drumTake" hidden><audio controls id="drumAudio"></audio><div class="row apart"><small id="drumName"></small><button id="clearDrums" class="text" type="button">Remove drums</button></div></div>
+</div></div>
 <div class="row equal" id="pads"><button type="button" data-hit="kick">Kick</button><button type="button" data-hit="snare">Snare</button><button type="button" data-hit="hat">Hat</button></div>
-<div class="row apart"><span id="padInfo">Tap a rhythm</span><button id="resetCapture" type="button" class="text">Reset</button></div></details>
+<div class="row apart"><span id="padInfo">Tap a rhythm</span><button id="resetCapture" type="button" class="text">Reset</button></div>
+<div id="phraseGuide" hidden>
+<button type="button" id="previewPhrase">Preview phrase</button>
+<p id="phraseInfo" role="status"></p><audio controls id="phraseAudio" hidden></audio>
+</div></details>
 <details id="producer"><summary data-icon="sliders">Fine-tune</summary><div class="fields" id="advanced"></div>
 <label class="switch"><input type="checkbox" id="pocket" checked> Vocal space</label>
 <p>Set a seed to repeat a beat. Leave blank for fresh takes.</p>

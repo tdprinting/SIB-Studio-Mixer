@@ -182,10 +182,14 @@ def test_a_suspended_vamp_gets_one_open_interval_without_defining_a_third(cello)
 def test_a_resolving_switch_prefers_a_third_over_the_suspended_fallback():
     p = song("High tide", seed=21144, root=1, scale="minor")
     score, added = harmony(songcraft.change(p, "hook_harmony", True))
-    assert len(added) == 1
-    t, d, m, v = added[0]
-    assert E.song_chords(p)[int(t//16)] == "F#m"
-    assert 48 <= m <= 68 and any(a < t < a+w and abs(k-m) in (3, 4) for a,w,k,_ in score["melody"])
+    # Both four-bar phrases resolve to F#m on this chart. Each has its
+    # own answer, with neither doubling the open-fifth fallback.
+    assert len(added) == 2 and added[1][0] - added[0][0] >= 32
+    for (t, d, m, v), interval in zip(added, (9, 3), strict=True):
+        assert E.song_chords(p)[int(t//16)] == "F#m"
+        # A major sixth below F# is the inversion of the minor third.
+        # The second phrase answers A directly a minor third below.
+        assert 48 <= m <= 68 and any(a < t < a+w and k-m == interval for a,w,k,_ in score["melody"])
 
 
 def test_legacy_manual_masked_and_sung_parts_own_their_notes():

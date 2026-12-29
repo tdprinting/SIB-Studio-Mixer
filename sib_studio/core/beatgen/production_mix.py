@@ -376,6 +376,20 @@ def bass_gate(plan, bar, j, start, gap):
     gate, limit = flow.gate(key, bar, j)
     if (not phrasing(plan) or bar.role not in ("Verse", "Hook", "Loop", "Loop A", "Loop B")):
         return gate, limit
+    if (key == "swing" and not plan["rhythm"].get("sub")
+            and (plan.get("design") or {}).get("phrase_development") == 1
+            and (plan.get("rap") or {}).get("lane") in ("bay", "soul")
+            and not plan.get("custom_sections") and not plan.get("vocal_fit")
+            and not plan.get("songbook") and plan["rhythm"].get("bass") == "auto"
+            and not {"bass", "drums"}.intersection(plan.get("edited_parts", ()))):
+        # A picked downbeat can carry a whole bar when the guitarist lifts.
+        # Leave the turnaround short, then let alternate anticipated fifths
+        # ring past beat three. The kick time and slide destination stay put.
+        side = (bar.phrase + bar.visit + plan["rhythm"]["seed"]//11) % 2
+        if not j and start < 1 and gap >= 9 and bar.i % 4 != 3:
+            return (.90, 11.65) if bar.i % 2 == side or gap >= 14 else (.79, 7.7)
+        if j and 5 <= start <= 8 and gap >= 6 and bar.i % 2 == side:
+            return .87, 6.4
     if key == "push" and gap >= 8:
         # Give an isolated downbeat weight. Stop short before the snare.
         return (.84, 6.6) if not j else (.72, 4.5)

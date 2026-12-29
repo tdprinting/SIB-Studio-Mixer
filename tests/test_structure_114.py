@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from sib_studio.core.beatgen import (arrangement, engine as E, motion, producer,
+from sib_studio.core.beatgen import (arrangement, compare, engine as E, motion, producer,
                                      sketching, variation, voices)
 
 
@@ -41,7 +41,13 @@ def test_same_accent_on_kick_and_hook(style):
         p=E.make_plan("full song with piano",style=style,bpm=144,length="auto_song",seed=seed)
         ev=E.arrange(dict(p,length="loop"))[0]
         kicks=[t for t,v,_ in ev["drums"] if v=="kick" and t<32]
-        assert kicks==variation.signature(p)["kick"]
+        assert kicks==variation.signature(dict(p,length="loop"))["kick"]
+        # The full cut remembers the performed hook, including any
+        # pickups or rests the drummer added to the source pattern.
+        start=compare.passages(p)["Hook"][0]
+        song=E.arrange(p)[0]
+        assert variation.signature(p)["kick"]==[
+            t-start for t,v,_ in song["drums"] if v=="kick" and start<=t<start+32]
         cells=[[s%16 for s,*_ in p["melody"] if s//16==b] for b in range(8)]
         assert cells[0]==cells[2]==cells[6]
         assert kicks[1] in cells[0] and cells[1]!=cells[3]
@@ -118,7 +124,8 @@ def test_three_vocal_parts_and_credits(tmp_path):
     wav=tmp_path/"sample.wav"
     voices.save_mix(wav,np.zeros((1234,2),np.float32),44100,q)
     with sf.SoundFile(wav) as saved:
-        assert saved.comment==voices.CREDIT and saved.subtype=="PCM_24"
+        assert saved.comment==E.credits.for_plan(q) and saved.subtype=="PCM_24"
+        assert voices.CREDIT in saved.comment
 
 
 def test_singer_follows_palette_and_harmony_without_overwriting_the_instrument():

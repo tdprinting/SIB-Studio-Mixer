@@ -6,7 +6,6 @@ from contextlib import suppress
 from time import perf_counter
 
 import numpy as np
-import soundfile as sf
 from PySide6.QtCore import Qt, QTimer, QRectF, Slot
 from PySide6.QtGui import QColor, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
@@ -17,10 +16,10 @@ from PySide6.QtWidgets import (
 from . import theme
 from .audio_engine import sd
 from .workers import run_task
-from ..core.beatgen import humming, instrument, sketching as sk, tapping
+from ..core.beatgen import humming, instrument, sketching as sk, tapping, workstation
 
 
-_LIMIT = 36
+_LIMIT = workstation.TAKE_SECONDS
 _VOICES = ("kick", "snare", "hat")
 
 
@@ -31,21 +30,9 @@ def _detect(task, lane, beatbox, path=None, audio=None, sr=None, warning="", ins
         warning = f"First {instrument.MAX_SECONDS} s only." if limited else ""
         return 0, instrument.analyze(data, rate, task), warning
     if path:
-        with sf.SoundFile(path) as source:
-            sr = source.samplerate
-            if not 4000 <= sr <= 384000:
-                raise ValueError("Choose audio sampled between 4 and 384 kHz.")
-            frames = min(source.frames, sr * _LIMIT)
-            if frames < source.frames:
-                warning = "First 36 s only."
-            audio = np.empty(frames, np.float32)
-            offset = 0
-            for block in source.blocks(blocksize=8192, frames=frames, dtype="float32", always_2d=True):
-                if task.cancelled:
-                    raise InterruptedError
-                audio[offset:offset + len(block)] = block.mean(axis=1)
-                offset += len(block)
-            audio = audio[:offset]
+        audio, sr, limited = instrument.read(path, task, seconds=_LIMIT)
+        if limited:
+            warning = f"First {_LIMIT} s only."
     if task.cancelled:
         raise InterruptedError
     events = humming.detect(audio, sr) if lane == 0 else tapping.detect(audio, sr, beatbox=beatbox)
@@ -242,11 +229,7 @@ class BeatSketchDialog(QDialog):
         self.player = QComboBox()
         self.player.setAccessibleName("Rebuild with instrument")
         self.player.setToolTip("Choose the player for the new hook. Auto suggests a sound from the attack and ringing notes.")
-        for title, value in (("Auto instrument", "auto"), ("Match genre", "band"),
-                             ("Steel-string", "live:steelgtr"), ("Nylon guitar", "live:nylon"),
-                             ("Clean electric", "live:clean"), ("Twang guitar", "live:twang"),
-                             ("Grand piano", "live:grand"), ("Electric piano", "live:stage73"),
-                             ("Fiddle", "live:solo"), ("Notes only", "")):
+        for value, title in workstation.CLIP_PLAYERS.items():
             self.player.addItem(title,value)
         self.player.currentIndexChanged.connect(self._refresh)
         self.mode_box = QFrame()
@@ -295,7 +278,7 @@ class BeatSketchDialog(QDialog):
             self.clear.append(_button("Clear", lambda _, lane=i: self._clear(lane)))
             self.bars.append(QComboBox())
             self.bars[i].addItem("Auto bars", 0)
-            for n in ((1, 2, 4, 8) if i == 0 else (1, 2, 4)):
+            for n in workstation.SKETCH_BARS[i]:
                 self.bars[i].addItem("1 bar" if n == 1 else f"{n} bars", n)
             for col, widget in enumerate((self.record[i], self.imports[i], self.clear[i], self.bars[i]), 2):
                 widget.setAccessibleName(f"{label} {widget.text() if col < 5 else 'length'}")
@@ -363,23 +346,20 @@ class BeatSketchDialog(QDialog):
         self.polish.setVisible(clip and self.keep.isChecked())
         self.sketch = None
         auto = self.auto.isChecked()
-        if clip:
-            target = (sk.tempo(played) if len(played)>=3 else None) if auto else self.bpm.value()
-            self.sketch = instrument.build(sung, index=self.clip_start.currentData(),
-                bars=self.bars[0].currentData(), keep=self.keep.isChecked(), bpm=target,
-                played=played, rhythm_bars=self.bars[1].currentData(),
+        if sung or played:
+            self.sketch = workstation.sketch(sung, played, None if auto else self.bpm.value(),
+                index=self.clip_start.currentData(), bars=self.bars[0].currentData(),
+                keep=self.keep.isChecked(), rhythm_bars=self.bars[1].currentData(),
                 player=self.player.currentData(), clean=self.polish.isChecked())
-            if self.player.currentIndex()==0:
+            if clip and self.player.currentIndex()==0:
                 label = {"live:steelgtr":"Steel-string","live:nylon":"Nylon guitar",
                          "live:piano":"Piano","band":"Match genre"}.get(self.sketch.player)
                 self.player.setItemText(0,"Auto · "+label if label else "Auto instrument")
         if auto:
             self.bpm.blockSignals(True)
-            self.bpm.setValue(self.sketch.bpm if clip else sk.tempo(played if len(played) >= 3 else sung))
+            self.bpm.setValue(self.sketch.bpm if self.sketch else 120)
             self.bpm.blockSignals(False)
         messages = []
-        if not clip and (sung or played):
-            self.sketch = sk.snap(self.bpm.value(), sung, played, *(c.currentData() for c in self.bars))
         for i, label in enumerate(("Melody", "Drums")):
             info = ""
             if self.takes[i]:
@@ -440,7 +420,7 @@ class BeatSketchDialog(QDialog):
 
     def _import(self, lane):
         path, _ = QFileDialog.getOpenFileName(self, "Import a short take", "",
-            "Audio (*.wav *.flac *.aif *.aiff *.ogg *.mp3);;All files (*)")
+            "Audio (*.wav *.flac *.aif *.aiff *.ogg *.mp3 *.m4a *.aac *.wma);;All files (*)")
         if path:
             self._analyze(lane, path=path)
 
@@ -472,8 +452,8 @@ class BeatSketchDialog(QDialog):
                 self.player.blockSignals(False)
                 if isinstance(events, instrument.Take):
                     self.clip_start.addItem("Auto phrase", None)
-                    for i in instrument.starts(events, 8)[1]:
-                        self.clip_start.addItem(f"From {events.events[i][0]:.2f} s", i)
+                    for i, label in workstation.clip_starts(events):
+                        self.clip_start.addItem(label, i)
                 self.clip_start.blockSignals(False)
             self.takes[lane] = events
             self.warnings[lane] = warning

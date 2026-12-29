@@ -150,7 +150,11 @@ def _written_preview(plan, *, ranking=False):
     design = plan.get("design") or {}
     omitted = design.get("omit_parts") or design.get("section_parts") or design.get("omit_hits")
     counted = design.get("section_lengths")
-    supported = (engine.interplay.supported(plan) or engine.songcraft.active(plan) or clip or omitted) and not plan.get("custom_sections")
+    # A studio arrangement can move kicks in the hook even without an
+    # interplay player. A fresh loop would remember a different groove.
+    studio_song = design.get("studio_pocket") == 1 and plan["length"] not in ("loop", "loop8")
+    supported = (engine.interplay.supported(plan) or engine.songcraft.active(plan)
+                 or studio_song or clip or omitted) and not plan.get("custom_sections")
     if supported and plan["length"] in ("loop", "loop8"):
         return engine.arrange(plan)[0], 0
     audit = (supported or (plan.get("length") == "auto_song" and not plan.get("custom_sections")
@@ -173,7 +177,7 @@ def _written_preview(plan, *, ranking=False):
     # A four-bar teaser can omit the answer and the pickup into the verse.
     # Use the same complete exchange as the piano roll, including bars 5–8.
     hook, length = starts["Hook"], 64
-    if supported and (omitted or counted):
+    if supported and (omitted or counted or studio_song):
         # An omitted lead cannot satisfy hook_start's two-player condition.
         # Match the fullest available passage in the comparison player.
         from . import compare
@@ -465,6 +469,9 @@ def _features(plan, *, preview=None):
             groove -= .07 * _harmonic_cost(plan, ev, window)
         if engine.songcraft.active(plan):
             phrasing += _hook_fit(plan, melody, answer, window)
+        if (plan.get("design") or {}).get("phrase_development") == 1:
+            from . import phrase_development
+            phrasing += phrase_development.contrast(plan, ev, window)
         if engine.balance.active(plan):
             penalty = .46 if plan["density"] == "open" or plan.get("take") == "Space" else .19
             groove -= penalty * _crowding(ev, window)
@@ -529,7 +536,8 @@ def _take(draft, label):
         # pickups in Bounce. A requested bass sound is shared across takes.
         if label in ("Space", "Bounce"):
             p = engine.sub_bass.change(p, tone="round" if label == "Space" else "punch")
-    if label == "Space" and "melody" not in p.get("edited_parts", ()) and not engine.reinterpret.active(p):
+    if (label == "Space" and "melody" not in p.get("edited_parts", ())
+            and not engine.reinterpret.active(p) and not p.get("songbook")):
         # Leave beat four of each answer free for the artist.
         if engine.songcraft.active(p, "hook_harmony") and not hook_harmony.request(p.get("idea")):
             p = engine.songcraft.change(p, "hook_harmony", False)

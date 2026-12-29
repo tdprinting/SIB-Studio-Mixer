@@ -22,10 +22,17 @@ async function boot() {
   importScripts(base+'pyodide.js')
   const runtime=await loadPyodide({indexURL:base})
   report('Loading the audio engine',.025)
-  await runtime.loadPackage(['numpy','scipy','soundfile'])
-  const zip=await fetch('engine.zip')
-  if (!zip.ok) throw Error('Connect to download the beat engine.')
-  runtime.unpackArchive(await zip.arrayBuffer(),'zip')
+  // Download the score and sample index while WebKit prepares the DSP
+  // libraries. No instruments are requested until a take needs them.
+  const [zip]=await Promise.all([
+    fetch('engine.zip').then(r=>{
+      if(!r.ok)throw Error('Connect to download the beat engine.')
+      return r.arrayBuffer()
+    }),
+    runtime.loadPackage(['numpy','scipy','soundfile'])
+  ])
+  report('Opening the instrument library',.04)
+  runtime.unpackArchive(zip,'zip')
   runtime.runPython('import studio')
   return runtime
 }
@@ -36,6 +43,10 @@ self.onmessage=async({data})=>{
     if(data.audio) {
       py.FS.writeFile('/tmp/phrase',new Uint8Array(data.audio))
       delete data.audio
+    }
+    if(data.drumAudio) {
+      py.FS.writeFile('/tmp/rhythm',new Uint8Array(data.drumAudio))
+      delete data.drumAudio
     }
     py.globals.set('payload',JSON.stringify(data))
     const result=JSON.parse(py.runPython('studio.run(payload)'))
@@ -58,14 +69,14 @@ self.onmessage=async({data})=>{
     postMessage({result},transfer)
   } catch(e) {
     console.error(String(e))
-    postMessage({error:String(e).trim().split('\n').slice(-1)[0]})
+    postMessage({error:String(e).trim().split('\n').slice(-1)[0],restart:!py})
   } finally {
     archive=null
     if(py){
       py.globals.delete('payload')
       // A failed or cancelled export must never be used for the next request.
       for(const name of py.FS.readdir('/tmp')){
-        if(/^(phrase|output\.wav|song\.mid|stems\.zip|(?:stereo|mono|speaker)-\d+\.wav)$/.test(name))py.FS.unlink('/tmp/'+name)
+        if(/^(phrase|rhythm|output\.wav|song\.mid|stems\.zip|(?:stereo|mono|speaker)-\d+\.wav)$/.test(name))py.FS.unlink('/tmp/'+name)
       }
     }
   }

@@ -23,7 +23,7 @@ def test_studio_bank_coverage_pins_credits_and_mobile_members():
         for text in ("Greg Sullivan", "kinwie", "Roberto", "setBfree", "ferrosintesis", builder.REV,
                      "creativecommons.org/licenses/by/3.0/"):
             assert text in credit
-        assert set(index) == set(studio.INSTRUMENTS) | {"pianet_release"}
+        assert set(index) == {"mando", "drawbar", "cp80", "pianet", "wurli", "pianet_release"}
         assert {g: len(rows) for g, rows in index.items()} == {
             "mando": 40, "drawbar": 16, "cp80": 81, "pianet": 33, "pianet_release": 16, "wurli": 47}
         files = set()

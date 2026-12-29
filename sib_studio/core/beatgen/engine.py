@@ -26,6 +26,7 @@ from . import theory as T
 from . import arrangement, phrases, variation, performance, production, rhythm, texture, motion
 from . import genres, guitar, guitar_solo, rap, voices, singing, refrain, interplay, continuity, production_mix
 from . import beat_switch, country_player, recorded_tone, studio_depth, prompt, sub_bass, hi_hats, backbeat
+from . import credits, ensemble, pocket_mix, portable_kit
 from . import boom_pocket, cadences, chord_palette, country_trap, expression, harmonic_paths, pre_hook, sends, verse_theme
 
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
@@ -288,6 +289,18 @@ BEAT_PRESETS = [
     dict(name="Country · Dust settles", style="country", mood="emotional", bpm=94,
          emotion="tender", arc="rise", swing=6, humanize=38,
          idea="Country ballad instrumental, fiddle, steel-string acoustic guitar, clean electric guitar and upright bass"),
+    dict(name="Trap · Cold iron", style="trap", mood="dark", bpm=146, humanize=24, glide=35,
+         flow="push", chord_rhythm="stabs",
+         idea="Full dark trap beat, tubular bells lead, C5 grand chords, cello replies, deep 808 and Night Wire drums"),
+    dict(name="Rap · Platform nine", style="boombap", mood="emotional", bpm=92, humanize=36, swing=19,
+         flow="swing", chord_rhythm="syncopated",
+         idea="Full melodic boom bap beat, bridge electric guitar lead, Wurlitzer chords, piano replies and Dust Cut drums"),
+    dict(name="Pop · Open windows", style="pop", mood="happy", bpm=108, humanize=32,
+         idea="Full pop song, C5 grand lead, bridge electric guitar chords, handpan replies, picked bass and Flash drums"),
+    dict(name="Rap · Palm shadows", style="westcoast", mood="chill", bpm=98, humanize=31, swing=17,
+         flow="swing", idea="Full West Coast rap beat with Pianet T, bridge electric guitar, brass, picked bass and Dust Cut drums"),
+    dict(name="Trap · Ink water", style="melodic_trap", mood="dark", bpm=130, humanize=27,
+         flow="late", idea="Full atmospheric melodic trap beat with handpan, C5 piano, nylon guitar, 808 and Night Wire drums"),
 ]
 
 # Pre-compiled longest-first word-boundary patterns for instrument role matching
@@ -462,10 +475,21 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
               progression=None, swing=None, energy=None, humanize=0.2, glide=None, bass_drive=None,
               chord_rhythm=None, part_gains=None, chord_qualities=None, transitions=None, custom_sections=None,
               palette="session", direction=None, sketch=None, density="balanced", environment="auto", flow=None,
-              beat_vocals=None, emotion=None, arc=None):
+              beat_vocals=None, emotion=None, arc=None, theme_id=None, theme_mode="replay"):
     """Plan a new beat. reference: features from reference.analyse (keeps its feel).
     keep: an old plan whose parts not being re-rolled are kept (see reroll())."""
     import random
+    theme = None
+    if theme_id:
+        from . import songbook
+        if reference or sketch:
+            raise ValueError("Choose the Songbook or your recording as the source for this beat.")
+        theme = songbook.get(theme_id)
+        if not progression or progression == "auto":
+            progression = list(theme["degrees"])
+            chord_qualities = chord_qualities or ["triad"] * len(progression)
+        if not length and not re.search(r"\b(?:loop|bars?)\b", idea or "", re.I):
+            length = "auto_song"
     rebuild = bool(sketch and sketch.player and not sketch.recording)
     explore = progression == "explore"
     if explore:
@@ -500,6 +524,17 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     seed = seed if seed is not None else random.randrange(1, 10 ** 9)
     rng = T.new_rng(seed)
     p = parse_idea(direction_text, infer_mode=bool(chart))
+    if theme:
+        if length == "loop" and len(theme["degrees"]) > 4:
+            length = "loop8"
+        default_style, sounds = songbook.defaults(
+            theme, theme_mode, seed, p, sounds, palette in ("session", "acoustic") and S.session.installed())
+        style = style or p["style"] or default_style
+        root = root if root is not None else p["root"] if p["root"] is not None else theme["key"]
+        scale = scale or p["scale"] or songbook.source_scale(theme)
+        bpm = bpm if bpm is not None else p["bpm"] or theme["bpm"]
+        if theme_id == "elise" and swing is None:
+            swing = 0.  # the printed 3/8 has already been mapped to triplets
     if p.get("section_parts"):
         idea, _ = prompt.section_requests(idea)
         direction_text, _ = prompt.section_requests(direction_text)
@@ -525,6 +560,11 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
             if not progression or progression=="auto":
                 progression = sketching.harmonize(sketch,root,scale)
     ref = reference or {}
+    if not (keep or ref or sketch) and palette == "session" and S.session.installed():
+        if kit := ensemble.kit_request(idea):
+            sounds = {"drums": "kit:"+kit, **(sounds or {})}
+        if S.session.PICKED_BASS.search(idea or "") and "live:pickbass" not in p.get("excluded_sounds", ()):
+            sounds = {"bass": "live:pickbass", **(sounds or {})}
     locked_sounds = set(sounds or ())
     blocked = () if keep or ref or sketch else p.get("excluded_sounds", ())
     by_part = None if keep or ref or sketch else p.get("excluded_players")
@@ -568,6 +608,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         if re.search(r"\batmospheric (?:melodic )?trap\b", idea or "", re.I):
             alternate = "swing"
         flow = alternate if flow == "auto" and seed % 4 == 0 else atmosphere
+    elif (rap_plan or {}).get("color") and flow in (None, "auto") and not (keep or ref or sketch or direction):
+        flow = production.color_flow(rap_plan)
     elif flow is None and (re.search(r"\b(atmospheric|dark rap|dark trap)\b", idea or "", re.I)
                             or not (ref or sketch) and (voices.backing(idea) or verse_theme.explicit(idea)
                                 or rap.full_beat(idea) or section_lengths or verses
@@ -605,6 +647,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
             lo, hi = (120, 136) if atmosphere == "float" else (136, 154)
         elif directed_rap and direction == "night":
             lo, hi = 120, 136
+        elif (rap_plan or {}).get("color") and not (keep or ref or sketch or direction):
+            lo, hi = production.COLORS[rap_plan["color"]].tempos
         bpm = expression.tempo(rng.randint(lo, hi), lo, hi, expressive)
         learned = suggestions.get("bpm")
         if learned and not profile and lo <= learned <= hi:
@@ -787,6 +831,11 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     glide_val = float(D.STYLES[kit_style].get("glide", 0.3) if glide is None else max(0.0, min(1.0, glide)))
     drive_val = (0.75 if st.get("distort808") else 0.35) if bass_drive is None else float(max(0.0, min(1.0, bass_drive)))
     crhythm = chord_rhythm if chord_rhythm and chord_rhythm != "auto" else design["chord_rhythm"]
+    if theme and (not chord_rhythm or chord_rhythm == "auto"):
+        # Set the written grid without disabling the guitarist's automatic
+        # fretting. A named rhythm, in contrast, belongs to the user.
+        crhythm = "sustain" if len(theme["notes"]) > 30 else "syncopated"
+        design["theme_accompaniment"] = 1
     chord_sound = (sounds or {}).get("chords")
     written_player = p.get("players", {}).get("chords")
     tine = chord_sound=="live:stage73" or (not chord_sound and
@@ -993,6 +1042,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                     learned = favorites.get(part)
                     if learned and learned not in snd.values() and learned.startswith("live:") and S.available(learned):
                         snd[part] = learned
+        pinned_players = set(snd)
         if rap_plan:
             used = {"live:"+S.session.ROLE.get(role,role) for role in roles}
             trio = rap.band(rap_plan, atmosphere, hybrid=palette == "session" and not roles)
@@ -1000,6 +1050,15 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                 if i>=len(roles) and sid not in used and sid not in snd.values():
                     snd.setdefault(part,sid)
         snd = S.session.choose(style, roles, idea or "", rng, snd, acoustic=palette == "acoustic")
+        if (palette == "session" and not (ref or sketch or keep or direction or expressive)
+                and not (guitarist and guitarist["solo"] == "on")
+                and density != "original" and flow != "classic" and not custom_sections):
+            ensemble.cast(snd, style, feel, seed, pinned_players, roles, blocked,
+                          color=bool((rap_plan or {}).get("color")))
+            if (style in ("pop", "westcoast") and snd["bass"] == "live:bass"
+                    and "bass" not in pinned_players and seed % 3 == 0
+                    and not re.search(r"\bbass\b", idea or "", re.I)):
+                snd["bass"] = "live:pickbass"
         prompt.recast(snd, blocked, locked_sounds, recorded=True, by_part=by_part)
         if snd["drums"].removeprefix("kit:") in S.session.KITS:
             drum_ev = D.session_dynamics(drum_ev, kit_style, hum_val)
@@ -1142,6 +1201,11 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         if boom_pocket.supported(plan):
             plan["design"]["boom_pocket"] = 1
         if density != "original" and not (ref or sketch) and plan["sounds"]["drums"] != "kit:ref":
+            if not custom_sections and flow != "classic" and style in (
+                    "trap", "melodic_trap", "drill", "boombap", "westcoast", "rnb", "pop"):
+                plan["design"]["studio_pocket"] = 1
+                if density in ("balanced", "full") and direction != "switch":
+                    plan["design"]["phrase_development"] = 1
             if (style in ("trap", "melodic_trap") and flow != "classic"
                     and (rap_plan or {}).get("phrasing") == 2
                     and density == "balanced" and not custom_sections):
@@ -1216,12 +1280,17 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                 and style in ("trap", "melodic_trap", "rnb", "boombap", "westcoast", "drill")
                 and plan["sounds"]["drums"] != "kit:ref"):
             plan["design"]["kit_attack"] = 1
+        if (plan["design"].get("studio_pocket") == 1 and not songcraft.supported(plan)
+                and recorded and palette == "session" and "drums" not in locked_sounds
+                and plan["sounds"]["drums"] == "kit:"+style):
+            choices = ensemble.allowed_kits(S.session.kit_choices(style, feel), blocked)
+            plan["sounds"]["drums"] = "kit:" + random.Random(seed ^ 0xD401).choice(choices)
         if songcraft.supported(plan):
             if (recorded and palette == "session" and plan["density"] != "original" and "drums" not in locked_sounds
                     and plan["sounds"]["drums"] == "kit:"+style):
                 # Persist the actual kit ID. A reroll, grid edit or reload
                 # can then replay the microphones without recasting the band.
-                choices = S.session.kit_choices(style, songcraft.profile(plan))
+                choices = ensemble.allowed_kits(S.session.kit_choices(style, songcraft.profile(plan)), blocked)
                 plan["sounds"]["drums"] = "kit:" + random.Random(seed ^ 0xD401).choice(choices)
                 if plan["sounds"]["bass"] == "synth:808" and kit_style in ("melodic_trap", "rnb"):
                     # Keep the mic choice through edits to the sub, the grid
@@ -1304,6 +1373,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                     plan[key] = keep[key]
     from .brain import melody_features
     plan["idea"] = written_idea
+    if theme:
+        songbook.write(plan, theme, theme_mode)
     plan["melody_rhythms"], plan["melody_steps"] = melody_features(plan["melody"], plan["root"], plan["scale"])
     plan["title"] = make_title(plan, rng)
     return plan
@@ -1397,12 +1468,14 @@ def _reroll(plan, part, brain, seed=None):
     new["title"] = plan["title"]
     for key in ("writing", "fixed_harmony", "arrangement_seed", "take", "design", "player_feel",
                 "direction", "rhythm", "treatment", "effect", "playing","guitar","rap","sketch",
-                "interplay", "density", "ambience", "kit_source", "mixer"):
+                "interplay", "density", "ambience", "kit_source", "embedded_kit", "mixer", "vocal_fit"):
         if key in plan:
             new[key] = plan[key]
         else:
             new.pop(key, None)
     new["edited_parts"] = [k for k in plan.get("edited_parts", ()) if k != part]
+    if part != "melody" and plan.get("songbook"):
+        new["songbook"] = plan["songbook"]
     if part=="melody" and (plan.get("sketch") or {}).get("follow"):
         new["sketch"] = dict(plan["sketch"],rebuild=0,instrument=False,melody_bars=0,follow=0,doubles=[])
     if part != "melody" and plan.get("instrument_clip"):
@@ -1423,6 +1496,8 @@ def _reroll(plan, part, brain, seed=None):
         new["rhythm"] = dict(plan["rhythm"], bass_seed=new["seed"])
     if part == "chords":
         new["fixed_harmony"] = False
+        if new.get("vocal_fit"):
+            new["vocal_fit"] = dict(new["vocal_fit"], follow_chords=False)
     if "bass" in new["edited_parts"]:
         new["bass"],new["bass_verse"] = plan["bass"],plan["bass_verse"]
     elif new.get("rhythm") and "drums" in new["edited_parts"] and part in ("bass", "chords"):
@@ -1478,7 +1553,7 @@ def _reroll(plan, part, brain, seed=None):
 def _fit_lines(plan, refit=True):
     """Keep generated accents on the new harmony. Leave hand-written pitches alone."""
     edited = plan.get("edited_parts", ())
-    if refit and "melody" not in edited and not reinterpret.active(plan):
+    if refit and "melody" not in edited and not reinterpret.active(plan) and not plan.get("songbook"):
         plan["melody"] = T.fit_hook(plan["melody"], plan["chords"], plan["loop_bars"], plan["vocal_pocket"])
     if "counter" not in edited:
         plan["counter"] = phrases.answers(plan["melody"], plan["chords"], plan["loop_bars"],
@@ -1787,6 +1862,18 @@ def update_chord_bar(plan, bar_index: int, degree: int | None = None, quality: s
             part = "bass"+suffix
             p[part] = replace_bar(plan[part], line) if local else line
     p["fixed_harmony"] = True
+    if p.get("vocal_fit") and p["vocal_fit"].get("follow_chords", True) and not manual:
+        # The editor addresses a source slot. Update that slot in each
+        # section without discarding the other vocal-led substitutions.
+        rows = [list(row) for row in p["vocal_fit"]["bars"]]
+        cursor = 0
+        for role, size, *_ in sections(p):
+            for i in range(min(size, len(rows)-cursor)):
+                if (i+(4 if role == "Loop B" else 0)) % p["loop_bars"] == idx:
+                    rows[cursor+i][4] = prog[idx]
+            cursor += size
+        p["vocal_fit"] = dict(p["vocal_fit"], bars=rows)
+        p["fixed_harmony"] = False
     if "drums" in edits and (not local or prog[idx] != old_degree):
         _relock_grid(plan, p)
     if local:
@@ -1795,7 +1882,7 @@ def update_chord_bar(plan, bar_index: int, degree: int | None = None, quality: s
         # reply in sync, so turning vocals off remains reversible.
         chord = {m % 12 for t, _, m, _ in p["chords"] if t//16 == idx}
         for part in ("melody", "counter"):
-            if part not in edits:
+            if part not in edits and not (part == "melody" and p.get("songbook")):
                 p[part] = phrases.refit_bar(p[part], idx, chord)
         if voices.active(p) and "counter" not in edits:
             hook = p["vocal_hook"]
@@ -1880,6 +1967,9 @@ def _sections(plan):
     length = plan.get("length", "loop")
     if length == "auto_song":
         form = arrangement.with_intro(plan, arrangement.auto_form(plan))
+        if plan.get("songbook"):
+            from . import songbook
+            form = songbook.form(plan, form)
         form = arrangement.with_lengths(plan, form)
         if songcraft.active(plan, "verse_theme"):
             form = [(role,n,e,parts | {"melody_soft"} if role == "Verse" else parts)
@@ -2279,6 +2369,7 @@ def audition_step(plan, grid, bar, voice, step, sr, *, performed=(), samples=Non
             start, history = prefix
             bar += start//16
             events = [*history, *((t+start, v, w) for t, v, w in events)]
+    samples = portable_kit.playback(plan, sr, samples)
     raw = S.render_drums(plan["sounds"]["drums"].partition(":")[2], events, 15./plan["bpm"],
                          .55, sr, D.swing_for(plan), samples=samples, pad=(bar, voice, step),
                          **_drum_options(plan))
@@ -2348,6 +2439,7 @@ def render_raw(plan, sr=44100, progress=None, samples=None, parts=None, *, regio
 
 
 def _play_score(plan, sr, progress, samples, parts, arranged, region=None):
+    samples = portable_kit.playback(plan, sr, samples)
     rep = progress or (lambda *a: None)
     score, bars = arranged
     ev = score
@@ -2570,6 +2662,8 @@ def performance_changes(old, new):
             (old.get("design") or {}).get("swing_division") != (new.get("design") or {}).get("swing_division")):
         return set(PARTS)
     dirty = set(old.get("edited_parts", ())) ^ set(new.get("edited_parts", ()))
+    if old.get("embedded_kit") != new.get("embedded_kit") and new["sounds"].get("drums") == "kit:ref":
+        dirty.add("drums")
     dirty.update(k for k in PARTS if old["sounds"].get(k) != new["sounds"].get(k))
     if ("drums" in dirty and new["sounds"].get("bass") == "synth:808"
             and "kit:ref" in (old["sounds"].get("drums"), new["sounds"].get("drums"))):
@@ -2667,6 +2761,23 @@ def reusable_units(old, new, before, after, changed, cached):
         return {}
     notes_changed = score_changes(before, after)
     dirty = set(changed) | performance_changes(old, new) | notes_changed
+    if pocket_mix.enabled(old) != pocket_mix.enabled(new):
+        return {}
+    if (pocket_mix.balance_strums(old) != pocket_mix.balance_strums(new)
+            or "drums" in notes_changed and pocket_mix.balance_strums(new)):
+        dirty.add("chords")
+    if old.get("vocal_fit") != new.get("vocal_fit"):
+        # The envelope and breath map can change without moving a MIDI note.
+        dirty.update(("chords", "melody", "counter", "bass"))
+    if (old.get("songbook") != new.get("songbook") or
+            any((old.get("design") or {}).get(k) != (new.get("design") or {}).get(k)
+                for k in ("phrase_development", "theme_accompaniment"))):
+        dirty.update(("chords", "melody", "counter", "bass"))
+    if pocket_mix.enabled(new) and (
+            old.get("chord_rhythm") != new.get("chord_rhythm") or
+            ({"drums", "bass"}.intersection(notes_changed) and
+             pocket_mix.bed_bars(before) != pocket_mix.bed_bars(after))):
+        dirty.update(("chords", "melody"))
     if (old.get("design") or {}).get("studio_bank") != (new.get("design") or {}).get("studio_bank"):
         dirty.update(part for part, sid in new["sounds"].items()
                      if sid.startswith(("sf:", "dexed:", "surge:")) or sid[4:] in S.KIT_PRESET)
@@ -2824,6 +2935,10 @@ def process_stems(plan, stems, ev, sr, sps, apply_user_gains=True, progress=None
         balance.make_room(out[part], sr, plan, part, ev, sps)
         if mix_sections:
             production_mix.ride(out[part], sr, plan, part, mix_sections, sps, score=ev)
+        pocket_mix.shape(out[part], sr, plan, part, ev)
+        if plan.get("vocal_fit"):
+            from . import vocal_backing
+            vocal_backing.ride(out[part], sr, plan, part)
         if local:
             studio_depth.close_tails(out[part], sr, arrangement.section_rests(plan, mix_sections, part), sps*sr)
         if post_fader:
@@ -3062,6 +3177,14 @@ def serializable_plan(plan):
 def deserialize_plan(data):
     """Restore tuple shapes expected by BeatPlan consumers from a JSON dict."""
     p = dict(data)
+    if "songbook" in p:
+        from . import songbook
+        songbook.validate(p)
+    if "vocal_fit" in p:
+        from . import vocal_backing
+        vocal_backing.validate(p)
+    if p.get("embedded_kit") is not None:
+        portable_kit.unpack(p)
     for k in ("melody", "counter", "chords"):
         if k in p and p[k] is not None:
             p[k] = [tuple(nt[:4]) for nt in p[k]]
@@ -3095,11 +3218,12 @@ def save_plan_to_library(plan, mix, sr=44100, analyse=True):
     try:
         voices.save_mix(wav_path, mix, sr, plan)
         style_name = D.STYLES.get(plan["style"], {}).get("name", plan["style"])
-        credit = voices.used(plan)
-        clip = bool((plan.get("sketch") or {}).get("instrument"))
+        credit = credits.for_plan(plan)
+        clip = bool((plan.get("sketch") or {}).get("instrument") or plan["sounds"].get("drums") == "kit:ref")
         tags = ", ".join(filter(None, [style_name, plan.get("mood", ""), "SIB Beat Maker",
                                         "Instrument clip" if clip else "",
-                                        "VocalSet CC BY" if credit else ("" if clip else "royalty-free")]))
+                                        "VocalSet CC BY" if voices.used(plan) else
+                                        "Sample credits" if credit else ("" if clip else "royalty-free")]))
         meta = lib.add_beat(wav_path, name=plan.get("title") or safe, producer="SIB Beat Maker",
                             tags=tags, analyse=analyse)
         updates = dict(
@@ -3107,8 +3231,8 @@ def save_plan_to_library(plan, mix, sr=44100, analyse=True):
             key=T.key_name(plan["root"], plan["scale"]),
             key_root=int(plan["root"]),
             key_scale="Major" if plan["scale"] == "major" else "Minor",
-            license=("User-supplied instrument. " + (voices.CREDIT if credit else "") if clip else
-                     voices.CREDIT if credit else "Original (SIB Beat Maker — 100% royalty-free)"),
+            license=("User-supplied instrument. " + credit if clip else
+                     credit or "Original (SIB Beat Maker — 100% royalty-free)"),
             source_name="SIB Beat Maker",
             beat_plan=serializable_plan(plan),
         )
@@ -3142,7 +3266,7 @@ def export_vocal_layers(plan, sr, folder, safe, *, after_audio=None):
             audio = mixing.finish_length(audio, sr, plan, sections(plan), step)
             os.makedirs(folder, exist_ok=True)
             path = os.path.join(folder, f"{safe} - {refrain.LAYERS[key]}.wav")
-            voices.save_mix(path, audio, sr, plan)
+            voices.save_mix(path, audio, sr, plan, part="singer")
             written.append(path)
             if after_audio:
                 after_audio(path)
@@ -3183,10 +3307,7 @@ def export_stems_pack(plan, stems, mix, sr, folder, mutes=None, processed=None, 
         audio = proc_stems[part]
         lbl = re.sub(r'[<>:"/\\|?*]', "-", labels.get(part, part.title()))
         p_wav = os.path.join(folder, f"{idx:02d} - {safe} - {lbl}.wav")
-        if plan["sounds"].get(part)==voices.VOICE:
-            voices.save_mix(p_wav,audio,sr,plan)
-        else:
-            sf.write(p_wav, audio, sr, subtype="PCM_24")
+        voices.save_mix(p_wav, audio, sr, plan, part=part)
         written.append(p_wav)
         proc_stems[part] = None
         del audio
@@ -3279,8 +3400,8 @@ def export_stems_pack(plan, stems, mix, sr, folder, mutes=None, processed=None, 
             minutes, ms = divmod(round(seconds*1000), 60000)
             fh.write(f"\nSolo: {S.label(plan['sounds'][part])} on {labels[part]} at "
                      f"{minutes}:{ms/1000:06.3f}. Use Sounds → Guitar → Play from solo to hear it.\n")
-        if voices.used(plan):
-            fh.write("\nPlease include this vocal credit on release\n"+voices.CREDIT+"\n")
+        if note := credits.for_plan(plan):
+            fh.write("\nPlease include these sample credits on release\n"+note+"\n")
         chart = chord_chart(plan)
         if chart:
             fh.write("\nChord chart\n" + chart + "\n")

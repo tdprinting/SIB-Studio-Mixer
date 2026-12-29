@@ -4,9 +4,10 @@ import pytest
 from sib_studio.core.beatgen import drums, engine as E, performance, phrases, producer
 
 
-def take(seed, scale):
+def take(seed, scale, *, chords=None):
     i = seed-4310
     return E.make_plan("slow R&B song with a wordless duet", seed=seed, scale=scale, root=i % 12,
+                       sounds={"chords": "live:"+chords} if chords else None,
                        length="auto_song", flow="auto", swing=(.45, 0., .13)[i % 3],
                        humanize=(0., .26, .54, .94)[i//3 % 4])
 
@@ -95,12 +96,13 @@ def test_harmony_can_release_before_a_solo_or_enter_after_its_passing_fret(seed,
     assert not E.score_changes(E.arrange(E.deserialize_plan(E.serializable_plan(p)))[0], b)
 
 
-@pytest.mark.parametrize("seed,bar,scale,part", [
-    (4332,27,"phrygian","chords"), (4391,35,"dorian","chords"), (4319,22,"harmonic minor","chords"),
-    (4326,19,"harmonic minor","counter"), (4385,11,"phrygian","counter"),
+@pytest.mark.parametrize("seed,bar,scale,part,chords", [
+    (4332,27,"phrygian","chords",None), (4391,35,"dorian","chords","jazzgtr"),
+    (4319,22,"harmonic minor","chords",None), (4326,19,"harmonic minor","counter",None),
+    (4385,11,"phrygian","counter",None),
 ])
-def test_ring_time_includes_a_plucked_guitar_and_keys_before_a_vocal_cut(seed, bar, scale, part):
-    p = take(seed, scale)
+def test_ring_time_includes_a_plucked_guitar_and_keys_before_a_vocal_cut(seed, bar, scale, part, chords):
+    p = take(seed, scale, chords=chords)
     earlier = dict(p, design=dict(p["design"], ring_clearance=0))
     a, b = (E.arrange(q)[0] for q in (earlier,p))
     assert touches(p, a, bar, part) > 1.2
@@ -258,7 +260,7 @@ def test_a_detached_phrygian_pickup_leaves_the_duet_run_on_the_original_beat():
 
 
 def test_swing_delays_an_inner_string_even_with_humanize_off():
-    p = take(4442, "harmonic minor")
+    p = take(4442, "harmonic minor", chords="jazzgtr")
     assert p["humanize"] == 0 and p["swing"] == .45
     score = E.arrange(p)[0]
     for bar in (35,39):
@@ -286,7 +288,7 @@ def test_fingered_bass_leaves_room_for_a_held_flat_sixth_and_the_run_back_to_fiv
 
 
 def test_guitarist_damps_the_inner_string_but_holds_the_lower_string_through_the_reply():
-    p = take(4423, "phrygian")
+    p = take(4423, "phrygian", chords="guitar")
     score = E.arrange(p)[0]
     (start,end), *_ = [(a,b) for a,b,m,r in played(p, score, 49, "counter") if r == "reply"]
     grip = list(played(p, score, 49, "chords"))
@@ -296,7 +298,7 @@ def test_guitarist_damps_the_inner_string_but_holds_the_lower_string_through_the
 
 
 def test_bow_lifts_for_the_last_pickup_even_when_the_next_bar_would_cut_off_its_sustain():
-    p = take(4417, "harmonic minor")
+    p = take(4417, "harmonic minor", chords="strings")
     score = E.arrange(p)[0]
     assert E.song_chords(p)[3] == "Gmaj7(#9)"
     [(start,_,note,_)] = played(p, score, 3, "melody")

@@ -16,6 +16,10 @@ from sib_studio.core.project import Project
 def test_prompt_and_instrument_fallbacks(monkeypatch):
     monkeypatch.setattr(sounds.session, "installed", lambda: False)
     monkeypatch.setattr(sounds, "have_soundfont", lambda: False)
+    # A missing plugin is not a failed instrument if the cross-platform
+    # recording is installed. Exercise the actual last-resort synth here.
+    monkeypatch.setattr(sounds.gm_bank, "installed", lambda: False)
+    monkeypatch.setattr(sounds.portable_synths, "can_play", lambda _: False)
     monkeypatch.setattr(sounds, "_vst_path", lambda _: None)
     assert engine.parse_idea("808s in F♯ minor 142 bpm")["bpm"] == 142
     assert engine.parse_idea("90s boom bap 94.5 BPM")["bpm"] == 94.5

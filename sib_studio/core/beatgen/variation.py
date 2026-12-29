@@ -102,9 +102,13 @@ def remembers_comparison(p):
     if p.get("custom_sections"):
         return False
     design = p.get("design") or {}
+    # A single generation can reshape its lead and kick just as much as a
+    # shortlisted take. Share the comparison clock so both paths remember
+    # the played hook. Earlier sessions retain their original fingerprints.
+    performed = design.get("studio_pocket") == 1 or (p.get("take") and songcraft.active(p))
     return (songcraft.active(p, "open_hook") or bool(design.get("omit_parts") or design.get("section_parts")
                                                      or design.get("section_lengths") or design.get("omit_hits"))
-            or bool(p.get("take") and p.get("length") not in ("loop", "loop8") and songcraft.active(p)))
+            or bool(performed and p.get("length") not in ("loop", "loop8")))
 
 
 def signature(p, *, played=None):

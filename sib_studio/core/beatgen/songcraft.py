@@ -1226,7 +1226,7 @@ def exposed_line(plan, score, chart):
         score[part].sort(key=lambda row: row[0])
 
 
-def _pickup(line, backing, chord, offset, swing, stop, *, flexible=False):
+def _pickup(line, backing, chord, offset, swing, stop, *, flexible=False, eighths=False):
     """Move the end of an early answer behind the vocal, in the same key and register."""
     targets = [(m, d, v) for t, d, m, v in line if m % 12 in chord]
     if not targets:
@@ -1240,6 +1240,10 @@ def _pickup(line, backing, chord, offset, swing, stop, *, flexible=False):
     # section. Otherwise the player can come back in on beat four.
     landing = next((round(t-offset) for t, _, _, _ in backing
                     if 10 <= round(t-offset) <= 13), 12)
+    # A syncopated inner voice can anticipate the handover by a
+    # sixteenth. Let a slow R&B answer settle on the eighth-note grid.
+    if eighths:
+        landing = 2*round(landing/2)
     if flexible:
         backing = [(drums.apply_swing(t, swing), d, m, v) for t,d,m,v in backing]
     def place(at):
@@ -1338,7 +1342,8 @@ def open_hook(plan, score, chart):
                 # Many first hooks have no Counter. Keep a real cadence
                 # even if the guide played its whole answer on beats 1–2.
                 delayed[i] = _pickup(lines[i], backing[i], chord, i*16, swing, bar.cut,
-                                     flexible=plan["design"].get("backing_windows") == 1)
+                                     flexible=plan["design"].get("backing_windows") == 1,
+                                     eighths=plan["style"] == "rnb" and plan["design"].get("studio_pocket") == 1)
         windows[i] = start, min(stop, bar.cut)
     for part in ("melody", "counter"):
         if part in plan.get("edited_parts", ()):

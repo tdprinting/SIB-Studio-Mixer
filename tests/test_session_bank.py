@@ -25,10 +25,15 @@ def test_bank_contents_and_credits():
                 x, rate = sf.read(BytesIO(bank.read(clip)), dtype="float32")
                 assert rate == 44100 and .01 < abs(x).max() < .95, clip
                 assert layer in (0, 1) and 0 <= key <= 127
-    with ZipFile(session.studio_players.BANK) as bank:
-        extra = json.loads(bank.read("index.json"))
-    assert not set(index).intersection(extra)
-    assert all(v in index or v in extra for v in session.INSTRUMENTS)
+    for path in (session.studio_players.BANK, session.studio_players.COLORS,
+                 session.studio_players.ACCENTS, session.KIT_BANK):
+        with ZipFile(path) as bank:
+            extra = json.loads(bank.read("index.json"))
+            assert not set(index).intersection(extra)
+            assert {file for rows in extra.values() for _, _, file in rows} == {
+                f for f in bank.namelist() if f.endswith(".flac")}
+            index.update(extra)
+    assert all(v in index for v in session.INSTRUMENTS)
 
 
 @pytest.mark.parametrize("style", list(drums.STYLES))
@@ -105,7 +110,8 @@ def test_muted_articulations_and_explicit_instrument_choices():
     events = drums.session_dynamics([(0., "hat", 83), (0., "openhat", 84), (2., "hat", 64)], "pop", .4)
     assert events == [(0., "openhat", 84), (2., "hat", 64)]
     assert session.PALETTES.keys() == drums.STYLES.keys()
-    assert session.KITS.keys() == drums.STYLES.keys() | {"dryroom", "wideclap", "softroom", "roadhouse"}
+    assert session.KITS.keys() == drums.STYLES.keys() | {
+        "dryroom", "wideclap", "softroom", "roadhouse", "flashpop", "dustcut", "nightwire"}
     assert {sid[5:] for sid, _ in sounds.catalog() if sid.startswith("live:")} == (
         (set(session.INSTRUMENTS) - set(session.BASSES)) | {"pedalsteel", "felt"})
 

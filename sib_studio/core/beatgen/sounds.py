@@ -308,10 +308,12 @@ def portable_role(role):
         return "rhodes"
     if role in ("cp80", "drawbar", "mando"):
         return {"cp80": "piano", "drawbar": "organ", "mando": "pluck"}[role]
-    if role in ("steelgtr", "electric", "nylon", "twang", "jazzgtr"):
+    if role in ("steelgtr", "electric", "nylon", "twang", "jazzgtr", "bridgegtr"):
         return "guitar"
-    if role in ("felt", "upright_piano"):
+    if role in ("felt", "upright_piano", "c5grand"):
         return "piano"
+    if role in ("chimes", "handpan"):
+        return "bells"
     recorded = session.ROLE.get(role)
     if recorded in session.PATCHES:
         return "synth:" + session.PATCHES[recorded][3]
@@ -431,7 +433,7 @@ def audition_sound(sound_id, sr=44100, root=60, samples=None):
         m = float(np.abs(mix).max())
         # Include the clap on beat four and let the open hat close.
         return (mix * (0.85 / m) if m > 1e-6 else mix)[:int(1.76 * sr)]
-    if (sound_id in ("live:bass", "live:upright", "live:softbass", "synth:808", "synth:sub", "synth:finger",
+    if (sound_id in ("live:bass", "live:upright", "live:softbass", "live:pickbass", "synth:808", "synth:sub", "synth:finger",
                      "synth:round", "surge:bass", "dexed:14", "dexed:15") or _gm_preset(sound_id) in range(32, 40)):
         base = 36 + (root % 12)
         notes = [(0, 4, base, 112, base + 12), (4, 4, base + 3, 100, None)]

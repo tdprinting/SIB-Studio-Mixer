@@ -182,7 +182,8 @@ def test_automatic_connections_put_the_third_after_the_suspended_fourth():
     ("country pop ballad with lush chords", 5473, "live:steelgtr", 0, (60,59)),
 ])
 def test_the_bow_or_pick_carries_the_suspension_into_the_third(idea, seed, player, bar, move):
-    p = E.make_plan(idea, seed=seed, length="loop8", flow="auto", humanize=.65)
+    # Exercise the specified bow or pick independently of automatic casting.
+    p = E.make_plan(idea, seed=seed, length="loop8", flow="auto", humanize=.65, sounds={"chords":player})
     assert p["sounds"]["chords"] == player
     assert p["chord_qualities"][bar] == "sus4"
     keys = E.arrange(p)[0]["chords"]

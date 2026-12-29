@@ -257,7 +257,8 @@ def perform(plan, score, chart):
         return
     states = [_direction(bar, emotion, arc) for bar, _, _ in chart]
     edits = set(plan.get("edited_parts", ()))
-    if (plan.get("rhythm") or {}).get("hook_edits"):
+    hook_edits = (plan.get("rhythm") or {}).get("hook_edits")
+    if hook_edits and (plan.get("design") or {}).get("studio_pocket") != 1:
         edits.update(("drums", "bass"))
     for part in ("chords", "melody", "counter", "drums", "bass"):
         if part in edits:
@@ -271,6 +272,12 @@ def perform(plan, score, chart):
                 i = min(len(chart)-1, drums._slot(t, note[1])[0])
             color, level = states[i]
             bar = chart[i][0]
+            if hook_edits and bar.role == "Hook" and part in ("bass", "drums"):
+                # A manually written row owns its velocities. Other rows,
+                # bars and verses keep their original performance.
+                row = hook_edits[bar.i % len(hook_edits)]
+                if ("kick" if part == "bass" else note[1]) in row:
+                    continue
             # A two-bar swell and release, with a lift at the end of a build.
             beat = (t-i*16)/16
             phrasing = 4*beat if not bar.i % 2 else 3-9*beat

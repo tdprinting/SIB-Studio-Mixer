@@ -107,7 +107,10 @@ def _ringing(plan, score, swing):
     for t, *_ in score["counter"]:
         at = drums.apply_swing(t % 16, swing)
         for a, b, pitch in tails.get(int(t//16), ()):
-            if a <= at and b-at >= .18*plan["bpm"]/15:
+            # Even a tenth of a second of a close minor second rings
+            # against a flute attack. Ignore only the very short overlap
+            # at the damper, where the humanized onset can clear it.
+            if a <= at and b-at >= .075*plan["bpm"]/15:
                 held.setdefault(t, []).append(pitch)
     return held
 

@@ -229,6 +229,21 @@ def panel(monkeypatch,tmp_path):
         app.processEvents()
 
 
+def test_songbook_selection_flows_into_native_generation_and_can_be_cleared(panel):
+    panel.idea.clear()
+    panel.theme_picker.setCurrentIndex(panel.theme_picker.findData("elise"))
+    assert "Beethoven" in panel.theme_note.text() and not panel.theme_mode.isHidden()
+    panel.theme_mode.setCurrentIndex(panel.theme_mode.findData("flip"))
+    panel.seed_box.setText("415")
+    panel._fill_blank_idea()
+    options = panel._options()
+    assert not options["idea"] and options["theme_id"] == "elise" and options["theme_mode"] == "flip"
+    p = E.make_plan(**options)
+    assert p["root"] == 9 and p["style"] == "melodic_trap"
+    panel.apply_preset(E.BEAT_PRESETS[0])
+    assert panel.theme_mode.isHidden() and "theme_id" not in panel._options()
+
+
 def test_switch_menu_sets_the_second_verse_and_hides_for_manual_drums(panel, monkeypatch):
     changes = []
     monkeypatch.setattr(panel, "_run_partial_update", lambda label, part, fn, parts: changes.append(fn(panel.plan)))

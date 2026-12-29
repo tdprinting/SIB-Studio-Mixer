@@ -103,16 +103,13 @@ def test_slow_rnb_keeps_its_own_bassist_and_form_when_using_the_new_pocket(idea)
         assert after_hours.active(p) and E.songcraft.active(p) and E.studio_depth.active(p)
         assert len(p["progression"]) == 8 and p["progression"][:2] == p["progression"][4:6]
         events, _ = E.arrange(p)
-        offset = 0
-        for role, length, _, parts in E.sections(p):
-            if role == "Hook":
-                break
-            offset += 16*length
+        # A short opening teaser may precede the hook used for comparison.
+        # The memory and the player now use the same four-bar passage.
+        offset = compare.passages(p)["Hook"][0]
         if "backing beat" in idea:
             # The first hook can omit the reply. Rate a backing track by
             # the actual four-bar comparison with both players.
             assert E.songcraft.active(p, "open_hook")
-            offset = compare.passages(p)["Hook"][0]
         assert variation.signature(p)["kick"] == [
             t-offset for t, k, _ in events["drums"] if k == "kick" and offset <= t < offset+32]
         legacy = deepcopy(p)

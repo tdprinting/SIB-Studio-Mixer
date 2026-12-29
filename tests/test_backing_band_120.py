@@ -85,7 +85,21 @@ def test_kick_and_bass_turns_keep_the_pulse_and_swung_stops(style):
     new, _ = E.arrange(p)
     lock, _ = E.arrange(E.set_rhythm(p, "bass", "lock"))
     assert new["drums"] == lock["drums"]
-    assert [n for n in new["drums"] if n[1] != "kick"] == [n for n in base["drums"] if n[1] != "kick"]
+    # Boom bap brings the delayed hat toward the foot on a shared
+    # offbeat. A changed kick may move that hat, never rewrite its hit.
+    kicks = [{t for t, k, v in s["drums"] if k == "kick"} for s in (base, new)]
+    old_hands, new_hands = ([n for n in s["drums"] if n[1] != "kick"] for s in (base, new))
+    for before, after in zip(old_hands, new_hands, strict=True):
+        if before == after:
+            continue
+        assert style == "boombap" and p["design"]["boom_pocket"] == 1
+        t, k, v = after
+        assert k in ("hat", "openhat") and (k, v) == before[1:]
+        step = round(t)
+        assert step % 4 == 2 and step == round(before[0])
+        assert step in kicks[0] ^ kicks[1]
+        assert (t < before[0]) == (step in kicks[1])
+        assert step <= min(t, before[0]) and max(t, before[0]) <= step + .3
     assert new["bass"] != base["bass"]
     swing = drums.swing_for(p)
     pcs = theory.scale_notes(p["root"], p["scale"])

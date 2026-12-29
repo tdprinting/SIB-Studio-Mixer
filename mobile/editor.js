@@ -163,12 +163,13 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate){
  inst.append(fields)
  for(const [k,v] of Object.entries(parts)){
   if(k==='fx'||k==='counter'&&p.vocal_hook)continue
-  const choices=k==='drums'?catalog.kits:k==='bass'?catalog.bassSounds:catalog.melodic
+  const choices=k==='drums'?(p.embedded_kit?{'kit:ref':'My sampled kit',...catalog.kits}:catalog.kits):k==='bass'?catalog.bassSounds:catalog.melodic
   const id=p.sounds[k],sel=select('change-'+k,{[id]:choices[id]||id,...choices},id,
    choices===catalog.melodic?catalog.instrumentGroups:null)
   sel.onchange=()=>changes.sounds[k]=sel.value
   const field=el('div','','sound')
-   const controls=row(btn('Hear',()=>listen({action:'audition',sound:choices[sel.value]?sel.value:info.substitutions?.[k]||sel.value,root:p.root}),'text'))
+   const controls=row(btn('Hear',()=>listen({action:'audition',sound:choices[sel.value]?sel.value:info.substitutions?.[k]||sel.value,root:p.root,
+    ...(sel.value==='kit:ref'&&p.embedded_kit?{plan:p}:{})}),'text'))
   if(k!=='drums')for(const delta of [-1,1]){
    const b=btn(delta<0?'−8ve':'+8ve',()=>apply({octave:[k,delta]}),'text')
    b.setAttribute('aria-label',v+(delta<0?' down':' up')+' an octave');controls.append(b)

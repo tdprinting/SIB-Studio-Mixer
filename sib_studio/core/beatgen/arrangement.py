@@ -495,6 +495,7 @@ class Bar:
     guides: tuple[int, ...] = ()  # pitch classes to keep in a reduced voicing
     root_pc: int | None = None    # root after any verse or bridge substitution
     has_chords: bool = True       # a numbered visit can leave the chord player out
+    absolute: int = -1           # whole-song position for vocal accompaniment
 
     @property
     def last(self):
@@ -528,6 +529,9 @@ def _harmony(plan, bar, src):
     original = prog[src % len(prog)]
     if plan.get("fixed_harmony") or "chords" in plan.get("edited_parts", ()):
         return original
+    if plan.get("vocal_fit"):
+        from . import vocal_backing
+        return vocal_backing.harmony(plan, bar, original)
     if (plan.get("sketch") or {}).get("follow"):
         return reinterpret.harmony(plan,bar,original)
     if bar.role == "Pre-Hook":
@@ -614,7 +618,8 @@ def chord_names(plan, sections, start, count):
             if not set(parts).difference({"drums", "fx"}):
                 result.append("N.C.")
                 continue
-            bar = Bar(role, visit, i, size, final, next_hook, energy, 16, has_chords="chords" in parts)
+            bar = Bar(role, visit, i, size, final, next_hook, energy, 16, has_chords="chords" in parts,
+                      absolute=offset+i)
             src = (i + (4 if role == "Loop B" else 0)) % plan["loop_bars"]
             degree = _harmony(plan, bar, src)
             quality = qualities[src % len(qualities)]
@@ -647,6 +652,10 @@ def _comp(plan, bar, source, keys, reharmonize, degree):
         return source
     if guitar.active(plan,"chords") and plan["guitar"]["mode"]=="written" and not reharmonize:
         return source
+    if plan.get("songbook") and plan["design"].get("theme_accompaniment") == 1:
+        from . import songbook
+        if (strokes := songbook.comp(plan, bar, keys)) is not None:
+            return strokes
     role, i = bar.role, bar.i
     if plan.get("playing") and "chords" not in plan.get("edited_parts", ()):
         if plan.get("direction") == "switch":
@@ -1158,7 +1167,7 @@ def excerpt(score, spans):
 
 def _finish_hands(plan, output, chart):
     """Complete the drummer's part before manual hook cells take ownership."""
-    from . import backbeat, continuity
+    from . import backbeat, continuity, drumcraft
     connect = continuity.active(plan) and "drums" not in plan.get("edited_parts", ())
     mode = hi_hats.style(plan)
     hand = backbeat.style(plan)
@@ -1177,7 +1186,8 @@ def _finish_hands(plan, output, chart):
                     sung[i].append((t-16*i, t+d-16*i))
     for i, (bar, _, _) in enumerate(chart):
         kit = continuity.hands(plan, bar, bars[i]) if connect else bars[i]
-        bars[i] = hi_hats.play(plan, mode, bar, kit, sung[i])
+        kit = hi_hats.play(plan, mode, bar, kit, sung[i])
+        bars[i] = drumcraft.hands(plan, bar, kit, sung[i])
     if roles:
         hi_hats.vocal_pickups(plan, mode, chart, bars, sung)
     hits = []
@@ -1250,11 +1260,18 @@ def _edit_hooks(plan, output, kit, tracks):
 def score(plan, sections, *, capture_kit=None, through_bar=None):
     """Arrange from immutable source bars. No global RNG or new notes on each replay."""
     from . import bridge_theme, continuity, ending, hook_comp, pre_hook, production_mix, registers, studio_depth, verse_theme
+    from . import phrase_development, phrase_direction, pocket_mix, vocal_backing
     from . import boom_pocket, country_phrasing, expression, key_answers, mandolin
     shifts = plan.get("octaves", {})
     if shifts:
         plan = T.set_octaves(plan, {})
     count = plan["loop_bars"]
+    booked = bool(plan.get("songbook") and "melody" not in plan.get("edited_parts", ()))
+    if booked:
+        from . import songbook
+        # Preserve chromatic notes and ties like a written piano-roll part.
+        # The user's edits supersede this temporary protection on later plays.
+        plan = dict(plan, edited_parts=[*plan.get("edited_parts", ()), "melody"])
     # A committed grid can contain the original snare lag and roll timing.
     # Don't quantize that performance a second time on its way to playback.
     written_kit = ("drums" in plan.get("edited_parts", ()) and (plan.get("design") or {}).get("version") == 2)
@@ -1317,7 +1334,7 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
             remaining = max(0, (size-i)*16-rest)
             cut = min(16, remaining)
             bar = Bar(role,visit,i,size,role=="Hook" and visit==hooks-1 and hooks>1,next_hook,energy,cut,
-                      has_chords="chords" in parts)
+                      has_chords="chords" in parts, absolute=len(chart))
             src = (i+(4 if role=="Loop B" else 0)) % count
             degree = _harmony(plan,bar,src)
             bar = replace(bar, root_pc=T.degree_pitch(plan["root"], plan["scale"], degree) % 12)
@@ -1370,12 +1387,12 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
                     dest_role, dest_size, dest_energy, dest_parts = sections[dest_index]
                     leads_to_hook = dest_index+1 < len(sections) and sections[dest_index+1][0] == "Hook"
                     dest_bar = Bar(dest_role,visits[dest_role],0,dest_size,False,leads_to_hook,dest_energy,16,
-                                   has_chords="chords" in dest_parts)
+                                   has_chords="chords" in dest_parts, absolute=len(chart) if dest_index else 0)
                     dest_src = (4 if dest_role=="Loop B" else 0)%count
                 else:
                     dest_role = role
                     dest_bar = Bar(role,visit,i+1,size,bar.final_hook,next_hook,energy,16,
-                                   has_chords=bar.has_chords)
+                                   has_chords=bar.has_chords, absolute=len(chart))
                     dest_src = (src+1)%count
                 dest = _harmony(plan,dest_bar,dest_src)
                 if bass_destinations is not None:
@@ -1407,6 +1424,8 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
                     kit = []
             else:
                 kit, low = _rhythm(plan,bar,hits,bass,degree,changed,"drums" in parts,"bass" in parts)
+            if plan.get("vocal_fit"):
+                kit, low = vocal_backing.rhythm(plan, bar, kit, low)
             output["drums"].extend((offset+s,v,vol) for s,v,vol in kit)
             output["bass"].extend(_place(low, offset, remaining if "bass" in written else cut))
             lead = []
@@ -1422,16 +1441,18 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
                 track.solos.add(offset//16)
                 solo = guitar.solo_line(plan,bar,target,track[-1][2] if track else None)
             if parts & {"melody","melody_soft"}:
-                lead = _line(plan,bar,tracks["melody"][src],scale,target,"melody")
+                lead = (songbook.line(plan, bar, tracks["melody"][src], target) if booked
+                        else _line(plan,bar,tracks["melody"][src],scale,target,"melody"))
                 if (role=="Intro" and rap.automatic(plan) and not rap.steady(plan) and plan["rap"].get("intro") in ("staged","quick")
                         and "melody" not in plan.get("edited_parts",())):
                     strength=.88 if size==1 or i>=4 else .67
                     lead=[(s,d,m,_velocity(v,strength)) for s,d,m,v in tracks["melody"][src]]
-                if "melody" in written and "melody_soft" in parts and "melody" not in parts:
+                if not booked and "melody" in written and "melody_soft" in parts and "melody" not in parts:
                     # Quote the actual performance in a vocal gap without
                     # inventing pitches when the user changes the chords.
                     lead = [(s,d,m,_velocity(v,.77)) for s,d,m,v in lead] if i%4 >= 2 else []
-                elif "melody_soft" in parts and role not in ("Pre-Hook","Verse") and not reinterpret.active(plan):
+                elif (not booked and "melody_soft" in parts and role not in ("Pre-Hook","Verse")
+                      and not reinterpret.active(plan)):
                     lead = [(s,d,m,_velocity(v,.7)) for s,d,m,v in lead] if i%4>=2 else []
                 if feature and guitarist=="melody":
                     lead = solo
@@ -1540,6 +1561,7 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
     sub_bass.requested_slides(plan, output["bass"], chart)
     sub_bass.phrase(plan, output["bass"], chart)
     sub_bass.connect(plan, output["bass"], chart)
+    pocket_mix.releases(plan, output["bass"], output["drums"], chart)
     _finish_hands(plan, output, chart)
     if local and not written_kit:
         _featured_drums(plan, sections, chart, output)
@@ -1562,8 +1584,12 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
     lifted = continuity.arrange(plan, output, chart)
     songcraft.vocal_replies(plan, output, chart)
     motif.arrange(plan, output, chart)
+    # Write the answer before placing it on the instrument. A player
+    # reaching for the next octave must not change the harmonic destination.
+    phrase_development.hooks(plan, output, chart)
     registers.lead(plan, output, chart)
     verse_theme.arrange(plan, output, chart)
+    phrase_direction.arrange(plan, output, chart)
     registers.replies(plan, output)
     # Choose the final harmony from the original player handover. A new
     # bridge should not revoice the hook, or vice versa.
@@ -1574,6 +1600,7 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
     pre_hook.arrange(plan, output, chart)
     ending.arrange(plan, output, chart)
     continuity.finish_bows(output, lifted)
+    phrase_development.verses(plan, output, chart)
     hook_comp.play_keys(plan, output, chart, gestures)
     key_answers.arrange(plan, output, chart)
     songcraft.accompaniment(plan, output, chart)
@@ -1585,6 +1612,8 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
         songcraft.exposed_line(plan, output, chart)
     mandolin.arrange(plan, output, chart)
     expression.perform(plan, output, chart)
+    if plan.get("vocal_fit"):
+        vocal_backing.arrange(plan, output, chart)
     if plan.get("humanize", .2) <= 0 and songcraft.active(plan, "studio_depth"):
         # With Humanize off the written gates are the final gates. Bound
         # them on the swung clock here so the editor, MIDI and sampler

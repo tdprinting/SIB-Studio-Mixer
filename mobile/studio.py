@@ -11,7 +11,7 @@ from zipfile import ZipFile
 import numpy as np
 import soundfile as sf
 from sib_studio.core.beatgen import (engine as E, session, producer, mixing, compare, gm_bank, portable_synths,
-    instrument, sketching, tapping, humming, voices, refrain, workstation, brain)
+    instrument, sketching, tapping, humming, voices, refrain, workstation, brain, reference)
 
 TMP = Path("/tmp")
 PRINT_RATES = (44100, 32000, 24000, 22050, 16000)
@@ -89,45 +89,94 @@ def check(plan):
 
 def portable(plan):
     """Audition a computer-only plugin with a local player, preserving the saved choice."""
-    sounds = {k:E.S.portable_sound(v,k) if v != "kit:ref" else "kit:sib" for k,v in plan["sounds"].items()}
-    if sounds == plan["sounds"]:
-        return plan
-    return dict(plan, sounds=sounds)
+    return workstation.playback_plan(plan)
+
+
+def follow_groove(req):
+    """Use the Windows analyzer. Keep audio only when the user chose to sample the kit."""
+    rate=req["rate"]
+    path=TMP/"phrase"
+    try:
+        if rate not in (22050,24000,32000,44100,48000):
+            raise ValueError("Choose a standard audio sample rate.")
+        x=np.fromfile(path,dtype="<f4",count=rate*60)
+    finally:
+        path.unlink(missing_ok=True)
+    if len(x)<rate*4 or not np.isfinite(x).all() or np.max(np.abs(x))<.001:
+        raise ValueError("Record at least four seconds with a clear pulse.")
+    features,hits=reference.analyse(x,rate,progress)
+    if not req.get("useRefKit"):
+        features.pop("kit",None)
+        hits={}
+    elif not hits:
+        raise ValueError("No clear hits. Try a drum break or turn off Keep drum hits and 808.")
+    return features,hits
+
+
+def sketch_for(req, options):
+    """Build the preview and the final arrangement from identical input settings."""
+    mode=req.get("source")
+    played=req.get("pads",[])
+    fields=req.get("phrase",{})
+    sung=[]
+    def read(file, rate, seconds):
+        path=TMP/file
+        try:
+            return np.fromfile(path,dtype="<f4",count=round(rate*seconds))
+        finally:
+            path.unlink(missing_ok=True)
+    def hits(file, rate, kind):
+        rows=tapping.detect(read(file,rate,workstation.TAKE_SECONDS),rate,beatbox=kind=="beatbox")
+        if not rows:
+            raise ValueError("No clear hits. Try distinct taps with space between them.")
+        return rows
+    progress("Listening to the phrase",.03)
+    if mode in ("replay","sample"):
+        rate=req["rate"]
+        sung=instrument.analyze(read("phrase",rate,instrument.MAX_SECONDS),rate)
+    elif mode=="hum":
+        rate=req["rate"]
+        sung=humming.detect(read("phrase",rate,workstation.TAKE_SECONDS),rate)
+        if not sung:
+            raise ValueError("No clear notes. Hum a steady tune closer to the microphone.")
+    elif mode in ("beatbox","taps"):
+        played=hits("phrase",req["rate"],mode)
+    if req.get("drumSource"):
+        played=hits("rhythm",req["drumRate"],req["drumSource"])
+    tempo=options.get("bpm") or E.parse_idea(options.get("idea",""))["bpm"]
+    sketch=workstation.sketch(sung,played,tempo,index=fields.get("index"),bars=fields.get("bars",0),
+                              rhythm_bars=fields.get("rhythmBars",0),keep=mode=="sample",
+                              player=fields.get("player","auto"),clean=fields.get("clean",True))
+    return sketch,sung
 
 
 def compose(req, memory=None):
     options = {k:v for k,v in req["options"].items() if k in (
         "idea","style","mood","bpm","root","scale","length","seed","swing","humanize",
         "glide","energy","bass_drive","chord_rhythm","palette","direction","density","environment","emotion","arc",
-        "flow","progression","sounds","vocal_pocket","beat_vocals") and v is not None}
+        "flow","progression","sounds","vocal_pocket","beat_vocals","theme_id","theme_mode") and v is not None}
     options.setdefault("beat_vocals",False)
     options.setdefault("environment","off")
     options.setdefault("flow","auto")
     # A requested seed should be repeatable on a different device, even after ratings.
     options["brain"] = memory if "seed" not in options else None
-    pads=req.get("pads",[])
-    if req.get("source") or pads:
-        progress("Listening to the phrase",.03)
-        tempo=options.get("bpm")
-        mode=req.get("source")
-        if mode:
-            y=np.fromfile(TMP/"phrase",dtype="<f4")
-            rate=req["rate"]
-            (TMP/"phrase").unlink()
-        if mode in ("replay","sample"):
-            options["sketch"]=instrument.build(instrument.analyze(y,rate),bpm=tempo,
-                       keep=mode=="sample",played=pads,clean=True)
-        else:
-            notes=humming.detect(y,rate) if mode=="hum" else []
-            hits=tapping.detect(y,rate) if mode=="beatbox" else pads
-            options["sketch"]=sketching.snap(int(tempo or sketching.tempo(hits or notes)),notes,hits)
+    hits={}
+    if req.get("source")=="reference":
+        options["reference"],hits=follow_groove(req)
+        options["use_ref_tempo"]=req.get("useRefTempo",True)
+        if hits:
+            options["sounds"]={**options.get("sounds",{}),"drums":"kit:ref"}
+    elif req.get("source") or req.get("drumSource") or req.get("pads"):
+        options["sketch"],_=sketch_for(req,options)
         options["bpm"]=options["sketch"].bpm
         if not options.get("idea","").strip() and not options.get("style"):
             options["style"] = "melodic_trap"
-    elif not options.get("idea","").strip() and not options.get("style"):
+    elif not options.get("idea","").strip() and not options.get("style") and not options.get("theme_id"):
         options["idea"] = random.Random(options.get("seed")).choice(workstation.IDEAS)
     progress("Auto Producer · comparing 12 drafts" if req.get("takes") else "Writing the arrangement",.06)
     plans=workstation.compose(req.get("takes",False), **options)
+    if hits:
+        plans=[E.portable_kit.attach(p,hits,req["rate"]) for p in plans]
     return [edit(p,req.get("edit",{})) for p in plans]
 
 
@@ -141,9 +190,7 @@ def edit(p,ops,memory=None):
     if ops.get("recast") in ("session","acoustic"):
         p=producer.change_instruments(p,ops["recast"])
     if ops.get("sounds"):
-        if any(k not in E.PARTS or not isinstance(v,str) for k,v in ops["sounds"].items()):
-            raise ValueError("Choose a Beat Maker player.")
-        p=dict(p,sounds=dict(p["sounds"],**ops["sounds"]))
+        p=workstation.change_sounds(p,ops["sounds"])
     if ops.get("octave"):
         key,step=ops["octave"]
         if step in (-1,1):
@@ -199,7 +246,7 @@ def data_for(p):
     passages=compare.passages(p)
     return dict(plan=E.serializable_plan(p), vocalParts=sorted(voices.vocal_parts(p)), passages=list(passages),
                 passageBars={key:start//16 for key,(start,_) in passages.items()},
-                exportRates=export_rates(p),
+                exportRates=export_rates(p), credits=E.credits.for_plan(local),
                 markers=E.section_markers(p), parts=E.serialize_sections(p),
                 layers={k:refrain.LAYERS[k] for k in refrain.available(p)},
                 studio=E.production_mix.supported(p) and E.balance.active(p), solo=bool(E.solo_part(p)),
@@ -215,8 +262,8 @@ def write_audio(file, audio, sr, p, subtype="PCM_16"):
     if audio is None or not len(audio) or not np.isfinite(audio).all():
         raise ValueError("The mix failed the audio check. Try another sound.")
     with sf.SoundFile(TMP/file,"w",samplerate=sr,channels=2 if audio.ndim==2 else 1,subtype=subtype) as dest:
-        if p and voices.used(p):
-            dest.comment=voices.CREDIT
+        if p and (note := E.credits.for_plan(p)):
+            dest.comment=note
         dest.write(audio)
 
 
@@ -277,17 +324,8 @@ def render(p,part,sr=24000,stems=False,recording=False,master=False):
                     pack.write(f,f.relative_to(tmp).as_posix())
                     f.unlink()
 
-                E.export_stems_pack(p,None,audio,sr,tmp,processed=(units,fx),consume=True,after_audio=move)
-                if p is not original:
-                    # Keep the saved session portable in both directions. The audio
-                    # describes the phone's players; desktop must reopen its own.
-                    E.save_plan_json(original,next(Path(tmp).glob("*.sibbeat.json")))
-                    E.write_midi(original,next(Path(tmp).glob("*.mid")))
-                    with (Path(tmp)/"Stem notes.txt").open("a",encoding="utf8") as notes:
-                        notes.write("\nMobile playback substitutes (original choices saved in the beat plan):\n")
-                        for key,sound in original["sounds"].items():
-                            if p["sounds"][key]!=sound:
-                                notes.write(f"{key}: {sound} → {p['sounds'][key]}\n")
+                written=E.export_stems_pack(p,None,audio,sr,tmp,processed=(units,fx),consume=True,after_audio=move)
+                workstation.stem_metadata(p,original,written)
                 for f in Path(tmp).rglob("*"):
                     if f.is_file():
                         move(f)
@@ -299,8 +337,33 @@ def render(p,part,sr=24000,stems=False,recording=False,master=False):
 
 def handle(req):
     action=req["action"]
+    if action=="guide" and req.get("source")=="reference":
+        ref,hits=follow_groove(req)
+        sr=req["rate"]
+        step=15/ref["bpm"]
+        events=[(t,k,round(58+55*v)) for k,grid in ref["grids"].items() for t,v in enumerate(grid) if v>=.15]
+        if not events:
+            events=[(t,"kick",92) for t in range(0,16,4)]
+        stems=E.S.render_drums("ref" if hits else "sib",events,step,16*step,sr,ref["swing"],samples=hits)
+        audio=sum(stems.values())
+        write_audio("output.wav",audio/max(1.,np.max(np.abs(audio))/.9),sr,None)
+        return dict(reference=True,bpm=ref["bpm"],key=ref["key_name"],
+                    style=E.D.STYLES.get(ref["style"],{}).get("name",ref["style"]),
+                    kit=ref.get("kit",[]))
+    if action=="guide":
+        sketch,sung=sketch_for(req,req.get("options",{}))
+        audio,sr=sketching.guide(sketch)
+        write_audio("output.wav",audio,sr,None)
+        return dict(bpm=sketch.bpm,notes=len(sketch.melody),hits=len(sketch.hits),
+                    bars=sketch.phrase_bars,rhythmBars=sketch.rhythm_bars,
+                    player=sketch.player,start=sketch.start,sourceBpm=sketch.source_bpm,
+                    starts=workstation.clip_starts(sung) if isinstance(sung,instrument.Take) else [])
     if action=="audition":
         sid=req["sound"]
+        if sid=="kit:ref" and req.get("plan",{}).get("embedded_kit"):
+            hits=E.portable_kit.unpack(req["plan"],24000)
+            write_audio("output.wav",E.S.audition_sound(sid,24000,samples=hits),24000,None)
+            return {}
         choices=workstation.catalog()
         if sid not in choices["sounds"] and sid not in choices["kits"]:
             raise ValueError("Choose an instrument or kit to audition.")

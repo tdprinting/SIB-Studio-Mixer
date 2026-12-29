@@ -1,0 +1,678 @@
+{
+ "sources": {
+  "nkd": {
+   "repo": "sfzinstruments/WilkinsonAudio.NakedDrums",
+   "commit": "407732a548606ac715ad8f3fbac63d9f4df77c0d",
+   "license": "CC-BY-4.0"
+  },
+  "sy": {
+   "repo": "freepats/synthesizer-percussion",
+   "commit": "39bbabce8e0e10aa259d5d94fca329f668733185",
+   "license": "CC0-1.0"
+  },
+  "wp": {
+   "repo": "freepats/world-percussion",
+   "commit": "e54eb2912a0d6d4444ab205d52f778e27da0fc96",
+   "license": "CC0-1.0"
+  }
+ },
+ "notices": {
+  "CC-BY-4.0.txt": [
+   "nkd",
+   "LICENSE",
+   "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411"
+  ],
+  "CC0.txt": [
+   "wp",
+   "LICENSE.txt",
+   "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+  ],
+  "Wilkinson-NakedDrums-README.md": [
+   "nkd",
+   "README.md",
+   "53ff69a74fd11f497c914cf04d2019d0a73b69475164e6b7a356ad18f90bfbf9"
+  ],
+  "FreePats-world-README.txt": [
+   "wp",
+   "README.txt",
+   "b24e433686aa99d3960c2608780c446e53bd6353cd4e6d3daf2c318922922151"
+  ],
+  "FreePats-synth-README.md": [
+   "sy",
+   "README.md",
+   "83f1e5f990528559b5b7f7a01ab8a8fbd3b8fae020091f898ce384346eabde47"
+  ]
+ },
+ "samples": {
+  "kick.3.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_30_three-JE4P.flac",
+   "8206b7fb69353ae9ad54d994c9e94119a0d52965ae5ee4927c21cbaeee8f6f8a"
+  ],
+  "kick.3.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_30_five-D9B5.flac",
+   "86113fa3e545cc17c91df12e9deb9ab768dc282c76a31ab1482f09cb4310d853"
+  ],
+  "kick.3.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_30_seven-I6YU.flac",
+   "06d263ebfd0c218e3ebc13e0e6be8739cb0da4859b23dc6e4ee52c9b78a7e463"
+  ],
+  "kick.4.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_40_three-04C0.flac",
+   "c8b757cbbb77ce563c96d456956b16c49767dee339e345061f69cb5d52f58887"
+  ],
+  "kick.4.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_40_five-CUEH.flac",
+   "b504be8160c0e8c711058c3fac1b641ae8b4223bb7e993bcdf4c8da4388a667d"
+  ],
+  "kick.4.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_40_seven-EAUF.flac",
+   "3bcb3e70a5c25636a84e7f99ffce71fee80ffedc525b996a00bf59282aba1f5c"
+  ],
+  "kick.5.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_50_three-FHVM.flac",
+   "c7590d6b6f94cfb8e3b6ea9896741a41de9a309a6c76c602bdae0255698b5faa"
+  ],
+  "kick.5.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_50_five-VUUG.flac",
+   "86811d857994eadcc9214b6f109eb74c725d7e8b6422aa1e025c0848f7729509"
+  ],
+  "kick.5.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_50_seven-J7N4.flac",
+   "aaee374acc53c9322e178fc7bdf6f78d18cc52def690909534c97ca5cd3d0d7e"
+  ],
+  "sub.3.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_30_three-92MD.flac",
+   "4cac9db016d6a28bb55a68f6f5a688bd1966696a1e63c2ca0579955a124241dd"
+  ],
+  "sub.3.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_30_five-3O8F.flac",
+   "707d1b77f6ca9b3c27f1d28c1904282ddc39927f83ea69f0787e5a9cd2f93970"
+  ],
+  "sub.3.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_30_seven-RY3Q.flac",
+   "e60568d764ffb7207b4c9fd292d5cc802dd3451d302fae923ca981ccf5ecc3ae"
+  ],
+  "sub.4.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_40_three-4TTQ.flac",
+   "ec60a6e06ba9f02fce046f00984f027b3292848bb2f36c5c77e1dbeb10712946"
+  ],
+  "sub.4.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_40_five-U17O.flac",
+   "4e513047e36c9e0a7e78507b5864092e8bc4dee497897050fbef02aa7542fdff"
+  ],
+  "sub.4.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_40_seven-YSLO.flac",
+   "ec370222d64123ffe6dfa44e1895060410a9b1c276a9f3df606df3dd513f0304"
+  ],
+  "sub.5.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_50_three-QOO4.flac",
+   "68088fc11c3175e3fcc195f53b539a7f990eae530de6fe126fffc9ad83dc0d9e"
+  ],
+  "sub.5.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_50_five-A8SL.flac",
+   "182f0be908fa14888537dbaa0dadc403a29cf8ed52499828d5aaab23c9a01fd2"
+  ],
+  "sub.5.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_50_seven-RNK2.flac",
+   "f61a1f7bb85cb2f3c2eafa61e5bbc0b969c84547580b06f1ad02d5350115b6ee"
+  ],
+  "one.3.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_30_three-THBB.flac",
+   "e3ce4030e9459ce3be98ba9d5a0e82a8cfd0923081b7c87709e4e171672ac33c"
+  ],
+  "one.3.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_30_five-X41L.flac",
+   "3a637af50d120ae33056354f84b774043dc956bad68a8a290641c9426a17a454"
+  ],
+  "one.3.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_30_seven-NZAU.flac",
+   "a9b3ace870d71e61f2213a1735d0906f41dff0220a0df6b652f3b7a6e5ad6c1e"
+  ],
+  "one.5.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_50_three-WJFF.flac",
+   "a3f9eecf129339bd8f17d62ba2d74596f8b1accc37bda9235ed515e8d647c7c6"
+  ],
+  "one.5.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_50_five-OZMT.flac",
+   "c121fae217de232dc7aee1d21c74f38b7238585493c02d2b7531cbba0b290a36"
+  ],
+  "one.5.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_50_seven-TN1G.flac",
+   "7cd7aaeb9d5bbe0da33b8872ce9523c952ca9371039e6f65d2b7f0e5723271ac"
+  ],
+  "onewire.3.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_30_three-JMSZ.flac",
+   "8d6744a280bd123500bc46b3c75acc4c09fb5d20f00caf5ef7fa854282ba75b2"
+  ],
+  "onewire.3.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_30_five-NC0O.flac",
+   "a9dcba398263b9963c6cfd72c5252790f24ab7523854c4db7a34eb985a3f4d79"
+  ],
+  "onewire.3.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_30_seven-MGVE.flac",
+   "32abdefa7a550ee8bfb205db36e94ca1f15cbeedb17fb419b1998d35f0b905af"
+  ],
+  "onewire.5.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_50_three-NGXV.flac",
+   "be29b20c71877f78a6220854216066ba3e27fef388a1e55f294efee829c913c4"
+  ],
+  "onewire.5.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_50_five-9UTU.flac",
+   "8dcc37135eb4b8f528f1fefd0ce19991e915d581e5f516c56dd2ef66c1b745c1"
+  ],
+  "onewire.5.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_50_seven-LVY1.flac",
+   "7e0a27e2892a2991529dffd49692540a209c1b9c34ed878f44f7271836fcbf4f"
+  ],
+  "two.3.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_30_three-5XQ4.flac",
+   "9df726597dd47d741acd118095a9d9c0d6db61f946dce3eba62a6c2e50c0f708"
+  ],
+  "two.3.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_30_five-QBVC.flac",
+   "ab18bdaacf7abc787db9832323c6663d95b57e0e6c15d2142f15427b36550aeb"
+  ],
+  "two.3.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_30_seven-UBRL.flac",
+   "017d09129c761cac8cf4f961654ecaff61f5aa58b7d8dfda76ebecb846886274"
+  ],
+  "two.4.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_40_three-U3LD.flac",
+   "650b5070e8932afc96b8a80cc5a954f4294386af0f5eeec56c7e7ec2f66fdb4d"
+  ],
+  "two.4.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_40_five-ADZX.flac",
+   "7c077ef35c589304dc760e16d1381c7fad85b3cb3bc28a32d644d2a353599d2a"
+  ],
+  "two.4.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-TopOne_Black_D2_40_seven-EWAF.flac",
+   "93188a0544a21f2241573cbfd7a5259f4a8ba8eaaedc997f183d8fbfb327e699"
+  ],
+  "twowire.3.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_30_three-AJ3P.flac",
+   "d5da2ddae52956750a0904032031ebd09642e64fbe430fab960b4b52fa7c93b1"
+  ],
+  "twowire.3.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_30_five-IIIF.flac",
+   "26bb8e8be2453ddb8219ef593b8b1f04ea62e3e9fdb31b2c718514c24409500d"
+  ],
+  "twowire.3.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_30_seven-A892.flac",
+   "59263f3b0d93ed1ef73b4f3b7b875da6e92e91d1eb58f5b788f7a9a598bdfeb5"
+  ],
+  "twowire.4.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_40_three-4SQU.flac",
+   "ec8b5b389af29ae48768f575c160bd64f508fdc92bcffb0f97c209da6cfcf497"
+  ],
+  "twowire.4.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_40_five-YW6A.flac",
+   "edaa1689cb0604f0e07bde934368e13bf0003e0e7e66c62bb5c2a30c2c8c4812"
+  ],
+  "twowire.4.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/-Bottom_Black_D2_40_seven-5WGI.flac",
+   "700eb88cf1ba97658d11eda85063c9436a42e304db1aae4769efb4fb93ca8dac"
+  ],
+  "side.1.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/TopOne_Black_D2_50_one-94P3.flac",
+   "887af780fc7e1be305ac48f8d4210530a4e8cf5b3e89ce9784210438b790ed06"
+  ],
+  "side.1.2": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/TopOne_Black_D2_50_two-UWYS.flac",
+   "96f4f67717a0d7efe2b51a4510184ade7dda29b119b46f313eb9ee3036d1b742"
+  ],
+  "side.1.3": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/TopOne_Black_D2_50_three-KG4R.flac",
+   "0dec8f031dfd29ed7f3bccf5e5242691d989f98ed5d8a08efb580be41a342ceb"
+  ],
+  "side.1.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/TopOne_Black_D2_50_four-HI4P.flac",
+   "87d66de5a11489ae830e4722c008a7de20cc85c8d574261b45fdb08034e38efe"
+  ],
+  "side.1.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/TopOne_Black_D2_50_five-NPUQ.flac",
+   "82a0f2fa66c14216d15c8d67df23e6b0709b174d0f8dc6563b4c21d75e39930a"
+  ],
+  "side.1.6": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/TopOne_Black_D2_50_six-ZCZX.flac",
+   "ca7ac138f4477e90914b05a5ef02295d570384c1156f656de1bdac7edfdf1a79"
+  ],
+  "side.1.7": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/TopOne_Black_D2_50_seven-HWKJ.flac",
+   "f7392ec5b5ac8ba012c60716cab447dd4e60fc59645c1f80fbce3eb4de144560"
+  ],
+  "side.1.8": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/TopOne_Black_D2_50_eight-7RRP.flac",
+   "e20c3c38428b0f516680d165942c261aaeac248e1ab56ac5441d31716783aaf7"
+  ],
+  "side.1.9": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/TopOne_Black_D2_50_nine-A47M.flac",
+   "f4fd7bef45864d6a9ef5c8021901cdd4166be26751e4885e4bde85f55de09695"
+  ],
+  "tight.1.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_D2_10_one-2LZ3.flac",
+   "f80aeabf0d427b4ee6f22b1ff55e9532a2b39c0c886e54469fcfe311199deca9"
+  ],
+  "tight.1.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_D2_10_four-7PLJ.flac",
+   "9221110c774084667a954e0a863c972f028875f276f5c0205411f7dd9daf0833"
+  ],
+  "tight.1.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_D2_10_five-084A.flac",
+   "30837d20ad99cd5694d19607e233fc90eab9ea9c3b04351707e5fabd3a866645"
+  ],
+  "tight.2.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_D2_20_one-BMQY.flac",
+   "e331ed7bf9d8df8ea275de59a82ee6225fad53742a2245ab2f8492b6c068cd61"
+  ],
+  "tight.2.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_D2_20_four-KOC0.flac",
+   "a2cd98827d39b4389b237eaaa7667410f39d52c07525bab1aaee5ddd6e249b9a"
+  ],
+  "tight.2.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_D2_20_five-2959.flac",
+   "1e9473cd6c3a1700d1223b0ab7a7f56f269681c8ca0accd72d731f6e2760a726"
+  ],
+  "tight.3.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_D2_30_one-QZ60.flac",
+   "56c973dd9b482b47968eef8761b863d5b7bd5c52357a64a0e7c23910e90dbdc9"
+  ],
+  "tight.3.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_D2_30_four-DJUS.flac",
+   "342417e2280a4438e5d1aa36a3286dd572d29f10847c570e4c8153af72497689"
+  ],
+  "tight.3.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_D2_30_five-QVNY.flac",
+   "5883c08290fec3b81e8086513c0fdb3805b26e045bab19b9a1e2b95d8fe60d9c"
+  ],
+  "closed.1.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_A2_10_one-7G28.flac",
+   "f342fbba312ace0967eb8b72c5f425e01398067bc6e81cbe722a5d501d5748ba"
+  ],
+  "closed.1.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_A2_10_four-EDY7.flac",
+   "3bf3da21b3ab617a3f3cfbb1d5958ad3957456ddb02a6a3fa00a67e19cf9fe26"
+  ],
+  "closed.1.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_A2_10_five-VNRT.flac",
+   "36a64fe6040b98c9cc353f7b30d0486232b6c93514db145bc3d16ceb83650ac0"
+  ],
+  "closed.2.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_A2_20_one-GU63.flac",
+   "33ae50ee19e630e32427df0d5bd58dba53177e506b5813db723591206c809db0"
+  ],
+  "closed.2.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_A2_20_four-FKAB.flac",
+   "0ebd35fd733466f65dbf9e50b8d147eeecf4257ad4b02e540ad025e1b3e0339a"
+  ],
+  "closed.2.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_A2_20_five-WDZ3.flac",
+   "1e8ea086642db0ed87aa6f7da29ac7ddc8a10376df4421271c8080455999be52"
+  ],
+  "closed.3.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_A2_30_one-G62L.flac",
+   "6368ddcba1d3a7a3ca27be4e3979f3dec7ffe7394492208da13515b00e0696bb"
+  ],
+  "closed.3.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_A2_30_four-LLZP.flac",
+   "acf41689dd99e3669a088cbcb7bce6409839586f37ecdf733527c68dfb90d22f"
+  ],
+  "closed.3.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_A2_30_five-2205.flac",
+   "a957e404e03c538e3a5389888313d69ecc56c27fc7e6f719d33a0f5a49492cb3"
+  ],
+  "half.1.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_G2_10_one-W526.flac",
+   "36afc4a8911772f99e32c64204c4545d07fe994c8963eec5c1afe1482490a013"
+  ],
+  "half.1.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_G2_10_four-HSR7.flac",
+   "857675ec2f08de7b4bf00b4d6d9e02c91c8d4c79577511a0c534720c1971657f"
+  ],
+  "half.1.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_G2_10_five-FF5Z.flac",
+   "0ebeeafd8233e04de96502c3968e102393a89aeefe4f56ef5f15a4ea4fe00487"
+  ],
+  "half.2.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_G2_20_one-LV5Z.flac",
+   "0432ca6e73e59a59933eabd7edf3c478a45f99b8413eaf64c7306807751f4b51"
+  ],
+  "half.2.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_G2_20_four-4XCX.flac",
+   "63a5ad550e77468fb477f859226cbb409a1174b7ba1c46b16c2143536e10526a"
+  ],
+  "half.2.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_G2_20_five-GSKQ.flac",
+   "31a4465057a7fde321d70ba799ce6485ce926168c35bf9301f90c99c20c3b6b0"
+  ],
+  "half.3.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_G2_30_one-12YE.flac",
+   "98de6ae2f4c10108b455be4eeb4d95831bd817f14cbe328d5bac136f29f378ea"
+  ],
+  "half.3.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_G2_30_four-T0AC.flac",
+   "306bbc2975cd567c1e73cf8b74380b24155d969ff08fc3c2d05500fc22138bba"
+  ],
+  "half.3.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_G2_30_five-413P.flac",
+   "e93772a425a4dcc3da7e211e158be5e7a276eac75598b8d2be298692c6d190e7"
+  ],
+  "open.2.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_F2_20_one-35LR.flac",
+   "2f2a65ed2972ab819635fe6dcc487d10ed883fca8c609676e82aa4d3b0be07dc"
+  ],
+  "open.2.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_F2_20_four-9G3A.flac",
+   "83de286d0ebd833bd38748c092214cfd28ea06c1ba8e43b3953977c27bb4d3ba"
+  ],
+  "open.2.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_F2_20_five-7BES.flac",
+   "b7dafb14bb199a5229a6ab7bac7e6efe9f92ae9906af621935c23f562bd6c976"
+  ],
+  "open.3.1": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_F2_30_one-343P.flac",
+   "0f5b79df7e91b92048b2b44c89500747ab83ce98b3a3083cc8923be1ccf10231"
+  ],
+  "open.3.4": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_F2_30_four-2QY3.flac",
+   "4fbad06893bf3f50f57296f4a30de5bc68c1979c801b95c2e169a1b1bea67afb"
+  ],
+  "open.3.5": [
+   "nkd",
+   "Wilkinson Audio/Naked Drums/Samples/HatMic_F2_30_five-YLEU.flac",
+   "92d09b25ca48091d056f7f6b4f2b8e627ac8dd30a098215247db2554c720118b"
+  ],
+  "Clap01": [
+   "sy",
+   "samples/Clap01.flac",
+   "813df4de97a5f956a8dbaacbbac6ce0847e74eabc9cfcae4792894514fadf697"
+  ],
+  "Claves01": [
+   "sy",
+   "samples/Claves01.flac",
+   "0ef5b8ec8f2117243b7c8b516c8701cf799cde2b1811d3e3fa7964ce82052086"
+  ],
+  "ClosedHiHat01-01": [
+   "sy",
+   "samples/ClosedHiHat01-01.flac",
+   "70740a828aa0bdd651a9a8a99fe41d65b35a8a3590bfefedb0623776eafda15b"
+  ],
+  "Kick04": [
+   "sy",
+   "samples/Kick04.flac",
+   "b034f40d172ba5b51297e42957a88c0d09b7df5e6214afcb33fe7ac67b2b1725"
+  ],
+  "OpenHiHat02-01": [
+   "sy",
+   "samples/OpenHiHat02-01.flac",
+   "7cd92a28918176e6e54b87ade295e9a9c5f2d0987129a43baf73c3f1fe1a5438"
+  ],
+  "Snare09": [
+   "sy",
+   "samples/Snare09.flac",
+   "569a80d3f996085384762b1c1123d1543b4a10e3b3a18e1101d4b3229f193a2c"
+  ],
+  "HandClap.0": [
+   "wp",
+   "samples/HandClap/01_02.flac",
+   "7250c9c9cadadbd77550ae1067b3966a914b1c8c19d64b520b9a04040f20fb7d"
+  ],
+  "HandClap.1": [
+   "wp",
+   "samples/HandClap/01_03.flac",
+   "1439af84cdd2418a2c90f39337b05558f11ec2751b29e3d4391f273dfb034341"
+  ],
+  "HandClap.2": [
+   "wp",
+   "samples/HandClap/01_05.flac",
+   "369243d3a42d6bbbc9d370aca0365f590270aa0a2bdaef58b2280f3f71aaafb5"
+  ],
+  "HandClap.3": [
+   "wp",
+   "samples/HandClap/01_06.flac",
+   "4f50c13699ee7d141dc89669ddf845ff9c5c5bc2c7eb06a4449eda390377070a"
+  ],
+  "HandClap.4": [
+   "wp",
+   "samples/HandClap/01_07.flac",
+   "b0912dd1f95c66e52acb26405e3c8c7750f4b2744b07a2a36ee4a5254af1bd69"
+  ],
+  "HandClap.5": [
+   "wp",
+   "samples/HandClap/01_08.flac",
+   "7bdb01071998b43276b037441183e30079131bb84a82e01b90a2b24c58e7eb25"
+  ],
+  "HandClap.6": [
+   "wp",
+   "samples/HandClap/01_09.flac",
+   "6d1529f9bee6d4e4edefa85bd717c5ba9b4e647cf330b4deb3454ee74b6d284a"
+  ],
+  "HandClap.7": [
+   "wp",
+   "samples/HandClap/02_02.flac",
+   "12b0fb61e881df36bc02f13a72e176f879354d4d5710bd3ba797fdb723c3faec"
+  ],
+  "HandClap.8": [
+   "wp",
+   "samples/HandClap/02_05.flac",
+   "f4990d6a0cef7c85df3d2d663e598bc018510f2e182c615cad7d5567b7031cc8"
+  ],
+  "CajonFlamenco.0": [
+   "wp",
+   "samples/CajonFlamenco/216.flac",
+   "1b09da0d7a7b6958a475080de3fdca7d5e5e004fc5684cf3c566573fb185ef93"
+  ],
+  "CajonFlamenco.1": [
+   "wp",
+   "samples/CajonFlamenco/217.flac",
+   "00bb55717050d68e2bda28dd5613c4a4af429565ecc3c026980789dcac48e1c9"
+  ],
+  "CajonFlamenco.2": [
+   "wp",
+   "samples/CajonFlamenco/218.flac",
+   "4796a2fa9976f358383e8857303f190289e4a2bdaff92b9643609fff2247d3aa"
+  ],
+  "CajonFlamenco.3": [
+   "wp",
+   "samples/CajonFlamenco/219.flac",
+   "4c96d77131d63d9415169724ce62cee67dd2f5f1ac1fe6df218e2a02c522584d"
+  ],
+  "CajonFlamenco.4": [
+   "wp",
+   "samples/CajonFlamenco/220.flac",
+   "ebc702385f88a14106065553a012d0122b39d069a47eec745f9822cc6ec7ed59"
+  ],
+  "CajonFlamenco.5": [
+   "wp",
+   "samples/CajonFlamenco/221.flac",
+   "991e721c402caa2638e5d3c22a3dd2b381d89b59f6be542c65bc84379ea2b810"
+  ],
+  "Darbuka.0": [
+   "wp",
+   "samples/Darbuka/doom_01_01.flac",
+   "aa74848f02bd48a8c425b5294c6c195e23334859437f8ceecb3ae33e32875239"
+  ],
+  "Darbuka.1": [
+   "wp",
+   "samples/Darbuka/doom_01_02.flac",
+   "9f9552d8bf2236cf38f371c2eb3bb30f9059ebb03a266992152139d6d9337af5"
+  ],
+  "Darbuka.2": [
+   "wp",
+   "samples/Darbuka/doom_01_03.flac",
+   "5c0ea996981b8f9b635b178dddda2753c7a2ecfc5cfe881b84ce06742fd07d14"
+  ],
+  "Darbuka.3": [
+   "wp",
+   "samples/Darbuka/doom_01_04.flac",
+   "d95d079083c32b4cacfe33aa578bb1d68dc11418bb2de9075df514df1a08d85e"
+  ],
+  "Darbuka.4": [
+   "wp",
+   "samples/Darbuka/doom_01_05.flac",
+   "cb226afac167f1de06c44805815ccab1ca70cfa758bd47336a3d2b450d881fb9"
+  ],
+  "Darbuka.5": [
+   "wp",
+   "samples/Darbuka/doom_01_06.flac",
+   "51dccc559974d134bec48928b843b2685ebe073d4da31afaa42ee36e23e7ca21"
+  ],
+  "Castanets.0": [
+   "wp",
+   "samples/Castanets/01.flac",
+   "7350a715e632e4e2c6e1fd669d2dede1d65d9aa40fab333c1d51c13bd8cf9bb2"
+  ],
+  "Castanets.1": [
+   "wp",
+   "samples/Castanets/02.flac",
+   "3a6a7c091cc1675e678a75347be1d65d1a0a7c1f257500e8f982eb712eaa1704"
+  ],
+  "Castanets.2": [
+   "wp",
+   "samples/Castanets/03.flac",
+   "71976456f529eb0b2b0532f7e178509efd70c06431cc4f3151eb21f4549c2ad7"
+  ],
+  "Castanets.3": [
+   "wp",
+   "samples/Castanets/04.flac",
+   "0633ee7a7274c75e6944d18b0b0aee04d879b149bf72ac8c472db1c062178280"
+  ],
+  "Castanets.4": [
+   "wp",
+   "samples/Castanets/05.flac",
+   "a93cd0e76e3de1d5a7d3dfce377a3c11d57da55a6a4a201bca6e16e9a63619a4"
+  ],
+  "Castanets.5": [
+   "wp",
+   "samples/Castanets/06.flac",
+   "eaa2bfb94034fdeb05d086e370f963db29973ef4465762a2941e85c488d40e4d"
+  ],
+  "Castanets.6": [
+   "wp",
+   "samples/Castanets/07.flac",
+   "e3d219b89e370a2768e73d2e2c0b3b5a9269d2a3dd849642cb4485e4a8854c9d"
+  ],
+  "Castanets.7": [
+   "wp",
+   "samples/Castanets/08.flac",
+   "06c1301d99baf8d67d89d5a609e97f26ab56e2721bed18afe052a406f7853a2f"
+  ],
+  "Castanets.8": [
+   "wp",
+   "samples/Castanets/09.flac",
+   "202be2574a2111deef2faf52c42505ab2db83f4f61e272cd899020f1eba15f12"
+  ],
+  "Tambourine.4": [
+   "wp",
+   "samples/Tambourine/05.flac",
+   "b6c08f86401a95d02435686ae55c546125efe666feced70dab868c30e069879d"
+  ],
+  "Tambourine.5": [
+   "wp",
+   "samples/Tambourine/06.flac",
+   "dda36d5d53ae89fe9f98fa6a8f5f115c4c6635388a671b7f23da7e6ce6ce354f"
+  ],
+  "Tambourine.6": [
+   "wp",
+   "samples/Tambourine/07.flac",
+   "819a6fd11d7be632561b1aaa1beb04d1b5556f23ad6603b2524fd15f07b5344b"
+  ],
+  "Tambourine.7": [
+   "wp",
+   "samples/Tambourine/08.flac",
+   "cd8338726da007f1f132d1fe822419c0d0f2a71c41092e8018cb58821eb0fe33"
+  ],
+  "Tambourine.8": [
+   "wp",
+   "samples/Tambourine/09.flac",
+   "c1fb65c707a4a40a34611c45e5517c452352f33348796fe7115063563a4d3df5"
+  ],
+  "Tambourine.9": [
+   "wp",
+   "samples/Tambourine/10.flac",
+   "a4146b75171cecea83a4012ebb130c10d2b74038e410be474ca5c50c0639e477"
+  ]
+ }
+}

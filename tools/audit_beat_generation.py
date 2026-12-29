@@ -1,5 +1,6 @@
 """Audit the exported Beat Maker examples and optionally replay each WAV from its saved plan."""
 import argparse
+from collections import Counter
 import os
 from pathlib import Path
 import sys
@@ -12,7 +13,7 @@ import soundfile as sf
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from sib_studio.core import analysis
-from sib_studio.core.beatgen import engine as E, rap
+from sib_studio.core.beatgen import arrangement, engine as E, flow, production_mix, rap
 
 
 def check_pulse(plan, events):
@@ -20,11 +21,19 @@ def check_pulse(plan, events):
     if not rap.steady(plan) or not rap.automatic(plan) or plan.get("edited_parts"):
         return ""
     kicks = {s for s,v,_ in events["drums"] if v=="kick"}
-    back = [s for s,v,_ in events["drums"] if v in ("clap","snare")]
+    # The drummer may cross-stick a verse or play a snap instead of a clap.
+    # Ghost rim taps in the pickup are a different part of the performance.
+    back = [s for s,v,vel in events["drums"]
+            if v in ("clap","snare") or (v in ("rim","snap") and vel >= 65)]
     low = {n[0] for n in events["bass"]}
     start = 0
     count = 0
-    for role,bars,_,parts in E.sections(plan):
+    form = E.sections(plan)
+    hooks = sum(role == "Hook" for role,*_ in form)
+    visits = Counter()
+    for section,(role,bars,energy,parts) in enumerate(form):
+        visit = visits[role]
+        visits[role] += 1
         if role in ("Verse","Bridge","Hook") and "drums" in parts:
             for i in range(bars):
                 t = start+16*i
@@ -33,8 +42,20 @@ def check_pulse(plan, events):
                     raise ValueError(f"{role} bar {i+1} has backbeats {accents}")
                 if any(t<=s<t+16 and s not in kicks for s in low):
                     raise ValueError(f"{role} bar {i+1} has a bass attack outside the kick pattern")
-                if not plan["rap"].get("low_break") and (t not in kicks or ("bass" in parts and t not in low)):
-                    raise ValueError(f"{role} bar {i+1} is missing a downbeat")
+                resting = (role == "Verse" and not visit and plan["rap"].get("low_break")
+                           and i//4 == (1 if bars >= 12 else 0))
+                if not resting and (t not in kicks or ("bass" in parts and t not in low)):
+                    # A written suspension still has to return on the exact
+                    # offbeat, with both instruments. An empty bar fails.
+                    first = 0
+                    if flow.mode(plan):
+                        final = role == "Hook" and visit == hooks-1 and hooks > 1
+                        leads = section+1 < len(form) and form[section+1][0] == "Hook"
+                        bar = arrangement.Bar(role, visit, i, bars, final, leads, energy, 16)
+                        written = production_mix.feet(plan, bar, flow.feet(plan, bar))
+                        first = written[0] if written else 0
+                    if t+first not in kicks or ("bass" in parts and t+first not in low):
+                        raise ValueError(f"{role} bar {i+1} is missing the pulse at step {first}")
                 count+=1
         start+=bars*16
     return f" | {count} half-time bars"

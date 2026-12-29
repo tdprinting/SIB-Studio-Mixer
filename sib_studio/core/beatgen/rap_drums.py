@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import random
 
-from . import rap, theory, interplay, balance, beat_switch, flow, production_mix, sub_bass
+from . import rap, theory, interplay, balance, beat_switch, flow, production_mix, sub_bass, drumcraft
 from .drums import apply_swing, swing_for
 
 
@@ -566,6 +566,8 @@ def play(plan, bar, source, degree, dest, drums_on, bass_on, next_role):
     else:
         cut = _cut(bar, lane, next_role) if drums_on and not rap.steady(plan) else bar.cut
     kit = _kit(plan, bar, lane, cut) if drums_on else []
+    kit = drumcraft.backbeat_phrase(plan, bar, kit, cut)
+    kit = drumcraft.shape(plan, bar, kit, cut, next_role)
     if (plan.get("sketch") or {}).get("follow"):
         from .reinterpret import pocket
         kit = pocket(plan,bar,kit,cut)
