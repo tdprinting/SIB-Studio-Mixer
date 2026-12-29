@@ -560,6 +560,10 @@ def shortlist(*, seed=None, cancel=None, **options):
         fresh = [i for i, q in enumerate(candidates) if engine.song_flow.mode(q) not in used_flows]
         idx = max(fresh or range(len(candidates)), key=lambda i: score(candidates[i]))
         p = candidates[idx]
+        if seed is not None:
+            # A draft seed only identifies the underlying performance. Repeating
+            # the three-way selection needs the seed that generated all twelve.
+            p["session_seed"] = seed
         drafts.pop(idx)
         if p.get("effect"):
             # All three takes get distinct processing. Also avoid the last

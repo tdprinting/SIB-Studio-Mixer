@@ -90,6 +90,7 @@ class MainWindow(FeatureMixin, QMainWindow):
         self.setWindowTitle(APP_NAME)
         self.resize(1500, 900)
         self.backdrop = glass.Backdrop()
+        self._drift_time = time.monotonic()
         self._want_mica = settings().value("ui/mica", True) in (True, "true", "1", 1)
         self._mica_prepared = glass.prepare_translucency(self, self._want_mica)
         self.state = StudioState()
@@ -178,9 +179,12 @@ class MainWindow(FeatureMixin, QMainWindow):
         glass.polish_menus(self.menuBar())
         self.arrangement_header = ArrangementHeader(self)
         tcl.insertWidget(0, self.arrangement_header)
-        from .beat_stage import BeatStage
+        from .beat_stage import BeatCover, BeatStage
         self.beatmaker.stage = BeatStage(self.beatmaker)
         tcl.addWidget(self.beatmaker.stage, 1)
+        self.beat_cover = BeatCover(self.beatmaker, self.timeline)
+        self.tabs.currentChanged.connect(self.beat_cover.refresh)
+        self.state.tracks_changed.connect(self.beat_cover.refresh)
         self._build_session_header()
         self._build_transport()
         try:  # File > People & headphones, Mix > Real-time effects, the Talk button
@@ -282,7 +286,7 @@ class MainWindow(FeatureMixin, QMainWindow):
                                                        Qt.Horizontal))
         self.state.tracks_changed.connect(self._update_welcome)
         self._new_default()
-        self.backdrop_mode = glass.apply_window_effects(self, self._mica_prepared)
+        self.backdrop_mode = glass.apply_window_effects(self, self._mica_prepared and theme.current_theme() == "glass")
         self.backdrop.translucent = self.backdrop_mode == "mica"
         glass.polish_buttons(self)
 
@@ -323,6 +327,7 @@ class MainWindow(FeatureMixin, QMainWindow):
     def _update_welcome(self):
         p = self.state.project
         show = (bool(p) and not p.saved_path and not any(t.clips for t in p.tracks) and not self.welcome.dismissed
+                and self.beat_cover.isHidden()
                 and settings().value("ui/start_card", True, bool))
         self.timeline.hint_suppressed = show
         self.timeline.empty_hint.setVisible(bool(p) and not any(t.clips for t in p.tracks) and not show)
@@ -342,6 +347,8 @@ class MainWindow(FeatureMixin, QMainWindow):
         self.lcd.setProperty("mode", "rec" if recording else ("play" if playing else ""))
         if hasattr(self, "session_header") and hasattr(self.session_header, "mark"):
             self.session_header.mark.set_playing(bool(playing or recording))
+        if hasattr(self, "beat_cover"):
+            self.beat_cover.refresh()
         for w in (self.play_btn, self.lcd):
             w.style().unpolish(w)
             w.style().polish(w)
@@ -373,10 +380,12 @@ class MainWindow(FeatureMixin, QMainWindow):
         self.rec_btn._sync(self.engine.recording)
         if hasattr(self, "session_header") and hasattr(self.session_header, "mark"):
             self.session_header.mark._sync_anim()
+        self.welcome.cover.sync_animation()
+        self.beat_cover.refresh()
         self.state.status.emit("Animations reduced" if on else "Animations on")
 
     def set_theme(self, name: str):
-        """Switch studio theme live ('glass', 'simplistic', 'detailed') and refresh every icon & backdrop."""
+        """Switch studio theme live and refresh every icon and backdrop."""
         app = QApplication.instance()
         if app is None:
             return
@@ -397,7 +406,7 @@ class MainWindow(FeatureMixin, QMainWindow):
         if hasattr(self, "rec_btn"):
             self.rec_btn.setIcon(glass.glyph_icon("rec", theme.RED, 14))
         if hasattr(self, "_am_btn"):
-            self._am_btn.setIcon(glass.glyph_icon("spark", theme.INK, 16))
+            self._am_btn.setIcon(glass.glyph_icon("spark", theme.primary_text(), 16))
         self._set_playing(self.engine.playing, self.engine.recording)
         if hasattr(self, "timeline"):
             from .timeline import TrackHeader
@@ -632,7 +641,7 @@ class MainWindow(FeatureMixin, QMainWindow):
             thm.addAction(ta_item)
             self.theme_actions[key] = ta_item
         self.a_reduce_motion = rm = self._act("Reduce animations", self._toggle_reduce_motion, None, True,
-                       "Turn off fades, slides and the pulsing REC light")
+                       "Pause smoke and vinyl, and turn off the intro animation, fades and REC pulse")
         rm.setChecked(glass.reduced_motion())
         v.addAction(rm)
         mica = self._act("Windows 11 Mica backdrop", self._toggle_mica, None, True,
@@ -652,9 +661,24 @@ class MainWindow(FeatureMixin, QMainWindow):
         h.addAction(self._act("Rap vocal tips", lambda: self._html("Tips", TIPS)))
         h.addAction(self._act("Keyboard shortcuts", lambda: self._html("Shortcuts", SHORTCUTS)))
         h.addSeparator()
+        h.addAction(self._act("Replay Shadows in the Booth", self._replay_intro))
         h.addAction(self._act(f"About {APP_NAME} / Credits", lambda: AboutDialog(self).exec()))
         if P.IS_MAC:
             self._mac_menu_roles(mb)
+
+    def _replay_intro(self):
+        if self.engine.recording:
+            self.state.status.emit("Stop recording before replaying the intro.")
+            return
+        if getattr(self, "_intro", None) is not None:
+            self._intro.raise_()
+            return
+        from .splash import IntroSplash
+        self._intro = IntroSplash(self, replay=True)
+        self._intro.destroyed.connect(lambda *_: setattr(self, "_intro", None))
+        self._intro.show()
+        self._intro.activateWindow()
+        self._intro.setFocus()
 
     def _mac_menu_roles(self, mb):
         """On a Mac, Qt moves any item whose text looks like 'settings', 'setup', 'about' or 'quit' into the
@@ -802,7 +826,7 @@ class MainWindow(FeatureMixin, QMainWindow):
         am = QToolButton()
         self._am_btn = am
         am.setText(" Auto-Match")
-        am.setIcon(glass.glyph_icon("spark", theme.INK, 16))
+        am.setIcon(glass.glyph_icon("spark", theme.primary_text(), 16))
         am.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         am.setObjectName("primary")
         am.setCursor(Qt.PointingHandCursor)
@@ -865,6 +889,7 @@ class MainWindow(FeatureMixin, QMainWindow):
         self._loop_changed()
         self.timeline.waves.clear()
         self.timeline.rebuild()
+        self.beat_cover.refresh()
         QTimer.singleShot(50, self.timeline.zoom_fit)
         self._update_title()
         self._update_key_lbl()
@@ -1102,8 +1127,10 @@ class MainWindow(FeatureMixin, QMainWindow):
             self.toast._place()
 
     def eventFilter(self, obj, ev):
-        if obj is self.timeline and ev.type() == ev.Type.Resize and not self.welcome.isHidden():
-            self.welcome.place()
+        if obj is self.timeline and ev.type() == ev.Type.Resize:
+            if not self.welcome.isHidden():
+                self.welcome.place()
+            self.beat_cover.refresh()
         return super().eventFilter(obj, ev)
 
     def _fit_toolbars(self):
@@ -1633,6 +1660,16 @@ class MainWindow(FeatureMixin, QMainWindow):
 
     def _tick(self):
         e = self.engine
+        # Reuse the transport clock for decoration. Never advance smoke during
+        # capture, in a background window, or while rendering a beat.
+        now = time.monotonic()
+        delta = now - self._drift_time
+        if delta >= .095:
+            self._drift_time = now
+            self.session_header.mark.set_playing(e.playing or e.recording or self.beatmaker._playing)
+            if (not e.recording and not self._busy and not self.beatmaker._busy_now
+                    and self.isActiveWindow() and not self.isMinimized() and self.isVisible()):
+                self.backdrop.drift(self, delta)
         if e.playing:
             pos = e.pos
             self.state.playhead = max(0, pos)

@@ -1,6 +1,12 @@
 // Dedicated worker keeps the mixer, file access and progress off the UI thread.
 const base = new URL('./runtime/', self.location.href).href
 let py
+let archive
+self.archiveChunk = chunk => {
+  // Copy the live Pyodide memory view exactly once, then give it back.
+  const view=chunk.getBuffer('u8')
+  try{archive.push(new Blob([view.data]))}finally{view.release()}
+}
 self.report = (message, progress) => postMessage({message, progress})
 self.loadPack = name => {
   if (!/^[a-zA-Z0-9_-]+$/.test(name)) throw Error('Invalid instrument group')
@@ -25,6 +31,7 @@ async function boot() {
 }
 self.onmessage=async({data})=>{
   try {
+    if(data.action==='stems')archive=[]
     py ??= await boot()
     if(data.audio) {
       py.FS.writeFile('/tmp/phrase',new Uint8Array(data.audio))
@@ -32,15 +39,34 @@ self.onmessage=async({data})=>{
     }
     py.globals.set('payload',JSON.stringify(data))
     const result=JSON.parse(py.runPython('studio.run(payload)'))
-    const path=data.action==='midi'?'/tmp/song.mid':data.action==='stems'?'/tmp/stems.zip':'/tmp/output.wav'
-    if(data.action!=='inspect') {
-      result.bytes=py.FS.readFile(path)
-      py.FS.unlink(path)
+    const transfer=[]
+    function read(name){
+      const bytes=py.FS.readFile('/tmp/'+name)
+      py.FS.unlink('/tmp/'+name)
+      transfer.push(bytes.buffer)
+      return bytes
     }
-    py.globals.delete('payload')
-    postMessage({result},result.bytes?[result.bytes.buffer]:[])
+    if(result.matched){
+      result.clips={}
+      for(const mode of result.matched)result.clips[mode]=result.takes.map((_,i)=>read(`${mode}-${i}.wav`))
+    }else if(data.action==='stems'){
+      if(!archive.length)throw Error('No stems were written.')
+      result.bytes=new Blob(archive,{type:'application/zip'})
+    }else if(!['inspect','chart','rate'].includes(data.action)){
+      result.bytes=read(data.action==='midi'?'song.mid':'output.wav')
+    }
+    postMessage({result},transfer)
   } catch(e) {
     console.error(String(e))
     postMessage({error:String(e).trim().split('\n').slice(-1)[0]})
+  } finally {
+    archive=null
+    if(py){
+      py.globals.delete('payload')
+      // A failed or cancelled export must never be used for the next request.
+      for(const name of py.FS.readdir('/tmp')){
+        if(/^(phrase|output\.wav|song\.mid|stems\.zip|(?:stereo|mono|speaker)-\d+\.wav)$/.test(name))py.FS.unlink('/tmp/'+name)
+      }
+    }
   }
 }

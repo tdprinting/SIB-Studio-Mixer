@@ -134,6 +134,17 @@ def lead(plan, score, chart):
     singing = voices.active(plan)
     edges = []
 
+    def breath(t, d, u):
+        # A wind player sustains a connected note longer than the written
+        # gate. Don't move the second note up an octave in that extra time.
+        if (high_voice and sound == "live:ocarina" and plan.get("humanize")
+                and u-t < max(5., d+2.)):
+            from .performance import FEELS
+            feel = plan.get("player_feel") or design.get("feel")
+            if feel in FEELS:
+                d *= 1. + plan["humanize"]**.5*max(0., FEELS[feel][1]*1.05-1.)
+        return drums.apply_swing(u, swing)-drums.apply_swing(t, swing)-d
+
     def adjacent(i, j):
         if not 0 <= j < len(line) or line[j][0]//16 in solos:
             return
@@ -151,7 +162,7 @@ def lead(plan, score, chart):
             if feel in FEELS:
                 d *= 1. + plan["humanize"]**.5*(FEELS[feel][1]-1.)
                 distance = rest
-        if drums.apply_swing(u, swing)-drums.apply_swing(t, swing)-d < distance:
+        if breath(t, d, u) < distance:
             return line[j][2]
 
     start = 0
@@ -177,7 +188,7 @@ def lead(plan, score, chart):
             u, w, pitch, _ = line[end]
             if (u//16 >= limit or u//16 in solos
                     or not edge and chart[int(u//16)][0].role in ("Intro", "Outro")
-                    or drums.apply_swing(u, swing)-drums.apply_swing(t, swing)-d >= rest):
+                    or breath(t, d, u) >= rest):
                 break
             adjust |= not low <= pitch <= high or abs(pitch-key) > 7
             t, d, key = u, w, pitch

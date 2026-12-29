@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy,
                                QToolButton, QVBoxLayout, QWidget)
 
@@ -13,7 +13,7 @@ from . import glass, theme
 
 
 class StudioMark(QWidget):
-    """Animated SIB Studio brand mark: 5-bar waveform that pulses while playing or hovered."""
+    """The booth's vinyl turns during playback. Other themes use the five-bar waveform."""
 
     def __init__(self):
         super().__init__()
@@ -22,6 +22,7 @@ class StudioMark(QWidget):
         self._phase = 0.0
         self._active = False
         self._hover = False
+        self._vinyl = QPixmap(f"{theme.BOOTH}/vinyl.png")
         self._anim = QVariantAnimation(self)
         self._anim.setStartValue(0.0)
         self._anim.setEndValue(1.0)
@@ -34,18 +35,35 @@ class StudioMark(QWidget):
         self.update()
 
     def set_playing(self, playing: bool):
+        if self._active == bool(playing):
+            return
         self._active = bool(playing)
         self._sync_anim()
 
     def _sync_anim(self):
-        want = (self._active or self._hover) and not glass.reduced_motion()
+        vinyl = theme.current_theme() == "booth"
+        self._anim.setDuration(5100 if vinyl else 1400)
+        want = (self._active or self._hover) and not glass.reduced_motion() and self.isVisible()
         if want:
-            if self._anim.state() != QVariantAnimation.Running:
+            if self._anim.state() == QVariantAnimation.Paused:
+                self._anim.resume()
+            elif self._anim.state() != QVariantAnimation.Running:
                 self._anim.start()
+        elif vinyl and self._anim.state() == QVariantAnimation.Running:
+            self._anim.pause()
         else:
-            self._anim.stop()
-            self._phase = 0.0
+            if not vinyl:
+                self._anim.stop()
+                self._phase = 0.0
             self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_anim()
+
+    def hideEvent(self, event):
+        self._anim.stop()
+        super().hideEvent(event)
 
     def enterEvent(self, event):
         self._hover = True
@@ -62,6 +80,16 @@ class StudioMark(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         tname = theme.current_theme()
+        if tname == "booth" and not self._vinyl.isNull():
+            glow = QLinearGradient(r.topLeft(), r.bottomRight())
+            glow.setColorAt(0., QColor(theme.RED))
+            glow.setColorAt(1., QColor(theme.BLUE))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(glow)
+            painter.drawEllipse(r)
+            glass.draw_record(painter, self._vinyl, r.adjusted(1, 1, -1, -1), self._phase)
+            painter.end()
+            return
         if tname == "glass":
             grad = QLinearGradient(r.topLeft(), r.bottomRight())
             grad.setColorAt(0.0, QColor("#69ffe2"))
@@ -126,12 +154,12 @@ class SessionHeader(QFrame):
         titles.addWidget(self.detail)
         row.addLayout(titles, 1)
 
-        # Quick Theme Switcher button (Glass / Simplistic / Detailed)
+        # Quick theme switcher
         self.theme_btn = QPushButton()
         self.theme_btn.setObjectName("themeBtn")
         self.theme_btn.setMinimumHeight(32)
         self.theme_btn.setCursor(Qt.PointingHandCursor)
-        self.theme_btn.setToolTip("Switch studio theme (Glass, Simplistic, Detailed)")
+        self.theme_btn.setToolTip("Switch studio theme")
         tmenu = QMenu(self.theme_btn)
         self._theme_menu_actions = {}
         for key in theme.THEME_ORDER:
@@ -149,7 +177,7 @@ class SessionHeader(QFrame):
             control = QPushButton(text)
             if primary:
                 control.setObjectName("primary")
-            control.setIcon(glass.glyph_icon(icon, theme.INK if primary else theme.TEXT, 16))
+            control.setIcon(glass.glyph_icon(icon, theme.primary_text() if primary else theme.TEXT, 16))
             control.setIconSize(QSize(16, 16))
             control.setMinimumHeight(32)
             control.setToolTip(paths.keys(tip))
@@ -171,13 +199,16 @@ class SessionHeader(QFrame):
     def refresh_theme(self):
         cur = theme.current_theme()
         spec = theme.theme_spec(cur)
-        self.theme_btn.setText(f" {spec['name']} ▾")
+        label = "Booth" if cur == "booth" else spec["name"]
+        self.theme_btn.setText(f" {label}  ")
+        self.theme_btn.setToolTip(f"{spec['name']} · Switch theme")
         self.theme_btn.setIcon(glass.glyph_icon("theme", theme.LIME, 15))
         self.theme_btn.setIconSize(QSize(15, 15))
         for k, act in self._theme_menu_actions.items():
             act.setChecked(k == cur)
         for btn, icon, primary in self._icon_buttons:
-            btn.setIcon(glass.glyph_icon(icon, theme.INK if primary else theme.TEXT, 16))
+            btn.setIcon(glass.glyph_icon(icon, theme.primary_text() if primary else theme.TEXT, 16))
+        self.mark._sync_anim()
         self.mark.update()
 
     def set_identity(self, name, dirty, detail, saved):
@@ -238,13 +269,15 @@ class ArrangementHeader(QWidget):
 
 
 class SessionWave(QWidget):
-    """Waveform artwork for the empty arrangement."""
+    """Vinyl and cover art or an animated waveform for the empty arrangement."""
 
     def __init__(self):
         super().__init__()
         self.setFixedHeight(62)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.phase = 0.
+        self.cover = QPixmap(f"{theme.BOOTH}/cover.jpg")
+        self.record = QPixmap(f"{theme.BOOTH}/vinyl.png")
         self.sweep = QVariantAnimation(self)
         self.sweep.setDuration(3400)
         self.sweep.setLoopCount(-1)
@@ -261,8 +294,15 @@ class SessionWave(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if not glass.reduced_motion():
+        self.sync_animation()
+
+    def sync_animation(self):
+        self.sweep.setDuration(12000 if theme.current_theme() == "booth" else 3400)
+        if glass.reduced_motion() or not self.isVisible():
+            self.sweep.stop()
+        elif self.sweep.state() != QVariantAnimation.Running:
             self.sweep.start()
+        self.update()
 
     def hideEvent(self, event):
         self.sweep.stop()
@@ -271,6 +311,19 @@ class SessionWave(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
+        if theme.current_theme() == "booth" and not self.cover.isNull():
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            h = self.height()
+            w = max(1, min(self.width() - h * .65, h * 2.5))
+            glass.draw_record(painter, self.record, QRectF(w-h*.4, 0, h, h), self.phase)
+            clip = QPainterPath()
+            clip.addRoundedRect(QRectF(0, 0, w, h), 8., 8.)
+            painter.setClipPath(clip)
+            painter.drawPixmap(QRectF(0, 0, w, h), self.cover,
+                               QRectF(0, 0, self.cover.width(), min(self.cover.height(), h*self.cover.width()/max(1, w))))
+            glass.draw_haze(painter, QRectF(0., 0., w, h), self.phase*12, .29)
+            painter.end()
+            return
         middle = self.height() / 2
         painter.setPen(QPen(QColor(theme.LINE_HI), 1))
         painter.drawLine(QPointF(1, middle), QPointF(self.width() - 1, middle))

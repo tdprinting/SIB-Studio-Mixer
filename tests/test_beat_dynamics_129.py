@@ -64,3 +64,22 @@ def test_print_limiter_anticipates_adjacent_peaks_and_releases_continuously(sr, 
         printout = dsp.limiter(x, sr, **options)
     np.testing.assert_array_equal(printout, direct)
     assert np.max(abs(printout)) <= np.float32(dsp.db_to_lin(-1.4))
+
+
+@pytest.mark.parametrize("channels", [1,2])
+def test_portable_filters_and_parallel_returns_match_whole_track_processing(monkeypatch, channels):
+    monkeypatch.setattr(render_dsp, "library", lambda: None)
+    x = take(dsp._PRINT_FRAMES*2+37, channels)[::-1]
+    sr = 24000
+    for op in (lambda: dsp.highpass(x,sr,260,order=4),
+               lambda: dsp.transient_shaper(x,sr,attack_db=1.8,sustain_db=-.7),
+               lambda: dsp.soft_clipper(x,sr,drive_db=4.1,mix=.65),
+               lambda: dsp.saturation(x,sr,drive_db=3.4,mode="tube",output_db=-1.),
+               lambda: dsp.stereo_width(x,1.4),
+               lambda: dsp.delay(x,sr,bpm=136,division="1/8D",mix=.07),
+               lambda: dsp.reverb(x,sr,mix=.21,partitioned=True,wet_only=True)):
+        expected = op()
+        with render_dsp.rendering():
+            actual = op()
+        np.testing.assert_array_equal(actual,expected)
+        assert actual.dtype == np.float32

@@ -1,6 +1,7 @@
 """Workspace themes, color palettes, typography, and stylesheets for SIB Studio.
 
 Built-in themes:
+  * "booth"       — Shadows in the Booth: red and blue lights, drifting smoke and vinyl
   * "glass"       — Frosted Glass Studio: translucent aurora panels, specular top highlights, luminous accents
   * "simplistic"  — Simplistic Minimal: flat matte charcoal, crisp hairlines, calm distraction-free contrast
   * "detailed"    — Detailed Console: brushed gunmetal hardware, beveled metallic keys, warm amber studio meters
@@ -11,9 +12,54 @@ import os as _os
 import sys as _sys
 
 # ------------------------------------------------------------------ theme catalog
-THEME_ORDER = ["glass", "simplistic", "detailed"]
+THEME_ORDER = ["booth", "glass", "simplistic", "detailed"]
 
 THEMES = {
+    "booth": {
+        "name": "Shadows in the Booth",
+        "subtitle": "Red & blue lights, drifting smoke and vinyl",
+        "LIME": "#83baff",
+        "INK": "#090b12",
+        "PRIMARY_TEXT": "#ffffff",
+        "RED": "#ff5261",
+        "BLUE": "#639eff",
+        "AMBER": "#ffcf91",
+        "TEAL": "#66d9e8",
+        "BG": "#07080b",
+        "PANEL": "#13151c",
+        "PANEL2": "#1d202a",
+        "POPUP": "#12151e",
+        "LINE": "#2c303c",
+        "LINE_HI": "#49536b",
+        "TEXT": "#f6f8ff",
+        "MUTED": "#b4bdd0",
+        "DIM": "#8992a7",
+        "GRID": "#262937",
+        "SCREEN": "#0a0d14",
+        "LANE_A": "#0f1119",
+        "LANE_B": "#141722",
+        "LANE_CUR": "#1a2946",
+        "GRID_BAR": "#37405a",
+        "GRID_BEAT": "#222939",
+        "LANE_LINE": "#2c3242",
+        "GLASS": "rgba(16, 19, 29, 172)",
+        "GLASS_HI": "rgba(57, 78, 117, 160)",
+        "GLASS_BORDER": "rgba(181, 201, 250, 42)",
+        "GLASS_EDGE": "rgba(202, 224, 255, 66)",
+        "SEL": "rgba(37, 109, 248, 70)",
+        "SEL_LINE": "rgba(82, 151, 255, 194)",
+        "CARD_BG": "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(22, 24, 35, 176), stop:1 rgba(11, 12, 18, 150))",
+        "BTN_BG": "rgba(33, 37, 49, 220)",
+        "BTN_HOVER": "rgba(48, 60, 86, 235)",
+        "BTN_PRESS": "#111522",
+        "PRI_BG": "qlineargradient(x1:0, y1:0, x2:1, y2:0.3, stop:0 #c91c39, stop:0.36 #921f3a, stop:0.62 #263b85, stop:1 #0a60d4)",
+        "PRI_HOVER": "qlineargradient(x1:0, y1:0, x2:1, y2:0.3, stop:0 #df2340, stop:0.45 #882453, stop:1 #1269db)",
+        "PRI_PRESS": "qlineargradient(x1:0, y1:0, x2:1, y2:0.3, stop:0 #95172e, stop:1 #0d46a2)",
+        "CARD_RAD": 13,
+        "BTN_RAD": 8,
+        "GLOW_STRENGTH": .68,
+        "SHADOW_COLOR": "#317aff",
+    },
     "glass": {
         "name": "Glass",
         "subtitle": "Frosted translucent panels, aurora backdrop & luminous glows",
@@ -148,7 +194,7 @@ THEMES = {
     },
 }
 
-DEFAULT_THEME = "glass"
+DEFAULT_THEME = "booth"
 _CURRENT_THEME = DEFAULT_THEME
 
 # Module-level colour tokens (kept live-updated when theme changes for every widget that reads `theme.X`)
@@ -218,6 +264,7 @@ def install_font_substitutes(platform: str | None = None):
 
 
 _UI = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "..", "..", "assets", "ui")).replace("\\", "/")
+BOOTH = _os.path.join(_os.path.dirname(_UI), "brand", "booth").replace("\\", "/")
 CHECK_IMG = f"{_UI}/check.png"
 DOT_IMG = f"{_UI}/dot.png"
 UP_IMG = f"{_UI}/arrow_up.png"
@@ -231,6 +278,10 @@ def current_theme() -> str:
 def theme_spec(name: str | None = None) -> dict:
     key = (name or _CURRENT_THEME or DEFAULT_THEME).lower()
     return THEMES.get(key, THEMES[DEFAULT_THEME])
+
+
+def primary_text():
+    return theme_spec().get("PRIMARY_TEXT", INK)
 
 
 def saved_theme() -> str:
@@ -287,6 +338,12 @@ def build_stylesheet(name: str | None = None) -> str:
         btn_top_border = "#6e6559"
         btn_bot_border = "#0e0d0b"
         stage_hl = f"border: 1px solid {t['LIME']}; background: rgba(244, 185, 66, 36);"
+    elif key == "booth":
+        cap_h = cap_v = "#deeaff"
+        card_top_border = t["GLASS_EDGE"]
+        btn_top_border = "rgba(212, 226, 255, 65)"
+        btn_bot_border = "rgba(174, 196, 235, 26)"
+        stage_hl = f"border: 1px solid {t['SEL_LINE']}; background: {t['SEL']};"
     elif key == "glass":
         cap_h = ("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #69ffe2, stop:0.5 #d7f7ff, stop:1 #7da6ff)")
         cap_v = ("qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #69ffe2, stop:0.5 #d7f7ff, stop:1 #7da6ff)")
@@ -359,8 +416,8 @@ QPushButton:focus, QToolButton:focus {{ border-color: {t['BLUE']}; }}
 QPushButton:checked, QToolButton:checked {{ background: {t['SEL']}; border-color: {t['SEL_LINE']}; color: white; }}
 QPushButton:disabled, QToolButton:disabled {{ color: {t['DIM']}; background: {t['PANEL']}; border-color: {t['LINE']}; }}
 
-QPushButton#primary, QToolButton#primary {{ color: {t['INK']}; font-weight: 700; background: {t['PRI_BG']};
-    border: 1px solid {t['LIME']}; }}
+QPushButton#primary, QToolButton#primary {{ color: {t.get('PRIMARY_TEXT', t['INK'])}; font-weight: 700; background: {t['PRI_BG']};
+    border: 1px solid {t['GLASS_EDGE'] if key == 'booth' else t['LIME']}; }}
 QPushButton#primary:hover, QToolButton#primary:hover {{ background: {t['PRI_HOVER']}; border-color: white; }}
 QPushButton#primary:pressed, QToolButton#primary:pressed {{ background: {t['PRI_PRESS']}; }}
 QPushButton#primary:focus, QToolButton#primary:focus {{ border-color: white; }}
@@ -447,8 +504,10 @@ QLabel#navGroup {{ color: {t['DIM']}; font-family: {LEGEND}; font-size: 7.5pt; f
 QLabel#pageTitle {{ font-size: 17pt; font-weight: 700; }}
 QLabel#pageSub {{ color: {t['MUTED']}; }}
 QLabel#pageIcon {{ background: {t['SCREEN']}; border: 1px solid {t['GLASS_EDGE']}; border-radius: {cr - 2}px; }}
-QFrame#welcome {{ background: {t['CARD_BG']}; border: 1px solid {t['GLASS_EDGE']}; border-radius: {cr + 4}px; }}
-QLabel#welcomeTitle {{ font-family: {LEGEND}; font-size: 25pt; font-weight: 700; }}
+QFrame#welcome {{ background: {t['POPUP'] if key == 'booth' else t['CARD_BG']}; border: 1px solid {t['GLASS_EDGE']}; border-radius: {cr + 4}px; }}
+QFrame#beatCover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0.25,
+    stop:0 #251016, stop:0.4 #0a0c12, stop:0.65 #0a0c12, stop:1 #0a1b38); }}
+QLabel#welcomeTitle {{ font-family: {LEGEND}; font-size: 21pt; font-weight: 700; }}
 QFrame#toast {{ background: {t['POPUP']}; border: 1px solid {t['GLASS_EDGE']}; border-left: 3px solid {t['LIME']}; border-radius: {br}px; }}
 QFrame#palette {{ background: {t['POPUP']}; border: 1px solid {t['GLASS_EDGE']}; border-radius: {cr}px; }}
 QFrame#palette QListWidget, QFrame#palette QLineEdit {{ background: {t['SCREEN']}; }}
@@ -520,7 +579,7 @@ QToolBar#sessionBar {{ padding: 3px 11px 3px; }}
 QFrame#sessionHeader {{ background: {t['CARD_BG']}; border: 1px solid {t['GLASS_BORDER']};
     border-top-color: {card_top_border}; border-radius: {cr}px; }}
 QFrame#headerRule {{ background: {t['LINE_HI']}; }}
-QLabel#studioBrand {{ font-family: {LEGEND}; font-size: 15pt; font-weight: 700; color: {t['LIME']}; }}
+QLabel#studioBrand {{ font-family: {LEGEND}; font-size: 15pt; font-weight: 700; color: {t['TEXT'] if key == 'booth' else t['LIME']}; }}
 QLabel#sessionName {{ font-size: 16pt; font-weight: 700; }}
 QLabel#sessionDetail, QLabel#boardDetail {{ font-family: {MONO}; color: {t['MUTED']}; font-size: 9pt; }}
 QLabel#boardTitle {{ font-size: 16pt; font-weight: 700; }}

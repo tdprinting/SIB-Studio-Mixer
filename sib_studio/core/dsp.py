@@ -91,6 +91,15 @@ def sosfilt(sos, x):
         y = render_dsp.filtered(x, sos)
         if y is not None:
             return y
+        if len(x) > _PRINT_FRAMES:
+            # SciPy promotes a full stereo track to the biquads' precision.
+            # Carry that precision in the filter state and one block only.
+            state = np.zeros((len(sos), 2, x.shape[1]), dtype=np.result_type(x, np.asarray(sos)))
+            out = np.empty_like(x)
+            for start in range(0, len(x), _PRINT_FRAMES):
+                block = slice(start, start+_PRINT_FRAMES)
+                out[block], state = signal.sosfilt(sos, x[block], axis=0, zi=state)
+            return out
     return signal.sosfilt(sos, x, axis=0).astype(np.float32)
 
 
@@ -485,6 +494,12 @@ def saturation(x, sr, drive_db=6.0, mode="tape", mix=0.4, tone=0.0, output_db=0.
         wet = _oversampled(shaper, x)
     if tone:
         wet = eq_bands(wet, sr, [dict(type="highshelf", freq=4000, gain=tone, q=0.7)])
+    if render_dsp.active.get() and len(x) > _PRINT_FRAMES:
+        gain = db_to_lin(output_db)
+        for i in range(0, len(x), _PRINT_FRAMES):
+            block = slice(i, i+_PRINT_FRAMES)
+            wet[block] = (x[block] * (1 - mix) + wet[block] * mix) * gain
+        return wet
     y = x * (1 - mix) + wet * mix
     return (y * db_to_lin(output_db)).astype(np.float32)
 
@@ -587,9 +602,19 @@ def reverb(x, sr, decay_s=1.2, predelay_ms=25.0, damping=0.5, size=0.7, width=1.
         target_db = -np.minimum(18.0 * duck, over * (0.75 * duck))
         gr_db = smooth_gain_db(target_db, sr / CTRL_BLOCK, 0.012, 0.220)
         wet = wet * db_to_lin(expand_ctrl(gr_db, len(x), CTRL_BLOCK))[:, None]
-    if wet_only:
-        return (wet * mix).astype(np.float32)
-    return (x * (1 - mix * 0.5) + wet * mix).astype(np.float32)
+    return _mix_return(x, wet, mix, 0. if wet_only else 1 - mix * 0.5)
+
+
+def _mix_return(x, wet, level, direct):
+    """Reuse the private wet buffer on multi-minute prints."""
+    if render_dsp.active.get() and len(x) > _PRINT_FRAMES and wet.dtype == np.float32:
+        for i in range(0, len(x), _PRINT_FRAMES):
+            block = slice(i, i+_PRINT_FRAMES)
+            wet[block] = x[block]*direct + wet[block]*level if direct else wet[block]*level
+        return wet
+    if not direct:
+        return (wet * level).astype(np.float32)
+    return (x * direct + wet * level).astype(np.float32)
 
 
 def note_to_seconds(bpm: float, division: str) -> float:
@@ -623,8 +648,10 @@ def delay(x, sr, time_ms=None, bpm=None, division="1/4", feedback=0.3, mix=0.15,
                 wet[off:, ch] += seg.mean(axis=1) * g
         else:
             wet[off:] += seg * g
+        del seg
         g *= feedback
         tap = lowpass(tap, sr, high_cut * 0.9) if k < 4 else tap
+    del tap
     duck = float(np.clip(duck, 0.0, 1.0))
     if duck > 0.0 and n > 0:
         det = np.max(np.abs(x), axis=1)
@@ -633,9 +660,7 @@ def delay(x, sr, time_ms=None, bpm=None, division="1/4", feedback=0.3, mix=0.15,
         target_db = -np.minimum(18.0 * duck, over * (0.75 * duck))
         gr_db = smooth_gain_db(target_db, sr / CTRL_BLOCK, 0.010, 0.180)
         wet = wet * db_to_lin(expand_ctrl(gr_db, n, CTRL_BLOCK))[:, None]
-    if wet_only:
-        return (wet * mix).astype(np.float32)
-    return (x + wet * mix).astype(np.float32)
+    return _mix_return(x, wet, mix, 0. if wet_only else 1.)
 
 
 def _fractional_delay(x1d, delay_samples):
@@ -686,6 +711,14 @@ def stereo_width(x, width=1.0):
     x = as2d(x)
     if x.shape[1] == 1:
         return x
+    if render_dsp.active.get() and len(x) > _PRINT_FRAMES:
+        out = np.empty((len(x), 2), dtype=np.float32)
+        for start in range(0, len(x), _PRINT_FRAMES):
+            block = slice(start, start+_PRINT_FRAMES)
+            left, right = x[block, 0], x[block, 1]
+            mid, side = (left+right)/2, (left-right)/2*width
+            out[block, 0], out[block, 1] = mid+side, mid-side
+        return out
     m = (x[:, 0] + x[:, 1]) / 2
     s = (x[:, 0] - x[:, 1]) / 2 * width
     return np.stack([m + s, m - s], axis=1).astype(np.float32)
@@ -903,15 +936,22 @@ def tremolo(x, sr, rate_hz=4.0, depth=0.8, shape="sine", autopan=False, bpm=None
 
 def transient_shaper(x, sr, attack_db=4.0, sustain_db=0.0, speed=1.0):
     x = as2d(x)
-    lv = np.max(np.abs(x), axis=1)
-    nb = int(np.ceil(len(lv) / CTRL_BLOCK))
-    pad = nb * CTRL_BLOCK - len(lv)
-    blk = lin_to_db(np.pad(lv, (0, pad)).reshape(nb, CTRL_BLOCK).max(axis=1))
+    printing = render_dsp.active.get() and len(x) > _PRINT_FRAMES
+    if printing:
+        blk = np.concatenate([block_level_db(_detector(x[i:i+_PRINT_FRAMES]))
+                              for i in range(0, len(x), _PRINT_FRAMES)])
+    else:
+        blk = block_level_db(_detector(x))
     r = sr / CTRL_BLOCK
     f = smooth_gain_db(blk, r, 0.001 / speed, 0.03 / speed)
     s = smooth_gain_db(blk, r, 0.03 / speed, 0.25 / speed)
     diff = np.clip(f - s, 0, 24) / 24.0           # 0..1 how "transient" this moment is
     gain = diff * attack_db + (1 - diff) * sustain_db * np.clip((blk + 60) / 60, 0, 1)
+    if printing:
+        out = np.empty_like(x)
+        for block, values in _control_chunks(gain, len(x)):
+            out[block] = x[block] * db_to_lin(values)[:, None]
+        return out
     return (x * db_to_lin(expand_ctrl(gain, len(x)))[:, None]).astype(np.float32)
 
 
@@ -944,6 +984,11 @@ def soft_clipper(x, sr, drive_db=3.0, ceiling_db=-0.5, mix=1.0):
     wet = render_dsp.shaped(x, "clip", d, c)
     if wet is None:
         wet = _oversampled(clip, x, 4)
+    if render_dsp.active.get() and len(x) > _PRINT_FRAMES:
+        for start in range(0, len(x), _PRINT_FRAMES):
+            block = slice(start, start+_PRINT_FRAMES)
+            wet[block] = x[block]*(1 - mix) + np.clip(wet[block], -c, c)*mix
+        return wet
     wet = np.clip(wet, -c, c)
     return (x * (1 - mix) + wet * mix).astype(np.float32)
 

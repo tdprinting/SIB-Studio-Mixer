@@ -1,7 +1,8 @@
 const prefix='sib-studio-'+self.registration.scope+'-'
 const cacheName=prefix+'__BUILD__'
 const at=name=>new URL(name,self.registration.scope).href
-const shell=['./','index.html','studio.css','app.js','write.js','words.js','CMUDICT_LICENSE.txt','WORD_FREQ_LICENSE.txt','audio.js','ui.js','editor.js','storage.js','app.webmanifest','icon.png','catalog.json','files.json','runtime/fflate.js','worker.js','notices.txt','Session-credits.txt','Cabinet-credits.txt']
+const shell=['./','index.html','studio.css','app.js','write.js','words.js','CMUDICT_LICENSE.txt','WORD_FREQ_LICENSE.txt','audio.js','ui.js','editor.js','notes.js','storage.js','app.webmanifest','icon.png','catalog.json','files.json','runtime/fflate.js','worker.js','notices.txt','Session-credits.txt','Cabinet-credits.txt']
+shell.push('booth.webp','mic.webp','vinyl.webp','mark.webp','mist.webp','haze.webp','cd.png','tape.png')
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const cache=await caches.open(cacheName)
  await cache.addAll(shell.map(name=>new Request(at(name),{cache:'reload'})))

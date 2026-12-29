@@ -15,9 +15,9 @@ KEYS = {
     "live:felt": "Felt piano", "live:grand": "Grand piano", "live:stage73": "Stage 73",
     "live:strings": "Strings", "live:pizz": "Pizzicato strings",
 }
-_HANDS = frozenset(KEYS) | {"live:fmkeys", "live:organ", "live:piano", "live:clavi",
-                            "live:harp", "live:vibes", "live:cello", "live:glass",
-                            "synth:piano", "synth:epiano", "synth:pad", "synth:choir"}
+CHORD_PLAYERS = frozenset(KEYS) | {"live:fmkeys", "live:organ", "live:piano", "live:clavi",
+                                   "live:harp", "live:vibes", "live:cello", "live:glass",
+                                   "synth:piano", "synth:epiano", "synth:pad", "synth:choir"}
 _KEY_NAMES = {label.lower(): sid for sid, label in KEYS.items()}
 _KEY_NAMES.update({"rhodes": "live:stage73", "piano": "live:grand", "bowed strings": "live:strings",
                    "stage73": "live:stage73", "pizzicato": "live:pizz"})
@@ -106,7 +106,7 @@ def change(plan, bars):
 def key_choices(plan):
     """One fader for both keyboard sounds. A guitar grip stays with its guitarist."""
     if (not available(plan) or "chords" in plan["design"].get("omit_parts", ())
-            or "chords" in plan.get("edited_parts", ()) or plan["sounds"]["chords"] not in _HANDS):
+            or "chords" in plan.get("edited_parts", ()) or plan["sounds"]["chords"] not in CHORD_PLAYERS):
         return ()
     from . import session
     acoustic = plan.get("palette") == "acoustic"

@@ -8,7 +8,7 @@ import re
 import numpy as np
 import soundfile as sf
 from scipy import signal
-from . import rap, resampled_chords, sends, shimmer, tape_chops, texture
+from . import granular, rap, resampled_chords, sends, shimmer, tape_chops, texture
 
 NAMES = {"off":"No extra effect", "tape":"Tape drift", "dub":"Dub echo",
          "rotate":"Rotary speaker", "reverse":"Reverse pickup",
@@ -16,15 +16,27 @@ NAMES = {"off":"No extra effect", "tape":"Tape drift", "dub":"Dub echo",
          "slap":"Slapback", "tremolo":"Amp tremolo",
          "dusk":"Dark ducked echo", "twin":"Warm amp double", "cab":"Room amp",
          "slices":"Tape chops", "shimmer":"Shimmer reverb",
-         "halfspeed":"Half-speed chords", "backwards":"Reverse chords"}
+         "halfspeed":"Half-speed chords", "backwards":"Reverse chords",
+         "granular":"Granular chords"}
 
 # Lead effects leave the accompaniment dry. Chord effects leave the lead dry.
 PART = {"tape":"chords", "dub":"melody", "rotate":"chords",
         "reverse":"melody", "gate":"chords", "octave":"melody",
         "slap":"melody", "tremolo":"chords",
          "dusk":"melody", "twin":"chords", "cab":"melody",
-         "slices":"chords", "shimmer":"chords", "halfspeed":"chords", "backwards":"chords"}
-CHORD_WINDOWS = ("slices", "shimmer", *resampled_chords.MODES)
+         "slices":"chords", "shimmer":"chords", "halfspeed":"chords", "backwards":"chords",
+         "granular":"chords"}
+CHORD_WINDOWS = ("slices", "shimmer", "granular", *resampled_chords.MODES)
+AMOUNTS = {100: "As produced", 75: "75%", 50: "50%", 25: "25%"}
+PLACEMENTS = {"all": "Whole song", "hooks": "Hooks only", "outside": "Leave verses dry",
+              "verses": "Verses only", "bridge": "Bridge only", "bookends": "Intro and outro"}
+_SECTIONS = {"hooks": ("Hook",), "verses": ("Verse",), "bridge": ("Bridge",),
+             "bookends": ("Intro", "Outro")}
+_TARGET = re.compile(
+    r"\b(?P<source>instrument effects?|effects?|granular(?: freeze| texture| wash)?"
+    rf"(?: {resampled_chords.SOURCE})?(?: chords?)?|shimmer(?: reverb)?|tape chops?|"
+    r"(?:reverse|half[ -]speed) chords?) (?:only )?(?P<place>(?:on|in|during|for) (?:the )?"
+    r"(?P<section>hooks?|chorus(?:es)?|verses?|bridge|intro and (?:the )?outro))\b(?: only)?", re.I)
 # Keep the original fallback order for styles without a dedicated pool.
 _DEFAULT_POOL = tuple(name for name in PART if name not in ("dusk", "twin", "cab", *CHORD_WINDOWS))
 POOLS = {
@@ -43,6 +55,9 @@ def assign(idea, roles):
     """Keep the requested sample source on the part the effect actually prints."""
     if not roles or tape_chops.requested(idea):
         return tape_chops.assign(idea, roles)
+    _, grains = granular.request(idea)
+    if grains:
+        return tape_chops.chord_player(grains, roles)
     _, player, _ = resampled_chords.request(idea)
     if player and not shimmer.requested(idea):
         return tape_chops.chord_player(player, roles)
@@ -56,7 +71,7 @@ def allowed(plan, mode):
     send = sends.route(plan, PART[mode])
     if send.dry:
         return False
-    if mode in ("dub", "dusk", "slap"):
+    if mode in ("dub", "dusk", "slap", "granular"):
         return send.echo
     if mode in ("reverse", "backwards"):
         return send.reverse
@@ -70,6 +85,32 @@ def allowed(plan, mode):
 def effective(plan):
     mode = (plan.get("effect") or {}).get("mode", "off")
     return mode if allowed(plan, mode) else "off"
+
+
+def placements(plan):
+    """Offer only changes audible in this form, plus a previously saved choice."""
+    from . import engine
+    form = {s[0] for s in engine.sections(plan)}
+    options = {"all", (plan.get("effect") or {}).get("placement", "all")}
+    if len(form) > 1:
+        options.update(key for key, roles in _SECTIONS.items() if form.intersection(roles) and form.difference(roles))
+        if "Verse" in form:
+            options.add("outside")
+    return {k:v for k,v in PLACEMENTS.items() if k in options}
+
+
+def _placement(text):
+    """A section instruction belongs to its effect, not the whole chord player."""
+    match = _TARGET.search(text)
+    if match and not re.search(r"\b(?:no|without|skip|avoid|remove) (?:the |any )?$", text[:match.start()]):
+        return {"h": "hooks", "c": "hooks", "v": "verses", "b": "bridge", "i": "bookends"}[match["section"][0]]
+    if re.search(r"\b(?:keep|leave) (?:the )?verses? dry\b", text):
+        return "outside"
+
+
+def player_text(text):
+    """'Granular chords only in hooks' should leave the drums, bass and lead in the hook."""
+    return _TARGET.sub(r"\g<source> \g<place>", text)
 
 
 def choose(plan, avoid=(), *, sketch=False):
@@ -100,6 +141,7 @@ def choose(plan, avoid=(), *, sketch=False):
     if auto:
         options = (*options, "slices")
     octave = shimmer.requested(text)
+    grains, _ = granular.request(text)
     layer, _, omit = resampled_chords.request(text)
     if "backwards" in omit:
         options = tuple(name for name in options if name != "reverse")
@@ -110,6 +152,8 @@ def choose(plan, avoid=(), *, sketch=False):
             and "chords" not in (plan.get("design") or {}).get("omit_parts", ())):
         if octave is None:
             options = (*options, "shimmer")
+        if grains is None and (route in ("night", "haze") or plan.get("direction") in ("night", "haze")):
+            options = (*options, "granular")
         options += tuple(name for name in resampled_chords.MODES if name not in omit)
     if re.search(r"\b(?:no|without|skip|avoid) (?:any |the )?(?:extra )?(?:instrument )?effects?\b", text, re.I):
         options = ("off",)
@@ -117,6 +161,8 @@ def choose(plan, avoid=(), *, sketch=False):
         options = tuple(name for name in options if PART.get(name) != "chords") or ("off",)
     elif asked:
         options = ("slices",)
+    elif grains:
+        options = ("granular",)
     elif octave:
         options = ("shimmer",)
     elif layer:
@@ -132,14 +178,93 @@ def choose(plan, avoid=(), *, sketch=False):
     rng = random.Random(plan["seed"] ^ 0xF137)
     mode = rng.choice(pool)
     depth = .42 if rap.steady(plan) and mode not in ("dusk","twin","cab",*CHORD_WINDOWS) else 1.
-    return dict(mode=mode, phase=rng.randrange(8), depth=round(depth*rng.uniform(.77,1.18),3),
-                period=rng.choice([2,3,4,6]), version=1)
+    fx = dict(mode=mode, phase=rng.randrange(8), depth=round(depth*rng.uniform(.77,1.18),3),
+              period=rng.choice([2,3,4,6]), version=1)
+    if mode != "off" and (placement := _placement(text)):
+        fx["placement"] = placement
+    return fx
 
 
 def change(plan, mode):
     if mode not in NAMES or not plan.get("effect"):
         raise ValueError("Unknown instrument effect for this take")
     return dict(plan,effect=dict(plan["effect"],mode=mode))
+
+
+def set_print(plan, *, amount=None, placement=None):
+    """Trim the chosen print without changing its modulation, performance or send routing."""
+    fx = dict(plan.get("effect") or {})
+    if not fx:
+        raise ValueError("Choose a take with instrument effects.")
+    for key, value, options, default in (("amount", amount, AMOUNTS, 100),
+                                         ("placement", placement, PLACEMENTS, "all")):
+        if value is None:
+            continue
+        if value not in options:
+            raise ValueError("Choose an effect amount or section.")
+        if value == default:
+            fx.pop(key, None)
+        else:
+            fx[key] = value
+    return dict(plan, effect=fx)
+
+
+def spans(fx, sections):
+    """Song-relative sixteenths. Merge adjacent sections so the effect stays continuous."""
+    placement = fx.get("placement", "all")
+    regions, cursor = [], 0
+    for role, bars, *_ in sections:
+        end = cursor+16*bars
+        if (placement == "all" or role in _SECTIONS.get(placement, ())
+                or placement == "hooks" and role in ("Loop", "Loop A", "Loop B")
+                or placement == "outside" and role != "Verse"):
+            if regions and regions[-1][1] == cursor:
+                regions[-1] = (regions[-1][0], end)
+            else:
+                regions.append((cursor, end))
+        cursor = end
+    return regions
+
+
+def _place(dry, out, sr, plan, fx):
+    """Fade only the difference signal inside selected sections. Preserve dry samples exactly."""
+    from . import engine
+    level = fx.get("amount", 100)*.01
+    if fx.get("placement", "all") == "all":
+        if level != 1.:
+            for i in range(0, len(out), 65536):
+                ref = dry[i:i+65536]
+                out[i:i+len(ref)] = ref+(out[i:i+len(ref)]-ref)*level
+        return out
+    clock = plan.get("_audition", {})
+    regions = clock.get("effect_spans")
+    if regions is None:
+        regions = spans(fx, engine.sections(plan))
+    step = 15.*sr/plan["bpm"]
+    origin = round(clock.get("start", 0)*step)
+    fade = max(2, round(.038*sr))
+    cursor = 0
+    for start, end in regions:
+        a, b = round(start*step)-origin, round(end*step)-origin
+        lo, hi = max(0, a), min(len(out), b)
+        if hi <= lo:
+            continue
+        out[cursor:lo] = dry[cursor:lo]
+        for i in range(lo, hi, 65536):
+            j = min(i+65536, hi)
+            if i >= a+fade and j <= b-fade and level == 1.:
+                continue
+            delta = out[i:j]-dry[i:j]
+            delta *= level
+            if i < a+fade or j > b-fade:
+                pos = np.arange(i, j)
+                edge = np.minimum(pos-a, b-1-pos)
+                gain = np.sin(np.minimum(edge,fade)*(.5*np.pi/fade))**2
+                delta *= gain.astype("f")[:,None]
+            out[i:j] = dry[i:j]+delta
+        cursor = hi
+    out[cursor:] = dry[cursor:]
+    return out
 
 
 def _drift(a,sr,depth,phase,origin=0):
@@ -357,10 +482,19 @@ def process(a,sr,plan,part, *, score=None):
     mode=effective(plan)
     if PART.get(mode)!=part or (plan.get("treatment") and not texture.active(plan)):
         return a
+    out = _print(a, sr, plan, mode, fx, score)
+    if out is not a and ("amount" in fx or "placement" in fx):
+        return _place(a, out, sr, plan, fx)
+    return out
+
+
+def _print(a, sr, plan, mode, fx, score):
     if mode == "slices":
         return tape_chops.process(a, sr, plan, fx, score)
     if mode == "shimmer":
         return shimmer.process(a, sr, plan, fx, score)
+    if mode == "granular":
+        return granular.process(a, sr, plan, fx, score)
     if mode in resampled_chords.MODES:
         return resampled_chords.process(a, sr, plan, fx, score)
     step=15*sr/plan["bpm"]

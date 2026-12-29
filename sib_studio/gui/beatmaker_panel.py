@@ -6,8 +6,8 @@ import random
 import time
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, Signal, QRectF, QPointF
-from PySide6.QtGui import QPainter, QColor, QPen, QFont, QStandardItemModel
+from PySide6.QtCore import Qt, QTimer, Signal, QRectF, QPointF, QRegularExpression
+from PySide6.QtGui import QPainter, QColor, QPen, QFont, QStandardItemModel, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QLabel, QLineEdit,
     QPushButton, QComboBox, QSpinBox, QCheckBox, QFileDialog, QMessageBox, QMenu,
@@ -27,36 +27,9 @@ try:
 except Exception:  # pragma: no cover
     sd = None
 
-IDEAS = [
-    "late-night rap instrumental with Tape Keys, nylon guitar and a deep 808",
-    "psychedelic trap with Prism Pluck, Drift Pad and a sung refrain",
-    "dark trap instrumental with a beat switch, glass, Tape Keys and 808",
-    "hazy trap instrumental with chopped chords, glass, Tape Keys and a deep 808",
-    "after hours R&B beat, Stage 73, clean guitar and strings",
-    "country ballad with fiddle, fingerpicked steel-string guitar and a sung refrain",
-    "back porch country instrumental with acoustic guitar, harmonica and upright bass",
-    "country rock backing beat with twang guitar, piano and electric bass",
-    "modern country radio instrumental with clean guitar and pedal steel",
-    "country rap beat with banjo, steel-string guitar, deep sliding 808 and triplet hats",
-    "honky-tonk country shuffle with fiddle, steel-string guitar, piano and upright bass",
-    "country ballad instrumental with pedal steel, fingerpicked acoustic guitar and piano",
-    "country song with a singer, fiddle, acoustic guitar and pedal steel",
-    "dark trap with bells and hard 808s",
-    "emotional melodic piano trap, rainy night",
-    "rage hypertrap supersaw banger at 148 bpm",
-    "uk drill with sliding 808s and strings",
-    "fast detroit piano beat at 190 bpm",
-    "dreamy pluggnb cloud beat with rhodes",
-    "chill lo-fi with rhodes and vinyl",
-    "west coast g-funk whine, lowrider vibes",
-    "90s boom bap with jazzy piano",
-    "romantic r&b slow jam with guitar",
-    "latin trap reggaeton dembow with nylon guitar",
-    "happy afrobeats with marimba",
-    "aggressive phonk cowbell",
-    "epic cinematic trap with choir",
-    "bouncy jersey club pluck",
-]
+from ..core.beatgen import workstation
+
+IDEAS = workstation.IDEAS
 
 
 def _card(title=None):
@@ -769,9 +742,27 @@ class BeatMakerPanel(QScrollArea):
         self.flow_combo.setToolTip("For original trap, melodic trap, boom bap and West Coast beats. Auto varies the groove across takes. Classic keeps the earlier phrasing.")
         ag.addWidget(QLabel("Rap flow"), 3, 2)
         ag.addWidget(self.flow_combo, 3, 3)
+        self.direction_combo = QComboBox()
+        self.direction_combo.addItem("From idea", None)
+        for key, direction in E.production.DIRECTIONS.items():
+            self.direction_combo.addItem(direction.name, key)
+        self.direction_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.direction_combo.setAccessibleName("Production direction")
+        self.direction_combo.setToolTip("Choose an arrangement and production style, or let the idea guide it.")
+        self.seed_box = QLineEdit()
+        self.seed_box.setPlaceholderText("Auto")
+        self.seed_box.setClearButtonEnabled(True)
+        self.seed_box.setValidator(QRegularExpressionValidator(QRegularExpression("[0-9]{0,9}"), self.seed_box))
+        self.seed_box.setAccessibleName("Beat seed")
+        self.seed_box.setToolTip("Repeat a phone or desktop session with the same settings. "
+                                 "A number ignores ratings and history. Clear for new ideas.")
+        ag.addWidget(QLabel("Direction"), 5, 0)
+        ag.addWidget(self.direction_combo, 5, 1)
+        ag.addWidget(QLabel("Seed"), 5, 2)
+        ag.addWidget(self.seed_box, 5, 3)
         ag.setColumnStretch(1, 1)
         ag.setColumnStretch(3, 1)
-        self._producer_cells = [ag.itemAtPosition(i, j).widget() for i in range(5) for j in range(4)]
+        self._producer_cells = [ag.itemAtPosition(i, j).widget() for i in range(6) for j in range(4)]
         cl.addWidget(self.adv_box)
         lay.addWidget(c)
 
@@ -964,6 +955,7 @@ class BeatMakerPanel(QScrollArea):
             "hook_dynamics": "Introduce the hook early, vary the replies and bring the theme back at the close. Rap verses quote the hook in short gaps. Country verses get their own chord movement.",
             "hook_harmony": "Counter joins a held note on the last instrumental hook. Uses thirds or sixths, or one open fourth or fifth over suspended chords. Keeps earlier hooks, replies and solos intact. Leave room for a vocal hook pauses the harmony.",
             "hook_comp": "Keep the first two bars as the hook returns. Vary later guitar pinches, upstrokes, string entrances or keyboard answers while keeping the chords.",
+            "key_answers": "Let an upper chord tone echo the hook between lines. Keep the bass steady and use fewer keys under a vocal.",
             "open_hook": "Keep the opening cue and short answers so you can sing or rap. Turn off to hear the full guide melody again.",
             "studio_depth": "Double acoustic guitars and shape fiddle, harmonica and pedal steel phrases. Rap and trap use timed echoes, wider hooks and a more defined 808.",
             "verse_lead": "Carry the tune through country verses with sung or instrumental phrases and space for fills. Turn off for a backing beat.",
@@ -1128,6 +1120,17 @@ class BeatMakerPanel(QScrollArea):
         self.new_solo.triggered.connect(lambda: self.vary_solo())
         self.restore_solo = self.guitar_menu.addAction("Restore first solo")
         self.restore_solo.triggered.connect(lambda: self.vary_solo(restore=True))
+        self.print_menus, self.print_actions = {}, {}
+        for key, caption, choices in (("amount", "Effect amount", E.motion.AMOUNTS),
+                                      ("placement", "Apply effect to", E.motion.PLACEMENTS)):
+            menu = self.print_menus[key] = self.effect_menu.addMenu(caption)
+            self.print_actions[key] = {}
+            for value, text in choices.items():
+                option = menu.addAction(text)
+                option.setCheckable(True)
+                option.triggered.connect(lambda _=False,k=key,v=value: self.set_effect_print(k, v))
+                self.print_actions[key][value] = option
+        self.effect_menu.addSeparator()
         self.effect_actions = {}
         for key, label in E.motion.NAMES.items():
             option = self.effect_menu.addAction(label)
@@ -1456,8 +1459,7 @@ class BeatMakerPanel(QScrollArea):
                                              ("Final return", self.final_drop_combo))):
             combo.setAccessibleName(label + " · Break length")
             combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-            for beats, text in ((0., "Play through"), (.5, "Half-beat pause"), (1., "1-beat pause"),
-                                (1.5, "1½-beat pause"), (2., "2-beat pause")):
+            for beats, text in workstation.BREAKS.items():
                 combo.addItem(text, beats)
             tr_cfg_row.addWidget(QLabel(label), i, 0)
             tr_cfg_row.addWidget(combo, i, 1)
@@ -1681,14 +1683,12 @@ class BeatMakerPanel(QScrollArea):
         self._replacing_idea = False
 
     def _fill_preset(self, spec):
-        settings = ((self.style, "style", None), (self.mood, "mood", None),
-                    (self.prog_combo, "progression", "auto"), (self.rhythm_combo, "chord_rhythm", "auto"),
-                    (self.flow_combo, "flow", "auto"), (self.bpm, "bpm", 0),
-                    (self.energy_slider, "energy", 100), (self.swing_slider, "swing", -1),
-                    (self.drive_slider, "drive", -1), (self.glide_slider, "glide", -1),
-                    (self.humanize_slider, "humanize", 20))
+        controls = dict(style=self.style, mood=self.mood, progression=self.prog_combo, chord_rhythm=self.rhythm_combo,
+                        flow=self.flow_combo, bpm=self.bpm, energy=self.energy_slider, swing=self.swing_slider,
+                        drive=self.drive_slider, glide=self.glide_slider, humanize=self.humanize_slider)
         inherited = []
-        for control, key, default in settings:
+        for key, control in controls.items():
+            default = workstation.PRESET_DEFAULTS[key]
             value = spec.get(key, default)
             if isinstance(control, QComboBox):
                 control.setCurrentIndex(max(0, control.findData(value)))
@@ -1715,6 +1715,9 @@ class BeatMakerPanel(QScrollArea):
     def showEvent(self, e):
         super().showEvent(e)
         self._fit_dock()
+        if self.stage and hasattr(self.win, "beat_cover"):
+            self.win.beat_cover.dismissed = False
+            self.win.beat_cover.refresh()
         if self.stage and self.preview_btn.isChecked():
             self._toggle_stage(True)
         if not getattr(self, "_warmed", False):
@@ -2014,6 +2017,8 @@ class BeatMakerPanel(QScrollArea):
 
     def _busy(self, on, text="", sweep=False, *, live=False):
         self._busy_now = on
+        if self.stage and hasattr(self.win, "beat_cover"):
+            self.win.beat_cover.refresh()
         self.go.setEnabled(not on)
         self.compare_btn.setEnabled(not on)
         self.input_card.setEnabled(not on)
@@ -2052,6 +2057,8 @@ class BeatMakerPanel(QScrollArea):
 
     def _progress(self, text, frac):
         self.prog.setFormat(text)
+        if self.stage and hasattr(self.win, "beat_cover") and self.win.beat_cover.isVisible():
+            self.win.beat_cover.progress(text, frac)
         glass.animate_value(self.prog, int(100 * max(0, min(1, frac))), 260)
 
     def _err(self, msg):
@@ -2134,6 +2141,7 @@ class BeatMakerPanel(QScrollArea):
         sw_val = self.swing_slider.value()
         dr_val = self.drive_slider.value()
         gl_val = self.glide_slider.value()
+        seed = int(self.seed_box.text() or "-1")
         return dict(
             idea=self.idea.text(),
             palette=self.sound_mode.currentData(),
@@ -2146,7 +2154,9 @@ class BeatMakerPanel(QScrollArea):
             length=self.length.currentData(),
             reference=ref,
             use_ref_tempo=self.use_tempo.isChecked(),
-            brain=self.brain,
+            direction=self.direction_combo.currentData(),
+            brain=self.brain if seed < 0 else None,
+            **({"seed": seed} if seed >= 0 else {}),
             vocal_pocket=self.pocket.isChecked(),
             progression=self.prog_combo.currentData(),
             chord_rhythm=self.rhythm_combo.currentData(),
@@ -2183,9 +2193,12 @@ class BeatMakerPanel(QScrollArea):
 
     def surprise(self):
         self._preset_controls = ()
+        self.preset_picker.setCurrentIndex(0)
         self.kit.setCurrentIndex(0)
         self.idea.setText(random.choice(IDEAS))
-        for combo in (self.style, self.mood, self.prog_combo, self.rhythm_combo, self.key, self.flow_combo):
+        self.seed_box.clear()
+        for combo in (self.style, self.mood, self.prog_combo, self.rhythm_combo, self.key, self.flow_combo,
+                      self.direction_combo):
             combo.setCurrentIndex(0)
         self.bpm.setValue(0)
         for slider in (self.swing_slider, self.drive_slider, self.glide_slider):
@@ -2200,6 +2213,8 @@ class BeatMakerPanel(QScrollArea):
         self.win.timeline.setVisible(not visible)
         self.win.arrangement_header.setVisible(not visible)
         self.stage.setVisible(visible)
+        if hasattr(self.win, "beat_cover"):
+            self.win.beat_cover.refresh()
         self.take_row.setVisible(bool(self.takes) and not visible)
         self.pos_lbl.setVisible(not visible)
         self.title.setVisible(not visible)
@@ -2212,6 +2227,8 @@ class BeatMakerPanel(QScrollArea):
     def hideEvent(self, event):
         if self.stage is not None:
             self._toggle_stage(False)
+            if hasattr(self.win, "beat_cover"):
+                self.win.beat_cover.hide()
         elif self._playing:
             self.stop()
         super().hideEvent(event)
@@ -2413,6 +2430,15 @@ class BeatMakerPanel(QScrollArea):
         self._run_partial_update("Changing instrument effect…", None,
                                  lambda p: E.motion.change(p,mode), [])
 
+    def set_effect_print(self, key, value):
+        if not self.plan or not self.plan.get("effect"):
+            return
+        self._sync_sends(self.plan)
+        if self._busy_now or self.print_actions[key][value].isChecked():
+            return
+        self._run_partial_update("Mixing instrument effect…", None,
+                                 lambda p: E.motion.set_print(p, **{key:value}), [])
+
     def _sync_sends(self, plan):
         settings = E.sends.controls(plan)
         for name, action in self.room_actions.items():
@@ -2423,9 +2449,18 @@ class BeatMakerPanel(QScrollArea):
             for part, action in actions.items():
                 action.setChecked(part in settings.get(name, ()))
             actions["counter"].setText("Vocals" if E.voices.active(plan) else E.PART_LABEL["counter"])
+        fx = plan.get("effect") or {}
+        mode = fx.get("mode", "off")
         for key, action in self.effect_actions.items():
             action.setEnabled(E.motion.allowed(plan, key))
-        mode = (plan.get("effect") or {}).get("mode", "off")
+            action.setChecked(key == mode)
+        where = E.motion.placements(plan) if fx else {}
+        for key, default in (("amount", 100), ("placement", "all")):
+            self.print_menus[key].setEnabled(E.motion.effective(plan) != "off" and
+                                             (key == "amount" or len(where) > 1))
+            for choice, item in self.print_actions[key].items():
+                item.setChecked(choice == fx.get(key, default))
+                item.setVisible(key == "amount" or choice in where)
         label = E.motion.NAMES.get(mode, "Off")
         if mode != E.motion.effective(plan):
             label += " (bypassed)"
@@ -2556,7 +2591,7 @@ class BeatMakerPanel(QScrollArea):
                                   "Turn on Studio depth and Studio texture to hear these sounds.")
             self.low_808.setChecked(bool(E.sub_bass.low(plan)))
             self.low_808.setEnabled(plan.get("density") != "original" and "bass" not in plan.get("edited_parts", ()))
-            shape = patch in ("round", "punch")
+            shape = E.sub_bass.can_shape(plan)
             self.sub_harmonics.setEnabled(shape)
             self.sub_harmonics.setChecked(E.sub_bass.harmonics(plan))
             self.sub_harmonics.setToolTip(
@@ -2722,6 +2757,11 @@ class BeatMakerPanel(QScrollArea):
     def generate(self):
         self._generate()
 
+    def _fill_blank_idea(self):
+        if not self.idea.text().strip() and self.style.currentData() is None and not self.ref:
+            seed = int(self.seed_box.text() or "-1")
+            self.idea.setText(random.Random(seed if seed >= 0 else None).choice(IDEAS))
+
     def compare_takes(self):
         if self._busy_now or not self.auto_pick.isChecked():
             return
@@ -2732,8 +2772,7 @@ class BeatMakerPanel(QScrollArea):
             return
         from .beat_comparison import BeatComparison
         self.stop(reset_pos=False)
-        if not self.idea.text().strip() and self.style.currentData() is None and not self.ref:
-            self.idea.setText(random.choice(IDEAS))
+        self._fill_blank_idea()
         opts = self._options()
         samples = self.ref[1] if self.ref and (opts["reference"] or {}).get("kit") else None
         dialog = BeatComparison(self, opts, self._muted_parts(), samples)
@@ -2746,8 +2785,8 @@ class BeatMakerPanel(QScrollArea):
     def _generate(self, sketch=None, *, selection=None):
         if self._busy_now:
             return
-        if sketch is None and not self.idea.text().strip() and self.style.currentData() is None and not self.ref:
-            self.idea.setText(random.choice(IDEAS))
+        if sketch is None:
+            self._fill_blank_idea()
         opts = self._options()
         if sketch is not None:
             opts["sketch"] = sketch
@@ -2771,9 +2810,11 @@ class BeatMakerPanel(QScrollArea):
             if selection:
                 choices, index = selection
             else:
-                choices = producer.shortlist(**opts) if auto else []
-                index = 0 if choices else -1
-            plan = choices[index] if choices else E.make_plan(**opts)
+                choices = workstation.compose(auto, **opts)
+                index = 0 if auto else -1
+            plan = choices[index]
+            if index < 0:
+                choices = []
             if mixer["muted"] or mixer["solo"]:
                 # Start the three variations at the audition settings. Later
                 # edits belong to the individual take, just like its faders.
@@ -2866,6 +2907,8 @@ class BeatMakerPanel(QScrollArea):
             return
         self._sync_mixer(plan)
         self.title.setText(plan['title'])
+        session = f"Session seed: {plan['session_seed']} · " if "session_seed" in plan else ""
+        self.title.setToolTip(f"{session}Take seed: {plan['seed']}")
         self.restore_sounds.setEnabled("_original_sounds" in plan)
         clip = plan.get("instrument_clip") or {}
         self.clip_action.setVisible(bool(clip))
@@ -3001,6 +3044,13 @@ class BeatMakerPanel(QScrollArea):
         run_task(job, self._after_part, self._err, lambda t, f: self._progress(t, f))
 
     def reroll(self, part):
+        if not self.plan or self._busy_now:
+            return
+        if workstation.has_written_part(self.plan, part):
+            name = E.PART_LABEL[part].lower()
+            if QMessageBox.question(self, "Replace edits?", f"Replace your {name} edits with a new performance?",
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
         deps = [part]
         if part in ("drums", "chords"):
             deps.append("bass")
@@ -3017,8 +3067,17 @@ class BeatMakerPanel(QScrollArea):
             part, lambda pl: E.shift_part_octave(pl, part, delta), [part],
         )
 
+    def _can_replace_chord(self, bar_idx):
+        if not self.plan or self._busy_now:
+            return False
+        if "chords" not in self.plan.get("edited_parts", ()):
+            return True
+        return QMessageBox.question(
+            self, "Replace edits?", f"Replace the chords you wrote in bar {bar_idx + 1}?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
     def _step_chord(self, bar_idx: int, delta: int):
-        if not self.plan:
+        if not self._can_replace_chord(bar_idx):
             return
         cur_deg = self.plan["progression"][bar_idx % len(self.plan["progression"])]
         self._run_partial_update(
@@ -3028,6 +3087,8 @@ class BeatMakerPanel(QScrollArea):
         )
 
     def _set_chord_quality(self, bar_idx: int, quality: str):
+        if not self._can_replace_chord(bar_idx):
+            return
         self._run_partial_update(
             f"Updating Bar {bar_idx + 1} voicing…", "chords",
             lambda pl: E.update_chord_bar(pl, bar_idx, quality=quality),
@@ -3081,7 +3142,7 @@ class BeatMakerPanel(QScrollArea):
 
         def _upd(pl):
             if changed:
-                pl = producer.fit_lengths(pl, custom_secs) or dict(pl, custom_sections=custom_secs)
+                pl = workstation.arrange(pl, custom_secs)
             return dict(pl, transitions=trans)
 
         self._run_partial_update("Re-arranging song sections & transitions…", None, _upd, list(E.PARTS))

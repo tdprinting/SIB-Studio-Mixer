@@ -70,20 +70,9 @@ def engine_bundle():
 
 def catalog():
     sys.path.insert(0, str(ROOT))
-    from sib_studio.core.beatgen import engine as E, theory, rhythm, voices, session, ambience, production, synth_palette
-    from sib_studio import __version__
-    info = dict(version=__version__, presets=E.BEAT_PRESETS,
-                styles={k:v["name"] for k,v in E.D.STYLES.items()},
-                sounds={"live:"+k:v[0] for k,v in session.INSTRUMENTS.items()},
-                kits={"kit:"+k:v.name for k,v in session.KITS.items()},
-                scales=list(theory.SCALES), forms={k:v[0] for k,v in E.SONG_FORMS.items()},
-                flows=E.song_flow.CHOICES, fills=rhythm.FILL_MODES, bass=rhythm.BASS_MODES,
-                density=E.balance.DENSITY, ambience=ambience.SCENES,
-                ambienceLevels=ambience.LEVELS, vocals=voices.MODES,
-                credit=voices.CREDIT, moods=list(theory.MOODS),
-                directions={k:v.name for k,v in production.DIRECTIONS.items()},
-                progressions=theory.NAMED_PROGRESSIONS, qualities=theory.QUALITY_LABELS,
-                synths=list(synth_palette.PATCHES))
+    from sib_studio.core.beatgen import workstation
+    from sib_studio import __version__, CREATORS, DEDICATION
+    info = dict(workstation.catalog(), version=__version__, creators=CREATORS, dedication=DEDICATION)
     (OUT/"catalog.json").write_text(json.dumps(info,ensure_ascii=False),encoding="utf8")
 
 
@@ -109,8 +98,10 @@ def main():
             z.write(DATA/name, "sib_studio/data/"+name)
         z.write(MOBILE/"notebook.py", "notebook.py")
     for f in MOBILE.iterdir():
-        if f.is_file() and f.suffix in (".html",".js",".css",".webmanifest",".png",".svg",".txt"):
+        if f.is_file() and f.suffix in (".html",".js",".css",".webmanifest",".png",".webp",".svg",".txt"):
             shutil.copyfile(f,OUT/f.name)
+    for name in ("cd.png", "tape.png", "haze.webp"):
+        shutil.copyfile(ROOT/"assets/brand/booth"/name, OUT/name)
     for f in ("Session-credits.txt","Cabinet-credits.txt","CMUDICT_LICENSE.txt","WORD_FREQ_LICENSE.txt"):
         shutil.copyfile(DATA/f,OUT/f)
     (OUT/".nojekyll").touch()

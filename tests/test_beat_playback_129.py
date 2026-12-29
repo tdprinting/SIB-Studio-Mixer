@@ -195,6 +195,50 @@ def test_new_idea_releases_only_the_settings_the_preset_supplied(panel):
     assert view.length.currentData() == "loop8" and view.plan is before
 
 
+def test_session_seed_can_repeat_the_same_selection_as_a_phone(panel):
+    from mobile import studio
+    from sib_studio.core.beatgen import workstation
+    view, _, _ = panel
+    view.idea.clear()
+    view.seed_box.setText("0")
+    view._fill_blank_idea()
+    assert view.idea.text() == studio.compose({"options": {"seed": 0}})[0]["idea"]
+    view.idea.setText("Trap instrumental with a deep sliding 808")
+    view.direction_combo.setCurrentIndex(view.direction_combo.findData("haze"))
+    opts = view._options()
+    assert opts["seed"] == 0 and opts["brain"] is None and opts["direction"] == "haze"
+    desktop = workstation.compose(True, **opts)
+    phone = studio.compose({"options": opts, "takes": True})
+    for a,b in zip(desktop, phone, strict=True):
+        assert a["session_seed"] == b["session_seed"] == 0
+        assert a["seed"] == b["seed"] and a["effect"] == b["effect"]
+        assert E.arrange(a) == E.arrange(b)
+    view.surprise()
+    assert "seed" not in view._options() and view._options()["brain"] is view.brain
+    assert view.direction_combo.currentData() is None
+
+
+def test_written_chords_and_notes_are_safe_when_declining_replacement(panel, monkeypatch):
+    view, _, ui = panel
+    view.plan = E.apply_note_edits(view.plan, {k:view.plan[k] for k in ("chords", "melody")})
+    asked, jobs = [], []
+    def decline(*args):
+        asked.append(args)
+        return ui.QMessageBox.No
+    monkeypatch.setattr(ui.QMessageBox, "question", decline)
+    monkeypatch.setattr(view, "_run_partial_update", lambda *args: jobs.append(args))
+    view._step_chord(5, -1)
+    view._set_chord_quality(5, "sus4")
+    view.reroll("melody")
+    assert len(asked) == 3 and not jobs
+    assert all(q[-1] == ui.QMessageBox.No for q in asked)
+    assert all("bar 6" in q[2] for q in asked[:2])
+    monkeypatch.setattr(ui.QMessageBox, "question", lambda *_: ui.QMessageBox.Yes)
+    view._set_chord_quality(5, "sus4")
+    view.reroll("melody")
+    assert [row[1] for row in jobs] == ["chords", "melody"]
+
+
 def test_country_writers_in_the_chords_picker_generate_editable_charts(panel):
     view, _, _ = panel
     view.idea.setText("Texas shuffle with fiddle")
@@ -272,6 +316,30 @@ def test_reverb_menu_follows_the_singer_and_restores_a_bypassed_effect(panel, mo
     view._sync_sends(E.make_plan("country instrumental", seed=4334))
     assert view.send_masks["dry"]["counter"].text() == E.PART_LABEL["counter"]
     assert not any(a.isChecked() for items in view.send_masks.values() for a in items.values())
+
+
+def test_effect_controls_keep_the_print_when_rerouting_and_changing_modes(panel,monkeypatch):
+    view, _, _ = panel
+    view.plan = E.make_plan("full hazy trap beat with granular piano only in hooks",seed=194)
+    view._sync_sends(view.plan)
+    def apply(label, changed, update, parts):
+        assert changed is None and not parts
+        view.plan = update(view.plan)
+        view._sync_sends(view.plan)
+    monkeypatch.setattr(view,"_run_partial_update",apply)
+    assert view.print_actions["placement"]["hooks"].isChecked()
+    assert view.print_actions["amount"][100].isChecked()
+    view.print_actions["amount"][50].trigger()
+    view.print_actions["placement"]["outside"].trigger()
+    view.effect_actions["off"].trigger()
+    assert not view.print_menus["amount"].isEnabled()
+    view.effect_actions["slices"].trigger()
+    assert view.print_menus["placement"].isEnabled()
+    assert view.print_actions["placement"]["outside"].isChecked()
+    assert view.print_actions["amount"][50].isChecked()
+    assert view.plan["effect"]["amount"] == 50
+    view._sync_sends(E.make_plan("after hours",length="loop",seed=7))
+    assert not view.print_menus["placement"].isEnabled()
 
 
 def test_fit_kick_menu_uses_the_new_take_without_a_drum_reroll(panel, monkeypatch):

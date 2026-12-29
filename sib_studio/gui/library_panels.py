@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushB
                                QSpinBox, QFileDialog, QMessageBox, QToolButton, QAbstractItemView, QFrame,
                                QSplitter, QPlainTextEdit, QDoubleSpinBox)
 
-from . import theme
+from . import glass, theme
 from .workers import run_task
 from ..core import beats
 from ..core.paths import open_path
@@ -221,6 +221,7 @@ class BeatPanel(QWidget):
         lay.addLayout(fr2)
 
         self.list = BeatList(self)
+        self.list.setIconSize(QSize(32, 32))
         self.list.currentRowChanged.connect(self._show_current)
         self.list.itemDoubleClicked.connect(lambda *_: self._use(True))
         self.list.files_dropped.connect(self.add_paths)
@@ -310,6 +311,7 @@ class BeatPanel(QWidget):
                                  + (f"  ·  {m['producer']}" if m.get("producer") else "")
                                  + (f"   {FIT_LABEL[fit]}" if fit else ""))
             it.setData(Qt.UserRole, m)
+            it.setIcon(glass.media_icon("vinyl"))
             it.setToolTip("Drag onto the timeline, or double-click to use it in the song")
             it.setSizeHint(QSize(0, 44))
             self.list.addItem(it)
@@ -515,6 +517,7 @@ class ProjectManager(QDialog):
         fr.addWidget(self.sort)
         ll.addLayout(fr)
         self.list = QListWidget()
+        self.list.setIconSize(QSize(42, 30))
         self.list.currentRowChanged.connect(self._select)
         self.list.itemDoubleClicked.connect(lambda *_: self._open())
         ll.addWidget(self.list, 1)
@@ -653,6 +656,7 @@ class ProjectManager(QDialog):
             it = QListWidgetItem(f"{s.get('title') or s['name']}" + (f"  —  {s['artist']}" if s.get("artist") else "")
                                  + f"\n    {P.status_line(s)}\n    edited {P.fmt_when(s.get('modified'))}")
             it.setSizeHint(QSize(0, 62))
+            it.setIcon(glass.media_icon("tape"))
             it.setToolTip(s["path"])
             self.list.addItem(it)
         self.list.blockSignals(False)
@@ -697,6 +701,7 @@ class ProjectManager(QDialog):
             kind = "BEAT" if t["kind"] == "beat" else (t.get("role") or "vocal")
             txt = f"{t['name']}   ·  {kind}  ·  {t['clips']} clip(s)" + (f"  ·  {t['fx']} FX" if t["fx"] else "")
             it = QListWidgetItem(txt + ("  (muted)" if t.get("mute") else ""))
+            it.setIcon(glass.media_icon("vinyl" if t["kind"] == "beat" else "cd"))
             it.setForeground(QColor(t.get("color") or theme.TEXT) if t["clips"] else QColor(theme.MUTED))
             self.tracks.addItem(it)
         self.lyrics.setPlainText(s.get("lyrics_preview") or "(no lyrics written yet)")

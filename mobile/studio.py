@@ -1,7 +1,8 @@
 """Worker entry points. The same SIB score, players, arrangement, FX and MIDI run locally."""
 import json
 import io
-import os
+import random
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from functools import lru_cache
@@ -9,12 +10,15 @@ from zipfile import ZipFile
 
 import numpy as np
 import soundfile as sf
-from js import loadPack, report
 from sib_studio.core.beatgen import (engine as E, session, producer, mixing, compare,
-    instrument, sketching, tapping, humming, voices, refrain)
+    instrument, sketching, tapping, humming, voices, refrain, workstation, brain)
 
-with open("samples.json") as stream:
-    groups = json.load(stream)
+TMP = Path("/tmp")
+PRINT_RATES = (44100, 32000, 24000, 22050, 16000)
+# Include the release of the last note. A stem archive retains the individual
+# player buses until the shared headroom trim has been measured.
+MIX_FRAMES = 8_400_000
+STEM_FRAMES = 5_650_000
 
 
 @lru_cache(maxsize=5)
@@ -26,11 +30,41 @@ def _read(file):
     return _pack(groups[file]).read(file)
 
 
-session._sample_bytes = _read
+if sys.platform == "emscripten":
+    from js import loadPack, report, archiveChunk
+    with open("samples.json") as stream:
+        groups = json.load(stream)
+    session._sample_bytes = _read
+else:
+    # The native test runner uses the installed banks, without a browser or network.
+    def report(text, fraction):
+        pass
 
 
 def progress(text, fraction):
     report(text, float(fraction))
+
+
+class _Transfer(io.RawIOBase):
+    """Non-seekable ZIP output. Keep the growing archive outside the Python heap."""
+    def writable(self):
+        return True
+
+    def write(self, buf):
+        archiveChunk(buf)
+        return len(buf)
+
+
+def _archive_output():
+    if sys.platform == "emscripten":
+        return io.BufferedWriter(_Transfer(), buffer_size=1024*1024)
+    return (TMP/"stems.zip").open("wb")
+
+
+def export_rates(p):
+    duration = sum(s[1] for s in E.sections(p))*16*(15./p["bpm"])+2.5
+    return {kind:[rate for rate in PRINT_RATES if int(duration*rate) <= limit]
+            for kind,limit in (("mix",MIX_FRAMES), ("stems",STEM_FRAMES))}
 
 
 def check(plan):
@@ -45,31 +79,39 @@ def check(plan):
     sections=E.sections(plan)
     if not sections or any(n < 1 or n > 128 for _,n,*_ in sections) or sum(s[1] for s in sections)>256:
         raise ValueError("Choose a song up to 256 bars.")
-    for k,sound in plan["sounds"].items():
+    for sound in plan["sounds"].values():
         if not isinstance(sound,str):
             raise ValueError("Missing sound selection.")
-        if sound.startswith(("vst:","sf:","sf2:")) or sound=="kit:ref":
-            plan["sounds"][k]=("kit:"+plan["style"] if k=="drums" else
-                                E.S.portable_sound(sound,k))
     return plan
 
 
-def compose(req):
+def portable(plan):
+    """Audition a computer-only plugin with a local player, preserving the saved choice."""
+    sounds = {k:E.S.portable_sound(v,k) if v != "kit:ref" else "kit:sib" for k,v in plan["sounds"].items()}
+    if sounds == plan["sounds"]:
+        return plan
+    return dict(plan, sounds=sounds)
+
+
+def compose(req, memory=None):
     options = {k:v for k,v in req["options"].items() if k in (
         "idea","style","mood","bpm","root","scale","length","seed","swing","humanize",
         "glide","energy","bass_drive","chord_rhythm","palette","direction","density","environment",
         "flow","progression","sounds","vocal_pocket","beat_vocals") and v is not None}
     options.setdefault("beat_vocals",False)
     options.setdefault("environment","off")
+    options.setdefault("flow","auto")
+    # A requested seed should be repeatable on a different device, even after ratings.
+    options["brain"] = memory if "seed" not in options else None
     pads=req.get("pads",[])
     if req.get("source") or pads:
         progress("Listening to the phrase",.03)
         tempo=options.get("bpm")
         mode=req.get("source")
         if mode:
-            y=np.fromfile("/tmp/phrase",dtype="<f4")
+            y=np.fromfile(TMP/"phrase",dtype="<f4")
             rate=req["rate"]
-            os.remove("/tmp/phrase")
+            (TMP/"phrase").unlink()
         if mode in ("replay","sample"):
             options["sketch"]=instrument.build(instrument.analyze(y,rate),bpm=tempo,
                        keep=mode=="sample",played=pads,clean=True)
@@ -78,22 +120,41 @@ def compose(req):
             hits=tapping.detect(y,rate) if mode=="beatbox" else pads
             options["sketch"]=sketching.snap(int(tempo or sketching.tempo(hits or notes)),notes,hits)
         options["bpm"]=options["sketch"].bpm
-    progress("Writing the arrangement",.06)
-    plans=producer.shortlist(**options) if req.get("takes") else [E.make_plan(**options)]
+        if not options.get("idea","").strip() and not options.get("style"):
+            options["style"] = "melodic_trap"
+    elif not options.get("idea","").strip() and not options.get("style"):
+        options["idea"] = random.Random(options.get("seed")).choice(workstation.IDEAS)
+    progress("Auto Producer · comparing 12 drafts" if req.get("takes") else "Writing the arrangement",.06)
+    plans=workstation.compose(req.get("takes",False), **options)
     return [edit(p,req.get("edit",{})) for p in plans]
 
 
-def edit(p,ops):
+def edit(p,ops,memory=None):
     if ops.get("reroll") in E.PARTS:
-        p=E.reroll(p,ops["reroll"])
+        if workstation.has_written_part(p,ops["reroll"]) and ops.get("replaceWritten") is not True:
+            raise ValueError("Confirm before replacing your own performance.")
+        p=E.reroll(p,ops["reroll"],memory)
     if ops.get("form"):
         p=producer.expand(p,ops["form"])
+    if ops.get("recast") in ("session","acoustic"):
+        p=producer.change_instruments(p,ops["recast"])
     if ops.get("sounds"):
+        if any(k not in E.PARTS or not isinstance(v,str) for k,v in ops["sounds"].items()):
+            raise ValueError("Choose a Beat Maker player.")
         p=dict(p,sounds=dict(p["sounds"],**ops["sounds"]))
+    if ops.get("octave"):
+        key,step=ops["octave"]
+        if step in (-1,1):
+            p=E.shift_part_octave(p,key,step)
+    p=workstation.apply_settings(p,ops.get("settings"))
+    if ops.get("masks"):
+        p=E.sends.change(p,**ops["masks"])
+    if ops.get("follow"):
+        p=E.follow_melody(p)
     scene=ops.get("scene")
     level=ops.get("sceneLevel")
-    if scene in E.ambience.SCENES or level in E.ambience.LEVELS:
-        p=E.ambience.change(p,scene=scene,level=level)
+    if scene in E.ambience.SCENES or level in E.ambience.LEVELS or ops.get("shuffleScene"):
+        p=E.ambience.change(p,scene=scene,level=level,shuffle=bool(ops.get("shuffleScene")))
     if ops.get("voice") and ops["voice"]!=(p.get("vocal_hook") or {}).get("mode","off"):
         p=voices.change(p,ops["voice"])
     for k,v in ops.get("layers",{}).items():
@@ -102,11 +163,13 @@ def edit(p,ops):
     for k in ("bass","fills"):
         if ops.get(k) and ops[k]!=(p.get("rhythm") or {}).get(k):
             p=E.set_rhythm(p,k,ops[k])
-    for k,v in ops.get("gains",{}).items():
-        if k in (*E.PARTS,"fx"):
-            p.setdefault("gains",{})[k]=max(0,min(float(v),1.5))
-    if "muted" in ops:
-        p["mixer"]=dict(muted=ops["muted"],solo=[])
+    if ops.get("gains"):
+        levels={k:max(0,min(float(v),1.5)) for k,v in ops["gains"].items() if k in (*E.PARTS,"fx")}
+        p=dict(p,gains={**p.get("gains",{}),**levels})
+    if "muted" in ops or "solos" in ops:
+        current=p.get("mixer") or {}
+        p=dict(p,mixer=dict(muted=sorted(set(ops.get("muted",current.get("muted",()))) & {*E.PARTS,"fx"}),
+                            solo=sorted(set(ops.get("solos",current.get("solo",()))) & set(E.PARTS))))
     if "beatVocals" in ops and voices.vocal_parts(p):
         p=dict(p,mixer=voices.vocal_mixer(p,ops["beatVocals"]))
     if "texture" in ops and p.get("treatment"):
@@ -114,28 +177,67 @@ def edit(p,ops):
     if "studio" in ops and E.production_mix.supported(p):
         p=E.production_mix.change(p,ops["studio"])
     if ops.get("grid"):
-        p=E.apply_drum_grid_bars(p,ops["grid"])
+        p=E.apply_drum_grid_bars(p,ops["grid"],hooks_only=ops.get("hooksOnly"))
     if ops.get("solo"):
-        p=E.vary_solo(p)
+        p=E.vary_solo(p,restore=ops["solo"]=="restore")
     if ops.get("sections"):
-        p=dict(p,custom_sections=ops["sections"])
+        p=workstation.arrange(p,ops["sections"])
     if ops.get("notes"):
         p=E.apply_note_edits(p,ops["notes"])
     if ops.get("chord"):
+        if "chords" in p.get("edited_parts",()) and ops.get("replaceWritten") is not True:
+            raise ValueError("Confirm before replacing your written chord.")
         p=E.update_chord_bar(p,*ops["chord"])
     return check(p)
 
 
 def data_for(p):
-    return dict(plan=E.serializable_plan(p), vocalParts=sorted(voices.vocal_parts(p)), passages=list(compare.passages(p)),
+    pattern=E.pattern_for_editing(p)
+    local=portable(p)
+    passages=compare.passages(p)
+    return dict(plan=E.serializable_plan(p), vocalParts=sorted(voices.vocal_parts(p)), passages=list(passages),
+                passageBars={key:start//16 for key,(start,_) in passages.items()},
+                exportRates=export_rates(p),
                 markers=E.section_markers(p), parts=E.serialize_sections(p),
                 layers={k:refrain.LAYERS[k] for k in refrain.available(p)},
-                studio=E.production_mix.supported(p), solo=bool(E.solo_part(p)),
-                grid=E.serializable_plan(E.pattern_for_editing(p)).get("drum_grid_bars",[]))
+                studio=E.production_mix.supported(p) and E.balance.active(p), solo=bool(E.solo_part(p)),
+                controls=workstation.settings(p,include_inactive=True), canFollow=E.can_follow_melody(p),
+                written=[part for part in E.PARTS if workstation.has_written_part(p,part)],
+                canHook=E.can_edit_hooks(p), chords=E.song_chords(p), effect=E.motion.effective(p),
+                substitutions={k:v for k,v in local["sounds"].items() if v!=p["sounds"][k]},
+                notes={k:pattern[k] for k in ("melody","chords","counter","bass")},
+                grid=pattern.get("drum_grid_bars",[]))
 
 
-def render(p,part,sr,stems=False):
+def write_audio(file, audio, sr, p, subtype="PCM_16"):
+    if audio is None or not len(audio) or not np.isfinite(audio).all():
+        raise ValueError("The mix failed the audio check. Try another sound.")
+    with sf.SoundFile(TMP/file,"w",samplerate=sr,channels=2 if audio.ndim==2 else 1,subtype=subtype) as dest:
+        if p and voices.used(p):
+            dest.comment=voices.CREDIT
+        dest.write(audio)
+
+
+def matched(plans, passage):
+    local=[portable(p) for p in plans]
+    common=compare.shared(local)
+    if not common:
+        raise ValueError("These takes have no common four-bar section. Play a single take instead.")
+    passage=passage if passage in common else common[0]
+    rate=24000
+    clips=compare.render(local,passage,rate,progress=lambda text,f:progress(text,.1+.86*f))
+    for mode in compare.MONITORS:
+        for i,clip in enumerate(compare.monitor(clips,rate,mode)):
+            write_audio(f"{mode}-{i}.wav",clip if mode=="stereo" else clip[:,0],rate,plans[i])
+    return dict(sr=rate, matched=list(compare.MONITORS), shared=common, part=passage)
+
+
+def render(p,part,sr=24000,stems=False,recording=False,master=False):
+    original=p
+    p=portable(p)
     sps=15/p["bpm"]
+    if sr not in PRINT_RATES:
+        raise ValueError("Choose a supported WAV sample rate.")
     if part and part!="full" and compare.passages(p):
         choices=compare.passages(p)
         region=choices.get(part,choices.get("Hook",next(iter(choices.values()))))
@@ -145,53 +247,121 @@ def render(p,part,sr,stems=False):
         units=E.process_stems(segment,raw,ev,sr,sps,False,progress=progress)
         del raw
         fx=mixing.transition_track(segment,[region[1]],sps,max(map(len,units.values())),sr)
-        master=dict(segment,loop_bars=4,custom_sections=None,
-                    _audition=dict(segment["_audition"],role=region[1][0]))
+        preview=dict(segment,loop_bars=4,custom_sections=None,
+                     _audition=dict(segment["_audition"],role=region[1][0]))
         progress("Balancing the hook",.94)
-        audio=E.master_from_processed(master,units,fx,sr,sps)[:round(sr*64*sps)]
+        audio=E.master_from_processed(preview,units,fx,sr,sps)[:round(sr*64*sps)]
     else:
         duration=sum(s[1] for s in E.sections(p))*16*sps
-        if duration*sr>4000000:
-            sr=16000
-        if duration*sr>5500000:
-            raise ValueError("Choose a shorter arrangement for this phone, or export the beat plan for desktop.")
-        # Leave the score intact, but skip synthesis and effects for silent singers.
-        silent=voices.vocal_parts(p) & E.mix_mutes(p)
-        frames=int((duration+2.5)*sr)
-        zeros=np.broadcast_to(np.zeros((1,2),np.float32),(frames,2))
-        units=E.render_units(p,sr,progress,reuse={k:zeros for k in silent})
-        fx=mixing.transition_track(p,E.sections(p),sps,max(map(len,units.values())),sr)
-        progress("Mastering the song",.94)
-        audio=E.master_from_processed(p,units,fx,sr,sps)
+        rates=export_rates(p)["stems" if stems else "mix"]
+        if not rates:
+            raise ValueError("This mix is too long for the phone. Send the editable beat to desktop for a full render.")
+        if sr not in rates:
+            if master or recording or stems:
+                raise ValueError(f"Choose {rates[0]} Hz or lower, or send the editable beat to desktop.")
+            sr=rates[0]
         if stems:
+            silent=E.mix_mutes(p)
+            frames=int((duration+2.5)*sr)
+            zeros=np.broadcast_to(np.zeros((1,2),np.float32),(frames,2))
+            units=E.render_units(p,sr,progress,reuse={k:zeros for k in silent})
+            fx=mixing.transition_track(p,E.sections(p),sps,max(map(len,units.values())),sr)
+            progress("Mastering the song",.94)
+            audio=E.master_from_processed(p,units,fx,sr,sps)
             progress("Packing aligned stems",.97)
-            with TemporaryDirectory() as tmp, ZipFile("/tmp/stems.zip","w") as pack:
-                E.export_stems_pack(p,None,audio,sr,tmp,processed=(units,fx))
+            with TemporaryDirectory() as tmp, _archive_output() as dest, ZipFile(dest,"w") as pack:
+                def move(path):
+                    f=Path(path)
+                    pack.write(f,f.relative_to(tmp).as_posix())
+                    f.unlink()
+
+                E.export_stems_pack(p,None,audio,sr,tmp,processed=(units,fx),consume=True,after_audio=move)
+                if p is not original:
+                    # Keep the saved session portable in both directions. The audio
+                    # describes the phone's players; desktop must reopen its own.
+                    E.save_plan_json(original,next(Path(tmp).glob("*.sibbeat.json")))
+                    E.write_midi(original,next(Path(tmp).glob("*.mid")))
+                    with (Path(tmp)/"Stem notes.txt").open("a",encoding="utf8") as notes:
+                        notes.write("\nMobile playback substitutes (original choices saved in the beat plan):\n")
+                        for key,sound in original["sounds"].items():
+                            if p["sounds"][key]!=sound:
+                                notes.write(f"{key}: {sound} → {p['sounds'][key]}\n")
                 for f in Path(tmp).rglob("*"):
                     if f.is_file():
-                        pack.write(f,f.relative_to(tmp).as_posix())
-                        f.unlink()
+                        move(f)
             return sr
-    if not np.isfinite(audio).all():
-        raise ValueError("The mix failed the audio check. Try another sound.")
-    with sf.SoundFile("/tmp/output.wav","w",samplerate=sr,channels=2,subtype="PCM_16") as dest:
-        if voices.used(p):
-            dest.comment=voices.CREDIT
-        dest.write(audio)
+        audio=E.render_mix(p,sr,progress,recording=recording)
+    write_audio("output.wav",audio,sr,p,"PCM_24" if recording or master else "PCM_16")
     return sr
 
 
-def run(payload):
-    req=json.loads(payload)
+def handle(req):
     action=req["action"]
+    if action=="audition":
+        sid=req["sound"]
+        choices=workstation.catalog()
+        if sid not in choices["sounds"] and sid not in choices["kits"]:
+            raise ValueError("Choose an instrument or kit to audition.")
+        write_audio("output.wav",E.S.audition_sound(sid,24000,req.get("root",0)),24000,None)
+        return {}
+    memory=brain.BeatBrain(str(TMP/"brain.json"))
+    # The caller owns persistence. The worker's temporary store can outlive a reset.
+    memory.data = brain._empty()
+    if (req.get("memory") or {}).get("version")==brain.VERSION:
+        memory.data.update(req["memory"])
     if action=="compose":
-        plans=compose(req)
+        plans=compose(req,memory)
+    elif action=="compare":
+        if len(req["plans"]) != 3:
+            raise ValueError("Choose the three Auto Producer takes.")
+        plans=[check(E.deserialize_plan(item)) for item in req["plans"]]
     else:
-        plans=[edit(check(E.deserialize_plan(req["plan"])),req.get("edit",{}))]
+        plans=[edit(check(E.deserialize_plan(req["plan"])),req.get("edit",{}),memory)]
+    p=plans[0]
     if action=="midi":
-        E.write_midi(plans[0],"/tmp/song.mid")
-        return "{}"
-    result=dict(takes=[data_for(p) for p in plans])
-    if action!="inspect":
-        result["sr"]=render(plans[0],req.get("part","full"),req.get("sr",24000),action=="stems")
+        E.write_midi(p,TMP/"song.mid")
+        return {}
+    if action=="chart":
+        chart=E.chord_chart(p)
+        if not chart:
+            raise ValueError("This piano roll has no automatic chord chart.")
+        return dict(chart=chart+"\n")
+    if action=="rate":
+        memory.rate(p,req["liked"])
+        return dict(memory=memory.data)
+    if action=="listen":
+        local=portable(p)
+        if "grid" in req:
+            source=E.pattern_for_editing(local)
+            audio=E.audition_step(local,req["grid"],req["bar"],req["voice"],req["step"],24000,
+                                  performed=source["drum_events"],prefix=source.get("_drum_prefix"))
+        else:
+            audio=E.audition_notes(local,req["track"],req["notes"],24000,
+                                   start=req.get("start",0.),length=req.get("length"))
+        if audio is None:
+            raise ValueError("Choose a note or an active drum step.")
+        write_audio("output.wav",audio,24000,p)
+        return {}
+    if action in ("stems","recording","master"):
+        rates=export_rates(p)["stems" if action=="stems" else "mix"]
+        sr=req.get("sr",rates[0] if rates else 24000)
+        return dict(sr=render(p,"full",sr,stems=action=="stems",recording=action=="recording",master=action=="master"))
+    result=dict(takes=[data_for(take) for take in plans])
+    part=req.get("part","full")
+    if action=="compare" or (len(plans)>1 and part!="full" and compare.shared(plans)):
+        result.update(matched(plans,part))
+    elif action!="inspect":
+        passages=compare.passages(p)
+        if part!="full" and part not in passages:
+            part="Hook" if "Hook" in passages else next(iter(passages),"full")
+        result["part"]=part
+        result["sr"]=render(p,part,req.get("sr",24000))
+    if action=="compose":
+        memory.remember_song(p)
+        result["memory"]=memory.data
+    return result
+
+
+def run(payload):
+    result=handle(json.loads(payload))
     return json.dumps(result,default=lambda o:o.item() if isinstance(o,np.generic) else list(o),allow_nan=False)

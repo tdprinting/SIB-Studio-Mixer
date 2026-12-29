@@ -47,7 +47,10 @@ def _ms_pocket_eq(a, sr, mid_bands, side_bands=()):
         mid = _eq(mid, sr, *mid_bands)
     if side_bands:
         side = _eq(side, sr, *side_bands)
-    return np.concatenate([mid + side, mid - side], axis=1).astype(np.float32)
+    out = np.empty((len(a), 2), np.float32)
+    np.add(mid, side, out=out[:, :1])
+    np.subtract(mid, side, out=out[:, 1:])
+    return out
 
 
 # ---------------------------------------------------------------- parts
@@ -166,6 +169,7 @@ def drums_bus(d, sr, plan, hits=()):
         if v in strokes:
             g = production_mix.strike_gain(plan, v, a, sr, strokes[v], g)
         bus += a * g
+        del a
     if send.level:
         decay = {"close": .47, "hall": 1.25}.get(send.room, .8)
         bus += dsp.reverb(room_send, sr, decay_s=decay, predelay_ms=8, size=0.4, mix=1.0, wet_only=True,
@@ -713,24 +717,27 @@ def _song_sweeps(x, sr, plan, sections, sps):
             x[start:b] *= np.linspace(1., 0., b-start, dtype=np.float32)[:, None]**1.5
 
 
-def apply_section_sweeps(x, sr, plan, sections, sps):
-    """Apply Intro/Bridge/Outro filter sweeps and optional Bridge tape-stop transition."""
+def apply_section_sweeps(x, sr, plan, sections, sps, *, inplace=False):
+    """Apply filter sweeps and tape-stop. Only disposable print buffers may be modified."""
     depth = studio_depth.active(plan)
     rests = list(studio_depth.hook_rests(plan, sections)) if depth else ()
     loop = plan.get("length", "loop") in ("loop", "loop8")
     if (depth and plan["design"].get("smooth_sweeps") == 1
             and (not loop or plan.get("_audition", {}).get("sweep_bars"))):
-        x = x.copy()
+        if not inplace:
+            x = x.copy()
         _song_sweeps(x, sr, plan, sections, sps)
         if rests:
             studio_depth.close_tails(x, sr, rests, sps*sr)
         return x
     if loop:
         if rests:
-            x = x.copy()
+            if not inplace:
+                x = x.copy()
             studio_depth.close_tails(x, sr, rests, sps*sr)
         return x
-    x = x.copy()
+    if not inplace:
+        x = x.copy()
     trans = plan.get("transitions") or {}
     intro_sweep = trans.get("intro_sweep", True)
     bridge_stop = bool(trans.get("bridge_tape_stop", False))

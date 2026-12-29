@@ -369,27 +369,22 @@ class WelcomeCard(QFrame):
         super().__init__(parent)
         self.win = win
         self.setObjectName("welcome")
-        self.setFixedWidth(500)
+        self.setFixedWidth(572)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(26, 22, 26, 22)
-        lay.setSpacing(26)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(22)
         left = QVBoxLayout()
         left.setSpacing(8)
-        left.addWidget(SessionWave())
         t = QLabel("Start a session")
         t.setObjectName("welcomeTitle")
-        s = QLabel("Make a beat or record over your own.")
-        s.setObjectName("muted")
-        s.setWordWrap(True)
         left.addWidget(t)
-        left.addWidget(s)
-        left.addSpacing(6)
+        left.addSpacing(2)
 
         self._action_btns = []
 
         def big(text, icon, slot, primary=False):
             b = QPushButton("  " + text)
-            b.setIcon(glass.glyph_icon(icon, theme.INK if primary else theme.TEXT, 16))
+            b.setIcon(glass.glyph_icon(icon, theme.primary_text() if primary else theme.TEXT, 16))
             b.setMinimumHeight(36)
             b.setCursor(Qt.PointingHandCursor)
             if primary:
@@ -401,13 +396,17 @@ class WelcomeCard(QFrame):
         big("Make a beat", "spark", lambda: (self.dismiss(), win._show_tab(win.beatmaker)), True)
         big("Record vocals", "mic", lambda: (self.dismiss(), win.stagebar.set_stage("record"), win._show_tab(win.auto)))
         big("Import a beat…", "beats", win.import_beat)
-        big("New song from template…", "new", win.new_project)
+        big("Start from template…", "new", win.new_project)
         big("Open a song…", "open", lambda: win.open_project())
         left.addStretch(1)
-        lay.addLayout(left, 3)
+        lay.addLayout(left, 1)
 
         right = QVBoxLayout()
         right.setSpacing(2)
+        self.cover = SessionWave()
+        self.cover.setFixedHeight(96)
+        right.addWidget(self.cover)
+        right.addSpacing(6)
         hdr = QHBoxLayout()
         rl = QLabel("Recent songs")
         rl.setObjectName("workspaceLabel")
@@ -422,13 +421,14 @@ class WelcomeCard(QFrame):
         self.recent_box.setSpacing(0)
         right.addLayout(self.recent_box)
         right.addStretch(1)
-        lay.addLayout(right, 2)
+        lay.addLayout(right, 1)
         self.dismissed = False
         self.hide()
 
     def refresh_theme(self):
         for b, icon, primary in getattr(self, "_action_btns", []):
-            b.setIcon(glass.glyph_icon(icon, theme.INK if primary else theme.TEXT, 16))
+            b.setIcon(glass.glyph_icon(icon, theme.primary_text() if primary else theme.TEXT, 16))
+        self.cover.sync_animation()
         self.update()
 
     def refresh_recent(self, files):
@@ -449,7 +449,10 @@ class WelcomeCard(QFrame):
             if f.lower().endswith(".sesx"):
                 name += "  ·  Audition"
             b = QPushButton(name)
+            b.setIcon(glass.media_icon("tape"))
+            b.setIconSize(QSize(26, 18))
             b.setObjectName("link")
+            b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             b.setToolTip(f)
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, f=f: self.win.open_project(f))
@@ -463,14 +466,17 @@ class WelcomeCard(QFrame):
         from .timeline import HEADER_W, RULER_H
         host = self.parentWidget()
         glass.stop_slide(self)
-        self.setFixedWidth(max(260, min(500, host.width() - 28)))
+        self.setFixedWidth(max(260, min(572, host.width() - 28)))
+        self.cover.setFixedHeight(64 if host.height() < 377 else 96)
+        self.cover.setVisible(host.height() > 320 and self.width() > 412)
         self.adjustSize()
         free = host.width() - HEADER_W
         if free >= self.width() + 20:      # centre over the lanes, leaving the track headers visible
             x = HEADER_W + (free - self.width()) // 2
         else:
             x = max(10, (host.width() - self.width()) // 2)
-        y = max(RULER_H + 8, (host.height() - self.height()) // 2)
+        y = max(2, min(max(RULER_H + 8, (host.height() - self.height()) // 2),
+                       host.height() - self.height() - 8))
         self.move(x, y)
 
 

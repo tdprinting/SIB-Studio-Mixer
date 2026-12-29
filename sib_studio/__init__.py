@@ -2,7 +2,7 @@
 
 A recording and vocal-mixing studio built for rap vocals over pre-made beats.
 
-Created by Tevin Dahl (Red Eyes) and Erik Lewis (Blue Eyes).
+Created by Red Eyes (Tevin Dahl) and Blue Eyes (Erik Lewis).
 """
 
 APP_NAME = "SIB Studio Mixer"
@@ -12,3 +12,5 @@ CREATORS = [
     ("Tevin Dahl", "Red Eyes"),
     ("Erik Lewis", "Blue Eyes"),
 ]
+DEDICATION = ("To my best friend Lewie, thank you for inspiring me to build this app "
+              "and giving music a whole new vibe.")

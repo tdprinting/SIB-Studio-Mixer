@@ -7,7 +7,8 @@ from . import beat_switch, country_trap, drums, flow, hook_harmony, interplay, p
 
 
 OPTIONS = {"hook_dynamics": "Develop hooks", "hook_harmony": "Harmonize the final hook",
-           "hook_comp": "Vary hook accompaniment",
+            "hook_comp": "Vary hook accompaniment",
+           "key_answers": "Phrase intro and verse chords",
            "open_hook": "Leave room for a vocal hook",
             "studio_depth": "Studio depth",
              "verse_lead": "Lead in country verses", "verse_theme": "Carry the verse melody",
@@ -49,6 +50,9 @@ def available(plan, option):
     if option == "hook_comp":
         from . import hook_comp
         return hook_comp.can_play(plan)
+    if option == "key_answers":
+        from . import key_answers
+        return key_answers.available(plan)
     if option == "verse_lead":
         return (plan["style"] == "country" and bool(plan.get("melody"))
                 and not {"melody", "counter"}.intersection(plan.get("edited_parts", ()))
@@ -82,9 +86,11 @@ def defaults(plan):
     if not supported(plan):
         return ()
     result = ["hook_dynamics", "studio_depth"]
-    from . import hook_comp
+    from . import hook_comp, key_answers
     if available(plan, "hook_comp") and hook_comp.requested(plan.get("idea")):
         result.append("hook_comp")
+    if available(plan, "key_answers") and key_answers.requested(plan.get("idea")):
+        result.append("key_answers")
     if available(plan, "open_hook") and voices.backing(plan.get("idea")):
         result.append("open_hook")
     elif available(plan, "hook_harmony"):
@@ -515,7 +521,7 @@ def _fill_rhythm(plan, bar, start, stop, instrument, seed, swing):
 
 
 def _country_pickup(plan, bar, chord, line):
-    """Pick a passing flat ninth just before the landing over a held root."""
+    """Keep a passing flat ninth brief over the root or alternating fifth."""
     if (len(line) < 3 or bar.root_pc is None or plan["design"].get("country_cadence") != 1
             or plan.get("fixed_harmony") or "chords" in plan.get("edited_parts", ())):
         return line
@@ -525,8 +531,15 @@ def _country_pickup(plan, bar, chord, line):
     for j in range(1, len(line)-1):
         t, d, m, v = line[j]
         u, _, dest, _ = line[j+1]
-        if ((m-bar.root_pc) % 12 != 1 or m % 12 in chord or dest % 12 not in chord
-                or d*sec < .23 or u-t-d > .7):
+        if m % 12 in chord or dest % 12 not in chord or d*sec < .23 or u-t-d > .7:
+            continue
+        interval = (m-bar.root_pc) % 12
+        # When a fiddle answers over a minor chord, the sixth can hang
+        # against the alternating fifth on beat three. Keep the step down
+        # and play it as a pickup. Follow the chart, so a bass edit doesn't
+        # move the bow or change what the user heard in the audition.
+        if interval != 1 and not (plan["design"].get("country_suspensions") == 1
+                                  and interval == 8 and dest == m-1 and 8 <= t < 12):
             continue
         # A shuffle upstroke can be twice the length of the following note.
         # Keep the accents on either side, including an offbeat destination.

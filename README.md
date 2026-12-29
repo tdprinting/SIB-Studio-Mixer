@@ -3,7 +3,11 @@
 # SIB Studio Mixer
 ### Shadows in the Booth Studio Mixer
 
-**Created by Tevin Dahl (Red Eyes) and Erik Lewis (Blue Eyes).**
+**Created by Red Eyes (Tevin Dahl) and Blue Eyes (Erik Lewis).**
+
+> To my best friend Lewie, thank you for inspiring me to build this app and giving music a whole new vibe.
+>
+> — Tevin
 
 SIB Studio Mixer is a Windows and macOS recording and mixing studio. Write a beat, record vocals and harmonies,
 and fit them together with editable effects. Auto-Match adapts vocal EQ to the beat while leaving the beat untouched.
@@ -487,7 +491,7 @@ tests/             engine tests on synthetic audio (python -m pytest -q tests)
 ```
 
 ## Credits
-- **Tevin Dahl (Red Eyes)** and **Erik Lewis (Blue Eyes)**: creators
+- **Red Eyes (Tevin Dahl)** and **Blue Eyes (Erik Lewis)**: creators
 - Built with numpy, SciPy, PySide6 (Qt), sounddevice (PortAudio) and soundfile (libsndfile)
 - Rhymes and syllables: the CMU Pronouncing Dictionary (Carnegie Mellon University, BSD-style licence, see
   `sib_studio/data/CMUDICT_LICENSE.txt`). Word commonness: FrequencyWords by Hermit Dave (OpenSubtitles 2018),

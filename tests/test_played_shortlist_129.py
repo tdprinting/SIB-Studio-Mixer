@@ -51,6 +51,11 @@ def test_comparison_remembers_the_hook_the_user_hears(idea, seed):
     ("late night R&B with vocal chops", 6733, "Bounce"),
     ("dark trap, melodic 808 and 4 bar hook", 6731, "Hook"),
     ("country instrumental with a guitar solo", 6733, "Bounce"),
+    ("R&B beat with vocal chops and singing glasses", 6733, "Space"),
+    ("slow R&B with a duet, ocarina and grand piano", 6731, "Hook"),
+    ("hazy trap beat switch to felt piano, glass melody", 6732, "Bounce"),
+    ("R&B with vocal harmonies", 6731, "Hook"),
+    ("country trap with vocals and an 808", 6731, "Bounce"),
 ])
 def test_early_ranking_keeps_all_audible_events_and_the_history_signature(idea, seed, label):
     p = producer._take(E.make_plan(idea, seed=seed, length="auto_song", flow="auto",

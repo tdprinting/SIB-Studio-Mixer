@@ -37,6 +37,8 @@ const paths={
  restart:'M5 5v14m14-14v14L8 12Z',loop:'M4 11V9q0-3 3-3h13l-3-3m3 3-3 3m3 4v2q0 3-3 3H4l3-3m-3 3 3 3',
  save:'M4 3h13l3 3v15H4ZM8 3v6h8V3m0 18v-7H8v7',share:'M12 16V2M7 7l5-5 5 5M5 10H3v11h18V10h-2',
  stack:'m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5',
+ vinyl:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6 11q.5-4 5-5m2 12q4-.5 5-5',
+ dots:'M5 12a1.3 1.3 0 1 1-2.6 0 1.3 1.3 0 1 1 2.6 0m8.3 0a1.3 1.3 0 1 1-2.6 0 1.3 1.3 0 1 1 2.6 0m8.3 0a1.3 1.3 0 1 1-2.6 0 1.3 1.3 0 1 1 2.6 0',
  download:'M12 3v13m-5-5 5 5 5-5M3 16v5h18v-5'
 }
 export function icon(node,name){
@@ -58,8 +60,6 @@ export function toast(text){
 export function error(e){
  $('#alert').hidden=false
  $('#alert').textContent=e.message||String(e)
- const active=all('nav button').findIndex(b=>b.dataset.tab===name)
- $('nav').style.setProperty('--tab',Math.max(0,active))
  window.scrollTo(0,0)
 }
 export function sheet(title,...items){
@@ -82,21 +82,16 @@ function canvas(c){
  return {ctx,w,h}
 }
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
-const covers=[['#b0a1ff','#56f3dd'],['#fe9ca7','#ffc36b'],['#77b9ff','#bda4ff'],['#fd8ec9','#86eeff'],['#99fcc1','#91a2ff']]
 let cover=-1
 export function repaint(){
  const i=$('#preset').selectedIndex
  if(i===cover||i<0)return
  cover=i
- const hero=$('.hero'),[a,b]=covers[i%covers.length]
- hero.style.setProperty('--cover',a)
- hero.style.setProperty('--foil',b)
+ $('#presetName').classList.toggle('long',$('#presetName').textContent.length>10)
  if(!reduced.matches){
-  $('.sleeve').animate([{transform:'translateX(14%) rotate(18deg)',opacity:.5},{transform:'none',opacity:1}],{duration:430,easing:'cubic-bezier(.2,.8,.3,1)'})
   $('#presetName').animate([{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:250})
  }
 }
-new IntersectionObserver(([e])=>$('.hero').classList.toggle('visible',e.isIntersecting)).observe($('.hero'))
 // Sample the existing PCM for a small rolling display without opening a second audio graph.
 const player=$('#player'),levels=all('.meter i')
 let waveId=0,peaks=[],envelope=null,meterTimer
@@ -114,6 +109,13 @@ function refreshMeter(){
 }
 for(const event of ['play','pause','ended'])player.addEventListener(event,refreshMeter)
 document.addEventListener('visibilitychange',refreshMeter)
+function quiet(){
+ document.body.classList.toggle('quiet',document.hidden||!$('#status').hidden||$('#record').classList.contains('recording'))
+}
+document.addEventListener('visibilitychange',quiet)
+new MutationObserver(quiet).observe($('#record'),{attributes:true,attributeFilter:['class']})
+new MutationObserver(quiet).observe($('#status'),{attributes:true,attributeFilter:['hidden']})
+quiet()
 reduced.addEventListener('change',refreshMeter)
 new MutationObserver(refreshMeter).observe($('#session'),{attributes:true,attributeFilter:['hidden']})
 export function showWave(blob){
@@ -177,13 +179,15 @@ export function update(){
  if($('#session').hidden)return
  const {ctx,w,h}=canvas($('#wave')),bars=Math.max(1,Math.floor(w/4))
  const gradient=ctx.createLinearGradient(0,0,w,0)
- gradient.addColorStop(0,'#ac99ff');gradient.addColorStop(.65,'#58efd7');gradient.addColorStop(1,'#b6ffdf')
+ gradient.addColorStop(0,'#ff384a');gradient.addColorStop(.43,'#ff8396');gradient.addColorStop(.57,'#8dc4ff');gradient.addColorStop(1,'#3285ff')
  for(let i=0;i<bars;i++){
   const height=Math.max(3,(peaks[Math.floor(i*160/bars)]||.06)*(h-7))
-  ctx.fillStyle=i/bars<=f?gradient:'#77779c'
+  ctx.fillStyle=gradient
+  ctx.globalAlpha=i/bars<=f?1:.5
   ctx.fillRect(i*w/bars,(h-height)/2,2.6,height)
  }
- ctx.fillStyle='#eefff8'
+ ctx.globalAlpha=1
+ ctx.fillStyle='#fff'
  ctx.fillRect(Math.min(w-2,f*w),2,2,h-4)
 }
 addEventListener('resize',()=>{update();repaint()})

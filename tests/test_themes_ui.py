@@ -1,4 +1,4 @@
-"""UI theme engine (Glass, Simplistic, Detailed), custom vector studio icons, and visual widgets."""
+"""UI themes, custom vector studio icons, and visual widgets."""
 from __future__ import annotations
 
 import os
@@ -18,9 +18,11 @@ def qapp():
     return app
 
 
-def test_all_three_themes_apply_and_differ(qapp):
+def test_all_themes_apply_and_differ(qapp):
     sheets = {}
-    for key in ("glass", "simplistic", "detailed"):
+    assert theme.DEFAULT_THEME == "booth"
+    assert {"booth", "glass", "simplistic", "detailed"} <= set(theme.THEMES)
+    for key in theme.THEMES:
         applied = theme.apply(qapp, key, persist=False)
         assert applied == key
         assert theme.current_theme() == key
@@ -28,7 +30,7 @@ def test_all_three_themes_apply_and_differ(qapp):
         assert theme.BG == theme.THEMES[key]["BG"]
         sheets[key] = theme.build_stylesheet(key)
         assert len(sheets[key]) > 2000
-    assert len(set(sheets.values())) == 3
+    assert len(set(sheets.values())) == len(theme.THEMES)
     theme.apply(qapp, theme.DEFAULT_THEME, persist=False)
 
 
@@ -59,7 +61,7 @@ def test_backdrop_paints_all_themes_and_button_animations(qapp):
     assert getattr(w, "_sib_ripple", None) is not None
 
     bd = glass.Backdrop()
-    for key in ("glass", "simplistic", "detailed"):
+    for key in theme.THEMES:
         theme.apply(qapp, key, persist=False)
         bd.invalidate()
         pm = QPixmap(160, 40)
@@ -78,7 +80,7 @@ def test_level_meter_paints_all_themes_and_clip_led(qapp):
         m.resize(26, 120) if vertical else m.resize(120, 18)
         m.set_levels((0.65, 1.02))
         assert m._clip[1] >= 0.99
-        for key in ("glass", "simplistic", "detailed"):
+        for key in theme.THEMES:
             theme.apply(qapp, key, persist=False)
             pm = QPixmap(m.size())
             m.render(pm)
@@ -107,7 +109,7 @@ def test_eq_curve_bandgraph_and_score_ring_all_themes(qapp):
     ring = ScoreRing()
     ring.set_score(88.0)
 
-    for key in ("glass", "simplistic", "detailed"):
+    for key in theme.THEMES:
         theme.apply(qapp, key, persist=False)
         for w in (eqc, bg, ring):
             pm = QPixmap(w.size())
@@ -130,7 +132,7 @@ def test_spectrum_view_and_splash_palettes(qapp, monkeypatch):
     sv.mask_bands = [(250, 500, 0.7)]
 
     pals = []
-    for key in ("glass", "simplistic", "detailed"):
+    for key in theme.THEMES:
         theme.apply(qapp, key, persist=False)
         pm = QPixmap(sv.size())
         sv.render(pm)
@@ -138,5 +140,5 @@ def test_spectrum_view_and_splash_palettes(qapp, monkeypatch):
         monkeypatch.setattr(splash, "_saved_theme", lambda k=key: k)
         bg, ca, cb, _ = splash._splash_palette()
         pals.append((bg.name(), ca.name(), cb.name()))
-    assert len(set(pals)) == 3
+    assert len(set(pals)) == len(theme.THEMES)
     theme.apply(qapp, theme.DEFAULT_THEME, persist=False)

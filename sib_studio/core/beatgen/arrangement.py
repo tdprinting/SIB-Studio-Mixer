@@ -1250,6 +1250,7 @@ def _edit_hooks(plan, output, kit, tracks):
 def score(plan, sections, *, capture_kit=None, through_bar=None):
     """Arrange from immutable source bars. No global RNG or new notes on each replay."""
     from . import bridge_theme, continuity, ending, hook_comp, pre_hook, production_mix, registers, studio_depth, verse_theme
+    from . import key_answers
     shifts = plan.get("octaves", {})
     if shifts:
         plan = T.set_octaves(plan, {})
@@ -1571,6 +1572,7 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
     ending.arrange(plan, output, chart)
     continuity.finish_bows(output, lifted)
     hook_comp.play_keys(plan, output, chart, gestures)
+    key_answers.arrange(plan, output, chart)
     songcraft.accompaniment(plan, output, chart)
     if overdub:
         output["counter"].extend(overdub)

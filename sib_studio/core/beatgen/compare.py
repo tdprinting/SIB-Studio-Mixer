@@ -189,6 +189,9 @@ def excerpt_plan(plan, region):
             leads_to_hook = (start+section[1]*16 == end and i+1 < len(sections)
                              and sections[i+1][0] == "Hook")
             clock = dict(start=start, local=(start-cursor)//16, section=i, next_hook=leads_to_hook)
+            fx = plan.get("effect") or {}
+            if fx.get("placement", "all") != "all":
+                clock["effect_spans"] = engine.motion.spans(fx, sections)
             if leads_to_hook:
                 clock["drop_steps"] = engine.studio_depth.breaks(plan, sections)[i]
             if (section[0] in ("Intro", "Bridge", "Outro")

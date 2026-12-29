@@ -4,10 +4,133 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from ..core.beatgen import engine as E, drums
 from . import theme, glass
+from .workspace import SessionWave
+
+
+class BeatCover(QFrame):
+    """Browse the real Beat Maker presets on an otherwise empty arrangement."""
+
+    def __init__(self, panel, timeline):
+        super().__init__(timeline)
+        self.panel = panel
+        self.dismissed = False
+        self.setObjectName("beatCover")
+        self.hide()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 10, 18, 15)
+        layout.setSpacing(8)
+        top = QHBoxLayout()
+        self.tag = QLabel()
+        self.tag.setObjectName("workspaceLabel")
+        top.addWidget(self.tag, 1)
+        close = QPushButton("Timeline")
+        close.setToolTip("Show the empty arrangement")
+        close.clicked.connect(self.dismiss)
+        top.addWidget(close)
+        layout.addLayout(top)
+        # The sleeve stays centered as the inspector is resized. The image is
+        # drawn at the screen resolution, and the vinyl rotates independently.
+        sleeve = QHBoxLayout()
+        self.cover = SessionWave()
+        sleeve.addStretch(1)
+        sleeve.addWidget(self.cover)
+        sleeve.addStretch(1)
+        layout.addLayout(sleeve, 1)
+        self.title = QLabel()
+        self.title.setAlignment(Qt.AlignCenter)
+        self.title.setObjectName("welcomeTitle")
+        self.title.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.title)
+        self.description = QLabel()
+        self.description.setAlignment(Qt.AlignCenter)
+        self.description.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.description.setTextFormat(Qt.PlainText)
+        self.description.setObjectName("muted")
+        layout.addWidget(self.description)
+        self.actions = QWidget()
+        row = QHBoxLayout(self.actions)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addStretch(1)
+        for text, tip, slot in (("‹", "Previous preset", lambda: self.browse(-1)),
+                                ("Generate beat", "Generate with the settings in Beat Maker", panel.go.click),
+                                ("Compare takes", panel.compare_btn.toolTip(), panel.compare_btn.click),
+                                ("›", "Next preset", lambda: self.browse(1))):
+            button = QPushButton(text)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setToolTip(tip)
+            button.setAccessibleName(tip if len(text) == 1 else text)
+            button.setMinimumSize(38, 37)
+            if text == "Generate beat":
+                button.setObjectName("primary")
+                button.setMinimumWidth(138)
+            elif text == "Compare takes":
+                self.compare = button
+                panel.auto_pick.toggled.connect(button.setVisible)
+            row.addWidget(button)
+        row.addStretch(1)
+        layout.addWidget(self.actions)
+        self.slots = {spec["name"]: i for i, spec in enumerate(E.BEAT_PRESETS)}
+        panel.idea.textChanged.connect(self.caption)
+        panel.preset_picker.currentIndexChanged.connect(self.caption)
+        self.caption()
+
+    def dismiss(self):
+        self.dismissed = True
+        self.hide()
+        self.panel.win.welcome.dismissed = True
+        self.panel.win._update_welcome()
+
+    def _index(self):
+        return self.slots.get(self.panel.preset_picker.currentText())
+
+    def browse(self, delta):
+        if self.panel._busy_now:
+            return
+        i = self._index()
+        if i is None:
+            i = -1 if delta > 0 else 0
+        self.panel.apply_preset(E.BEAT_PRESETS[(i + delta) % len(self.slots)])
+
+    def caption(self):
+        i = self._index()
+        self.title.setText("Make a beat" if i is None else E.BEAT_PRESETS[i]["name"].split(" · ")[-1])
+        self.tag.setText(f"PRESET  {i+1:02} / {len(self.slots)}" if i is not None else
+                         f"BEAT MAKER   /   {len(self.slots)} PRESETS")
+        text = self.panel.idea.text() or "Describe a sound in Beat Maker or browse the presets."
+        self.description.setToolTip(text)
+        self.description.setText(self.description.fontMetrics().elidedText(text, Qt.ElideRight, self.width()-44))
+
+    def progress(self, text, fraction):
+        self.description.setText(f"{text}   {round(100*fraction)}%")
+
+    def refresh(self):
+        host = self.parentWidget()
+        win = self.panel.win
+        project = win.state.project
+        if (self.dismissed or theme.current_theme() != "booth" or self.panel.plan is not None
+                or not self.panel.isVisible() or win.engine.playing or win.engine.recording
+                or host.width() < 445 or host.height() < 265 or not project
+                or project.saved_path or any(t.clips for t in project.tracks)):
+            self.hide()
+            return
+        if not win.welcome.isHidden():
+            win.welcome.dismissed = True
+            win.welcome.hide()
+        self.setGeometry(host.rect())
+        h = min(328, self.height()-183, int((self.width()-56)/2.65))
+        self.cover.setFixedSize(round(h*2.65), h)
+        self.compare.setVisible(self.panel.auto_pick.isChecked())
+        self.actions.setEnabled(not self.panel._busy_now)
+        self.caption()
+        if self.panel._busy_now:
+            self.progress("Making the beat…", 0)
+        self.show()
+        self.raise_()
+        self.cover.sync_animation()
 
 
 class BeatMap(QWidget):

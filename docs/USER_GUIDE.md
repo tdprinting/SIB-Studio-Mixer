@@ -3,7 +3,7 @@
 Start with [the country, rap, trap and R&B demos](TAKES.md), [the listening comparison](LISTENING.md), [the six production directions](GROOVE.md), [writing a full song](SONGWRITING.md) or [the instrument and drum kit guide](SESSION_BAND.md).
 The [production guide](PRODUCTION_NOTES.md) covers Auto Producer, the animated Beat view, vocal enhancement and exporting your song.
 
-*Shadows in the Booth Studio Mixer, by Tevin Dahl (Red Eyes) and Erik Lewis (Blue Eyes).*
+*Shadows in the Booth Studio Mixer, by Red Eyes (Tevin Dahl) and Blue Eyes (Erik Lewis).*
 
 ## 1. The screen
 | Area | What's there |

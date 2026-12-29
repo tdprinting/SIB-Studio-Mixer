@@ -1,5 +1,8 @@
 SIB Studio Mixer for iPhone
-Tevin Dahl (Red Eyes) and Erik Lewis (Blue Eyes)
+Created by Red Eyes (Tevin Dahl) and Blue Eyes (Erik Lewis).
+
+To my best friend Lewie, thank you for inspiring me to build this app and giving music a whole new vibe.
+— Tevin
 
 Recorded samples and source attribution are in Session-credits.txt and Cabinet-credits.txt.
 VocalSet performances are edited and repitched. Include the credit in your releases.

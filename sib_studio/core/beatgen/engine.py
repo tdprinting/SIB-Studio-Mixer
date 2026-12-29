@@ -238,7 +238,13 @@ BEAT_PRESETS = [
          swing=7, drive=38, glide=55, chord_rhythm="auto",
          idea="Country rap instrumental with fiddle lead, steel-string guitar chords, banjo replies, sliding round 808 and triplet hats"),
     dict(name="Country · Daybreak", style="country", mood="emotional", bpm=86, humanize=45,
-         swing=6, idea="Full country ballad instrumental with pedal steel melody, felt piano chords, acoustic guitar replies and upright bass"),
+          swing=6, idea="Full country ballad instrumental with pedal steel melody, felt piano chords, acoustic guitar replies and upright bass"),
+    dict(name="Trap · Afterimage", style="melodic_trap", mood="mysterious", bpm=136,
+         chord_rhythm="sustain", flow="float", swing=7, humanize=33, drive=39, glide=57,
+         idea="Full psychedelic trap instrumental with glass melody, granular Drift Pad chords only in the hooks, clean guitar replies, deep round 808 and descending hat rolls"),
+    dict(name="Rap · Night ferry", style="melodic_trap", mood="dark", bpm=128, humanize=38,
+         chord_rhythm="broken", flow="late", swing=11, drive=30, glide=41,
+         idea="Full late-night rap instrumental with granular Tape Keys, nylon guitar melody, cello replies, deep round 808, leave the verses dry"),
     *[dict(name=p.name, style=p.style, mood=p.mood, bpm=0, idea="Full song, " + p.idea,
            energy=110 if key in ("pressure","switch") else 95, swing=-1, drive=-1,
            glide=-1, humanize=32 if key in ("story","night","coast") else 19)
@@ -314,7 +320,7 @@ def parse_idea(text, *, infer_mode=False):
     text, incoming = beat_switch.split_keys(text)
     text, local = prompt.section_requests(text)
     t = " " + text.lower().replace("♯", "#").replace("♭", "b") + " "
-    t = sends.player_text(motion.resampled_chords.instrument_text(t))
+    t = sends.player_text(motion.granular.instrument_text(motion.resampled_chords.instrument_text(t)))
     out = dict(style=None, mood=None, bpm=None, root=None, scale=None, roles=[], energy=None)
     if incoming:
         out["switch_keys"] = incoming
@@ -1176,6 +1182,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
             else:
                 plan["design"]["country_turns"] = 1
                 plan["design"]["country_cadence"] = 1
+                if not crossover:
+                    plan["design"]["country_suspensions"] = 1
             if song_flow.mode(plan):
                 plan["design"]["flow_turns"] = 1
             if density != "original" and (song_flow.mode(plan) == "swing"
@@ -2375,24 +2383,32 @@ def render_units(plan, sr=44100, progress=None, samples=None, *, reuse=None, arr
     kicks and lead lines. Retain summing order even if only one bus changed.
     """
     arranged = arranged if arranged is not None else arrange(plan)
+    return dict(_iter_units(plan, sr, progress, samples, arranged, reuse=reuse))
+
+
+def _iter_units(plan, sr, progress, samples, arranged, *, reuse=None, skip=()):
+    """A workstation caches these buses. A single stereo export can consume each immediately."""
     score, bars = arranged
     sps = 15. / plan["bpm"]
     frames = int((bars * 16 * sps + 2.5) * sr)
-    units = {}
     for i, part in enumerate(PARTS):
+        if part in skip:
+            continue
         if reuse and part in reuse and len(reuse[part]) == frames:
-            units[part] = reuse[part]
+            yield part, reuse[part]
             continue
         if progress:
             progress(f"Playing {PART_LABEL[part].lower()}…", .07 + .84*i/len(PARTS))
         raw, _ = _play_score(plan, sr, None, samples, (part,), arranged)
         if part == "drums" and not raw[part]:
+            del raw
             continue
         if progress:
             progress(f"Mixing {PART_LABEL[part].lower()}…", .07 + .84*(i+.4)/len(PARTS))
-        units.update(process_stems(plan, raw, score, sr, sps, apply_user_gains=False))
+        unit = process_stems(plan, raw, score, sr, sps, apply_user_gains=False)[part]
         del raw
-    return units
+        yield part, unit
+        del unit
 
 
 def render(plan, sr=44100, progress=None, samples=None, parts=None):
@@ -2575,6 +2591,8 @@ def reusable_units(old, new, before, after, changed, cached):
         dirty.update((old_reply, new_reply))
     if old.get("effect")!=new.get("effect"):
         dirty.update(motion.PART.get((p.get("effect") or {}).get("mode")) for p in (old,new))
+    elif (new.get("effect") or {}).get("placement") and sections(old) != sections(new):
+        dirty.add(motion.PART.get(new["effect"]["mode"]))
     if ((new.get("effect") or {}).get("mode") in motion.CHORD_WINDOWS
             and (sections(old) != sections(new) or old.get("transitions") != new.get("transitions"))):
         dirty.add("chords")
@@ -2638,7 +2656,9 @@ def process_stems(plan, stems, ev, sr, sps, apply_user_gains=True, progress=None
                                release=min(.21, 1.5 * sps), attack_ms=3.5)
             source = studio_depth.print_space(_peak(M._fit(a, n)), sr, plan, part, ev, mix_sections)
             y_bus = M.music_bus(source, sr, plan, part, duck, score=ev)
+            del source
             y = _rms_level(y_bus, target_rms=STEM_RMS_TARGET.get(part, 0.20), max_peak=0.85)
+            del y_bus
         fader = float(user_gains.get(part, 1.0))
         post_fader = part == reply or balance.active(plan)
         g_mult = 1.0 if post_fader else fader
@@ -2722,6 +2742,50 @@ def _fx_level(plan, audio, muted):
     return audio if level == 1. else audio*level
 
 
+def _add_bus(mix, audio, gain):
+    if gain == 1.:
+        mix += audio
+    elif gain:
+        for start in range(0, len(mix), 131072):
+            mix[start:start+131072] += audio[start:start+131072] * gain
+
+
+@S.session.read_banks()
+def render_mix(plan, sr=44100, progress=None, samples=None, *, mutes=None, recording=False):
+    """Print stereo in score order, releasing each player after its fader.
+
+    Muted parts still inform the other players' phrasing and sidechains.
+    The output uses the workstation's master or tracking chain unchanged.
+    """
+    from . import mixing as M
+    arranged = arrange(plan)
+    sps = 15. / plan["bpm"]
+    frames = int((arranged[1]*16*sps + 2.5)*sr)
+    secs = sections(plan)
+    skip = mix_mutes(plan, mutes)
+    levels = plan.get("gains") or {}
+    skip.update(k for k in (*PARTS, "fx") if float(levels.get(k, 1.)) == 0.)
+    if not plan.get("custom_sections"):
+        skip.update((plan.get("design") or {}).get("omit_parts", ()))
+    mix = np.zeros((frames, 2), np.float32)
+    for part, audio in _iter_units(plan, sr, progress, samples, arranged, skip=skip):
+        _add_bus(mix, audio, float(levels.get(part, 1.)))
+        del audio
+    if "fx" not in skip:
+        fx = M.transition_track(plan, secs, sps, frames, sr)
+        if fx is not None:
+            _add_bus(mix, M._fit(fx, frames), float(levels.get("fx", 1.)))
+        del fx
+    if progress:
+        progress("Leaving 6 dB for recording" if recording else "Mastering the song", .94)
+    with render_dsp.rendering():
+        swept = M.apply_section_sweeps(mix, sr, plan, secs, sps, inplace=True)
+        del mix
+        if recording:
+            return _finish_recording(swept, sr, plan, secs, sps)
+        return M.master(swept, sr, plan, secs, sps, sweeps_applied=True)
+
+
 def _sum_buses(plan, unit_proc, fx_stem, sr, sps, mutes):
     """The same faders, transitions and arranged stops feed both stereo prints."""
     from . import mixing as M
@@ -2732,17 +2796,12 @@ def _sum_buses(plan, unit_proc, fx_stem, sr, sps, mutes):
     for part, a in unit_proc.items():
         if part in muted:
             continue
-        gain = float(user_gains.get(part, 1.0))
-        if gain == 1.:
-            mix += a
-        elif gain:
-            for start in range(0, n, 131072):
-                mix[start:start+131072] += a[start:start+131072] * gain
+        _add_bus(mix, a, float(user_gains.get(part, 1.0)))
     fx_stem = _fx_level(plan, fx_stem, muted)
     if fx_stem is not None:
         mix += M._fit(fx_stem, n)
     secs = sections(plan)
-    return M.apply_section_sweeps(mix, sr, plan, secs, sps), secs
+    return M.apply_section_sweeps(mix, sr, plan, secs, sps, inplace=True), secs
 
 
 @render_dsp.rendering()
@@ -2760,10 +2819,14 @@ def recording_mix(plan, unit_proc, fx_stem, sr, *, mutes=None, output_sr=None):
     Print before the master EQ, compression, saturation and limiter. Apply
     one trim after any rate conversion; leave a quieter mix at its own gain.
     """
-    from .. import analysis
-    from . import mixing
     sps = 15. / plan["bpm"]
     audio, secs = _sum_buses(plan, unit_proc, fx_stem, sr, sps, mutes)
+    return _finish_recording(audio, sr, plan, secs, sps, output_sr)
+
+
+def _finish_recording(audio, sr, plan, secs, sps, output_sr=None):
+    from .. import analysis
+    from . import mixing
     convert = bool(output_sr and output_sr != sr)
     audio = mixing.finish_length(audio, sr, plan, secs, sps, final=not convert)
     if convert:
@@ -2805,43 +2868,56 @@ def mixdown(plan, stems, ev, sr, sps, return_stems=False, mutes=None):
 
 
 @render_dsp.rendering()
-def aligned_stems(plan, unit_proc, fx_audio, sr, mutes=None):
-    """Export the same processed audio as the preview without redoing its buses or master."""
+def aligned_stems(plan, unit_proc, fx_audio, sr, mutes=None, *, consume=False):
+    """Align cached audio. Only a one-shot export may surrender its private buses."""
     from . import mixing as M
     secs, sps = sections(plan), 15. / plan["bpm"]
     muted = mix_mutes(plan, mutes)
     gains = plan.get("gains") or {}
-    mix = np.zeros_like(next(iter(unit_proc.values())))
+    swept, _ = _sum_buses(plan, unit_proc, fx_audio, sr, sps, mutes)
     proc = {}
-    for part, a in unit_proc.items():
+    for part in tuple(unit_proc):
+        a = unit_proc.pop(part) if consume else unit_proc[part]
         if part not in muted:
             g = float(gains.get(part, 1.))
-            proc[part] = a if g == 1. else a * g
-            mix += proc[part]
+            if g != 1.:
+                if consume and a.flags.writeable:
+                    a *= g
+                else:
+                    a = a * g
+            proc[part] = a
     fx_audio = _fx_level(plan, fx_audio, muted)
-    if fx_audio is not None:
-        mix += fx_audio
-    swept = M.apply_section_sweeps(mix, sr, plan, secs, sps)
-    return _align(plan, sr, sps, proc, fx_audio, muted, swept, secs)
+    return _align(plan, sr, sps, proc, fx_audio, muted, swept, secs, consume=consume)
 
 
-def _align(plan, sr, sps, proc, fx_audio, muted, swept_mix, secs):
+def _align(plan, sr, sps, proc, fx_audio, muted, swept_mix, secs, *, consume=False):
     from . import mixing as M
     # Keep the stems linear, at a common gain with headroom. The full mix also has
     # bus dynamics. Applying a separate limiter per stem would change their balance.
     stem_out = {}
     omit = () if plan.get("custom_sections") else (plan.get("design") or {}).get("omit_parts", ())
-    for part, a in proc.items():
+    def finish(a):
+        swept = M.apply_section_sweeps(a, sr, plan, secs, sps, inplace=consume and a.flags.writeable)
+        return M.finish_length(swept, sr, plan, secs, sps)
+
+    def maximum(a):
+        return max((float(np.abs(a[i:i+131072]).max()) for i in range(0, len(a), 131072)), default=0.)
+
+    for part in tuple(proc):
+        a = proc.pop(part) if consume else proc[part]
         if part in muted or part in omit:
             continue
-        stem_out[part] = M.finish_length(M.apply_section_sweeps(a, sr, plan, secs, sps), sr, plan, secs, sps)
-    if fx_audio is not None and "fx" not in muted and float(np.abs(fx_audio).max()) > 1e-4:
-        stem_out["fx"] = M.finish_length(M.apply_section_sweeps(fx_audio, sr, plan, secs, sps), sr, plan, secs, sps)
-    peak = max([float(np.abs(a).max()) for a in stem_out.values()] +
-               [float(np.abs(M.finish_length(swept_mix, sr, plan, secs, sps)).max()), 1e-7])
+        stem_out[part] = finish(a)
+    if fx_audio is not None and "fx" not in muted and maximum(fx_audio) > 1e-4:
+        stem_out["fx"] = finish(fx_audio)
+    peak = max([maximum(a) for a in stem_out.values()] +
+               [maximum(M.finish_length(swept_mix, sr, plan, secs, sps)), 1e-7])
     trim = min(1., .79 / peak)
     for part in stem_out:
-        stem_out[part] = stem_out[part] * trim
+        if consume and stem_out[part].flags.writeable:
+            stem_out[part] *= trim
+        else:
+            stem_out[part] = stem_out[part] * trim
     return stem_out
 
 
@@ -2939,7 +3015,7 @@ def save_plan_to_library(plan, mix, sr=44100, analyse=True):
             pass
 
 
-def export_vocal_layers(plan, sr, folder, safe):
+def export_vocal_layers(plan, sr, folder, safe, *, after_audio=None):
     """Additional dry, aligned tracks for comping. Keep the processed Counter intact."""
     from . import mixing
     keys = refrain.available(plan)
@@ -2961,12 +3037,18 @@ def export_vocal_layers(plan, sr, folder, safe):
             path = os.path.join(folder, f"{safe} - {refrain.LAYERS[key]}.wav")
             voices.save_mix(path, audio, sr, plan)
             written.append(path)
+            if after_audio:
+                after_audio(path)
         del audio
     return written
 
 
-def export_stems_pack(plan, stems, mix, sr, folder, mutes=None, processed=None):
-    """Write aligned 24-bit WAV stems + FX + Stereo Mix + MIDI + Stem notes.txt into `folder`."""
+def export_stems_pack(plan, stems, mix, sr, folder, mutes=None, processed=None, *, consume=False, after_audio=None):
+    """Write the aligned 24-bit WAVs, MIDI, beat plan and notes.
+
+    A phone can relinquish private buses with consume=True and move each
+    completed WAV into an archive immediately. Desktop caches stay intact.
+    """
     import soundfile as sf
     muted = mix_mutes(plan, mutes)
     if muted != mix_mutes(plan):
@@ -2977,7 +3059,7 @@ def export_stems_pack(plan, stems, mix, sr, folder, mutes=None, processed=None):
     safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", plan.get("title") or "Beat").strip(" .") or "Beat"
     if processed and processed[0] and mix is not None:
         full_mix = mix
-        proc_stems = aligned_stems(plan, *processed, sr, mutes=mutes)
+        proc_stems = aligned_stems(plan, *processed, sr, mutes=mutes, consume=consume)
     else:
         ev, _ = arrange(plan)
         sps = 60.0 / plan["bpm"] / 4
@@ -2986,8 +3068,12 @@ def export_stems_pack(plan, stems, mix, sr, folder, mutes=None, processed=None):
     mix_path = os.path.join(folder, f"00 - {safe} (Full Mix).wav")
     voices.save_mix(mix_path, mix if mix is not None else full_mix, sr, plan)
     written.append(mix_path)
+    if after_audio:
+        after_audio(mix_path)
+    del full_mix, mix
     labels = {**PART_LABEL, "fx": "FX & Transitions"}
-    for idx, (part, audio) in enumerate(proc_stems.items(), start=1):
+    for idx, part in enumerate(proc_stems, start=1):
+        audio = proc_stems[part]
         lbl = re.sub(r'[<>:"/\\|?*]', "-", labels.get(part, part.title()))
         p_wav = os.path.join(folder, f"{idx:02d} - {safe} - {lbl}.wav")
         if plan["sounds"].get(part)==voices.VOICE:
@@ -2995,9 +3081,13 @@ def export_stems_pack(plan, stems, mix, sr, folder, mutes=None, processed=None):
         else:
             sf.write(p_wav, audio, sr, subtype="PCM_24")
         written.append(p_wav)
+        proc_stems[part] = None
+        del audio
+        if after_audio:
+            after_audio(p_wav)
     layers = []
     if "counter" in proc_stems:
-        layers = export_vocal_layers(plan, sr, os.path.join(folder, "Vocal layers"), safe)
+        layers = export_vocal_layers(plan, sr, os.path.join(folder, "Vocal layers"), safe, after_audio=after_audio)
         written.extend(layers)
     mid_path = os.path.join(folder, f"{safe}.mid")
     write_midi(plan, mid_path)
@@ -3043,6 +3133,10 @@ def export_stems_pack(plan, stems, mix, sr, folder, mutes=None, processed=None):
                 and motion.PART[effect] in proc_stems):
             fh.write(f"\nInstrument effect: {motion.NAMES[effect]} on {labels[motion.PART[effect]]}. "
                      "The audio contains the effect; MIDI contains the played notes.\n")
+            fx = plan["effect"]
+            if "amount" in fx or "placement" in fx:
+                fh.write(f"Effect amount: {fx.get('amount', 100)}%. "
+                         f"Sections: {motion.PLACEMENTS[fx.get('placement', 'all')]}.\n")
         if settings := sends.controls(plan):
             fh.write("\nReverb: " + sends.ROOMS[settings.get("room", "auto")] + ".\n")
             for key, label in sends.MASKS.items():

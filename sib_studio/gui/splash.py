@@ -1,21 +1,16 @@
-"""Animated start screen: the SIB Studio Mixer logo assembles itself while the app loads.
+"""Red Eyes and Blue Eyes light up the booth as the studio loads.
 
 The logo is one flat image (assets/brand/logo_wide.png), so it is cut into layers at start-up from what
 the pixels show: gaps between letters split S | fader | B, the fader's dark slot shows where the knob
 sits, red/blue pixels are the corner squares, and the row gap below the letters separates the text.
 
-Timeline (ms)
-    0-520   S slides in from the left            80-600  B slides in from the right
-  250-700   the fader plate rises into place     600-1300 the knob is pushed up its slot and settles
- 1150-1600  red, then blue square pop in        1400-2000 STUDIO MIXER wipes in
- 1900-2700  a light sheen runs across the steel  then: holds with a loading bar until the app is ready
-
-Click or press any key to skip. With "Reduce animations" on, it shows the finished logo straight away.
+The two entrances and logo cue share the beat clock in booth_intro. The previous
+logo sequence is also the fallback for installations missing the new artwork.
+Click or press any key to skip. Reduced motion shows the finished artwork immediately.
 Only PySide6 + numpy are imported here, so it can appear before the rest of the app has loaded.
 """
 from __future__ import annotations
 
-import math
 import os
 import time
 
@@ -24,11 +19,12 @@ from PySide6.QtCore import Qt, QRectF, QPointF, QTimer, QVariantAnimation, QEasi
 from PySide6.QtGui import (QColor, QFont, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPixmap, QRadialGradient)
 from PySide6.QtWidgets import QWidget
+from .booth_intro import Booth, BEAT, HOLD_MS, ease
 
 BRAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "brand")
-INTRO_MS = 2700
-CARD_W, CARD_H = 720, 470
-LOGO_W = 540
+INTRO_MS = HOLD_MS
+CARD_W, CARD_H = 896, 526
+LOGO_W = 252
 BG = QColor("#07080b")
 RED, BLUE = QColor("#e8242c"), QColor("#1f74ff")
 
@@ -36,12 +32,14 @@ RED, BLUE = QColor("#e8242c"), QColor("#1f74ff")
 def _saved_theme() -> str:
     ini = os.environ.get("SIB_SETTINGS_INI")
     s = QSettings(ini, QSettings.IniFormat) if ini else QSettings("SIB", "SIB Studio Mixer")
-    v = str(s.value("ui/theme", "glass") or "glass").lower()
-    return v if v in ("glass", "simplistic", "detailed") else "glass"
+    v = str(s.value("ui/theme", "booth") or "booth").lower()
+    return v if v in ("glass", "simplistic", "detailed", "booth") else "booth"
 
 
 def _splash_palette():
     t = _saved_theme()
+    if t == "booth":
+        return BG, RED, BLUE, QColor(211, 223, 255, 62)
     if t == "detailed":
         return QColor("#12110f"), QColor("#f4b942"), QColor("#ff5449"), QColor(244, 185, 66, 75)
     if t == "simplistic":
@@ -215,42 +213,51 @@ class LogoParts:
 
 # ---------------------------------------------------------------- the window
 class IntroSplash(QWidget):
-    def __init__(self):
-        super().__init__(None, Qt.SplashScreen | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+    def __init__(self, parent=None, *, replay=False):
+        super().__init__(parent, Qt.SplashScreen | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self._replay = replay
+        self._skipped = self._finishing = False
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_DeleteOnClose)
-        self.setFixedSize(CARD_W, CARD_H)
+        self.setWindowTitle("SIB Studio Mixer · Shadows in the Booth")
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Click to skip")
+        self.setAccessibleName("Red Eyes and Blue Eyes in the booth. Click or press a key to skip.")
+        self.setFocusPolicy(Qt.StrongFocus)
         self._status = "Loading the studio…"
         self._frac = None
-        self._t = 0.0
-        self._anim = 0.0                 # animation time (ms); advances at most 40 ms per frame, so a
-        self._last = None                # busy moment pauses the intro instead of skipping part of it
+        self._anim = 0.0
+        self._start = None
         self._reduced = _reduced_motion()
+        self.palette_colors = _splash_palette()
+        self.scene = Booth(BRAND)
+        scr = parent.screen() if parent is not None else QGuiApplication.primaryScreen()
+        ratio = 1.
+        if scr is not None:
+            g = scr.availableGeometry()
+            ratio = min(1., g.width()*.94/CARD_W, g.height()*.94/CARD_H)
+        self.setFixedSize(round(CARD_W*ratio), round(CARD_H*ratio))
+        if scr is not None:
+            self.move(g.center().x() - self.width() // 2, g.center().y() - self.height() // 2)
         img = QImage(os.path.join(BRAND, "logo_wide.png"))
         self.ok = not img.isNull()
         if self.ok:
             self.parts = LogoParts(img)
             self._prepare(img)
-        scr = QGuiApplication.primaryScreen()
-        if scr is not None:
-            g = scr.availableGeometry()
-            self.move(g.center().x() - CARD_W // 2, g.center().y() - CARD_H // 2)
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.PreciseTimer)
         self._timer.timeout.connect(self._tick)
         if self._reduced:
             self._anim = float(INTRO_MS)
-        self._timer.start(15)
+        self._timer.start(50 if self._reduced else 16)
 
     # ------------------------------------------------------------ setup
     def _prepare(self, img):
         dpr = max(1.0, self.devicePixelRatioF())
-        self.scale = LOGO_W / img.width()
+        logo_width = LOGO_W if self.scene.ready else 540
+        self.scale = logo_width / img.width()
         self.logo_h = img.height() * self.scale
-        self.origin = QPointF((CARD_W - LOGO_W) / 2, 40 + (CARD_H - 110 - self.logo_h) / 2)
-        px_w = int(round(LOGO_W * dpr))
+        self.origin = QPointF((CARD_W - logo_width) / 2, 301 if self.scene.ready else 65)
+        px_w = int(round(logo_width * dpr))
         self.pix = {}
         for k, layer in self.parts.layers.items():
             p = QPixmap.fromImage(layer.scaledToWidth(px_w, Qt.SmoothTransformation))
@@ -274,13 +281,20 @@ class IntroSplash(QWidget):
         return self._elapsed() >= INTRO_MS
 
     def skip(self):
+        self._skipped = True
         self._anim = max(self._anim, float(INTRO_MS))
+        if self._replay:
+            self.finish()
+            return
         self.update()
 
     def finish(self, main_window=None):
         """Fade out (main window is already showing underneath), then close."""
+        if self._finishing:
+            return
+        self._finishing = True
         self._timer.stop()
-        if self._reduced:
+        if self._reduced or self._skipped:
             self.close()
             return
         a = QVariantAnimation(self)
@@ -303,58 +317,88 @@ class IntroSplash(QWidget):
     def keyPressEvent(self, e):
         self.skip()
 
+    def closeEvent(self, e):
+        # During startup app._load_main_window still holds this object and
+        # sends it status changes. Defer destruction until finish().
+        if not self._finishing and not self._replay:
+            self.skip()
+            self.hide()
+            e.ignore()
+            return
+        self._timer.stop()
+        super().closeEvent(e)
+
     def _elapsed(self):
         return self._anim
 
-    def _advance(self):
-        now = time.perf_counter()
-        if self._last is not None:
-            self._anim += min(40.0, (now - self._last) * 1000.0)
-        self._last = now
-
     def _tick(self):
-        self._advance()
-        self._t = self._elapsed()
-        if self._t > INTRO_MS + 100 and self._timer.interval() < 50:
-            # logo is assembled: only the loading bar moves now, so drop to 20 fps and leave the CPU
-            # (and Python's lock) to the thread that is loading the app
+        now = time.perf_counter()
+        if self._start is None:
+            self._start = now
+        elapsed = (now-self._start)*1000.
+        if not self._reduced and not self._skipped:
+            self._anim = elapsed
+        if self._replay and elapsed >= (2200 if self._reduced else INTRO_MS+350):
+            self.finish()
+            return
+        if self._anim >= INTRO_MS and self._timer.interval() < 50:
             self._timer.setInterval(50)
-        self.update()
+        if not self._reduced and not self._skipped:
+            self.update()
 
     # ------------------------------------------------------------ painting
     def paintEvent(self, e):
-        t = self._elapsed()
         p = QPainter(self)
+        p.scale(self.width()/CARD_W, self.height()/CARD_H)
+        try:
+            self.paint_frame(p, self._elapsed())
+        finally:
+            p.end()
+
+    def paint_frame(self, p, t):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        bg_col, col_a, col_b, border_col = _splash_palette()
+        bg_col, col_a, col_b, border_col = self.palette_colors
         card = QPainterPath()
         card.addRoundedRect(QRectF(0.5, 0.5, CARD_W - 1, CARD_H - 1), 22, 22)
         p.fillPath(card, bg_col)
         p.setClipPath(card)
-        # theme-matched studio ambient glow behind the logo, breathing in
-        glow = _out_cubic(_phase(t, 0, 900))
-        for col, cx in ((col_a, 0.30), (col_b, 0.70)):
-            g = QRadialGradient(QPointF(CARD_W * cx, CARD_H * 0.45), CARD_W * 0.44)
-            c = QColor(col)
-            c.setAlpha(int(40 * glow))
-            g.setColorAt(0, c)
-            c2 = QColor(col)
-            c2.setAlpha(0)
-            g.setColorAt(1, c2)
-            p.fillRect(self.rect(), g)
+        if self.scene.ready:
+            self.scene.paint(p, t, CARD_W, CARD_H, still=self._reduced or self._skipped)
+        else:
+            for col, cx in ((col_a, 0.30), (col_b, 0.70)):
+                g = QRadialGradient(QPointF(CARD_W * cx, CARD_H * 0.45), CARD_W * 0.44)
+                g.setColorAt(0, QColor(col.red(), col.green(), col.blue(), 40))
+                g.setColorAt(1, QColor(col.red(), col.green(), col.blue(), 0))
+                p.fillRect(QRectF(0, 0, CARD_W, CARD_H), g)
         if self.ok:
-            self._paint_logo(p, t)
+            if self.scene.ready:
+                cue = (t-2*BEAT)*1.29
+                p.save()
+                p.translate(CARD_W/2, 380)
+                rise = .78 + .22*_out_back(ease(t, 2*BEAT, 3.1*BEAT), 1.35)
+                p.scale(rise, rise)
+                p.translate(-CARD_W/2, -380)
+                self._paint_logo(p, cue)
+                p.restore()
+            else:
+                self._paint_logo(p, t)
         else:
             p.setPen(QColor("#e6e9f0"))
             p.setFont(QFont("Segoe UI", 28, QFont.Black))
             p.drawText(QRectF(0, 0, CARD_W, CARD_H - 80), Qt.AlignCenter, "SIB Studio Mixer")
-        self._paint_status(p, t)
+        if self._replay:
+            p.setPen(QColor(196, 205, 227, round(239*ease(t, 2770, 3190))))
+            font = QFont("Segoe UI", 9, QFont.DemiBold)
+            font.setLetterSpacing(QFont.AbsoluteSpacing, 3.)
+            p.setFont(font)
+            p.drawText(QRectF(0, CARD_H-52, CARD_W, 23), Qt.AlignCenter, "SHADOWS IN THE BOOTH")
+        else:
+            self._paint_status(p, t)
         p.setClipping(False)
         p.setPen(border_col)
         p.setBrush(Qt.NoBrush)
         p.drawPath(card)
-        p.end()
 
     def _draw(self, p, key, dx=0.0, dy=0.0, opacity=1.0):
         pm = self.pix.get(key)
@@ -446,7 +490,9 @@ class IntroSplash(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(255, 255, 255, 20))
         p.drawRoundedRect(QRectF(x, y, bw, 3), 1.5, 1.5)
-        _bg, col_a, col_b, _bd = _splash_palette()
+        _bg, col_a, col_b, _bd = self.palette_colors
+        if self.scene.ready:
+            col_a, col_b = RED, BLUE
         g = QLinearGradient(x, 0, x + bw, 0)
         g.setColorAt(0, col_a)
         g.setColorAt(1, col_b)

@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import math
 import sys
+from functools import lru_cache
 
 from PySide6.QtCore import (Qt, QObject, QEvent, QEasingCurve, QPropertyAnimation, QVariantAnimation, QTimer,
-                            QPoint, QPointF, QRectF, QSize, QAbstractAnimation)
+                            QPoint, QPointF, QRect, QRectF, QSize, QAbstractAnimation)
 from PySide6.QtGui import (QColor, QPainter, QPainterPath, QLinearGradient, QRadialGradient, QPixmap, QIcon,
                            QFont, QFontDatabase, QGuiApplication, QPen, QBrush)
 from PySide6.QtWidgets import (QWidget, QToolButton, QPushButton, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
@@ -412,9 +413,45 @@ def glyph_icon(name: str, color: str | None = None, px: int = 16, active_color: 
     return ic
 
 
+def media_icon(kind):
+    """The same original record, disc and cassette art as the phone library."""
+    return QIcon(f"{theme.BOOTH}/{kind}.png")
+
+
+def draw_record(painter, record, bounds, phase):
+    painter.save()
+    painter.setRenderHint(QPainter.SmoothPixmapTransform)
+    painter.translate(bounds.center())
+    painter.rotate(360 * phase)
+    painter.translate(-bounds.center())
+    painter.drawPixmap(bounds, record, QRectF(record.rect()))
+    painter.restore()
+
+
+@lru_cache(maxsize=1)
+def _haze():
+    return QPixmap(f"{theme.BOOTH}/haze.webp")
+
+
+def draw_haze(painter, bounds, seconds, strength):
+    """Draw one compact frame of the same simulated fog used on the phone."""
+    sheet = _haze()
+    if sheet.isNull():
+        return False
+    row, col = divmod(int(12*seconds) % 72, 9)
+    painter.save()
+    painter.setCompositionMode(QPainter.CompositionMode_Screen)
+    painter.setRenderHint(QPainter.SmoothPixmapTransform)
+    painter.setOpacity(strength)
+    painter.drawPixmap(bounds, sheet, QRectF(256*col+.5, 132*row+.5, 255., 131.))
+    painter.restore()
+    return True
+
+
 # ---------------------------------------------------------------- window backdrop
 class Backdrop:
     """Theme-aware window backdrop cached per size + theme:
+      * booth      — two studio lights, slow drifting wisps behind the transport
       * glass      — deep midnight canvas + soft luminous aurora studio orbs + subtle frosted grain
       * simplistic — pure flat matte charcoal with zero visual noise
       * detailed   — brushed gunmetal hardware vignette + fine rack texture & subtle top specular rule
@@ -425,11 +462,43 @@ class Backdrop:
     def __init__(self):
         self._pm = None
         self._key = None
+        self._smoke = None
+        self._seconds = 0.
         self.translucent = False
 
     def invalidate(self):
         self._key = None
         self._pm = None
+        self._smoke = None
+
+    @staticmethod
+    def smoke_area(widget):
+        # The band ends above the tracks. Never repaint the entire timeline,
+        # analyzer or mixer just to move a wisp of smoke.
+        return QRect(0, 0, widget.width(), min(widget.height(), 174))
+
+    def drift(self, widget, delta):
+        if theme.current_theme() == "booth" and not reduced_motion():
+            self._seconds += min(.2, delta)
+            widget.update(self.smoke_area(widget))
+
+    def _mist(self, painter, widget):
+        if not self._smoke or self._smoke.isNull():
+            return
+        region = self.smoke_area(widget)
+        painter.save()
+        painter.setClipRect(region, Qt.IntersectClip)
+        w, h = region.width(), region.height()
+        s = self._seconds
+        if draw_haze(painter, QRectF(-.08*w, -.35*h, 1.16*w, 1.35*h), .64*s, .21):
+            painter.restore()
+            return
+        for sign, alpha, speed in ((1, .43, .23), (-1, .22, .31)):
+            dx = w * (.13 * math.sin(speed * s) * sign - .16)
+            dy = -h * (.02 + .28 * (1 + math.sin(speed*s*.79 + sign)))
+            painter.setOpacity(alpha)
+            painter.drawPixmap(QRectF(dx, dy, w*1.32, h-dy), self._smoke, QRectF(self._smoke.rect()))
+        painter.restore()
 
     @classmethod
     def grain_tile(cls):
@@ -461,7 +530,20 @@ class Backdrop:
             bg.setAlpha(155 if (self.translucent and tname == "glass") else 255)
             p.fillRect(0, 0, w, h, bg)
 
-            if tname == "glass":
+            if tname == "booth":
+                room = QPixmap(f"{theme.BOOTH}/room.jpg")
+                self._smoke = QPixmap(f"{theme.BOOTH}/mist.png")
+                if not room.isNull():
+                    p.setRenderHint(QPainter.SmoothPixmapTransform)
+                    p.setOpacity(.38)
+                    p.drawPixmap(QRectF(0, 0, w, h), room, QRectF(room.rect()))
+                    p.setOpacity(1.)
+                for x, col in ((0, (233, 24, 52)), (w, (17, 95, 255))):
+                    lamp = QRadialGradient(QPointF(x, h * .23), w * .6)
+                    lamp.setColorAt(0., QColor(*col, 64))
+                    lamp.setColorAt(1., QColor(*col, 0))
+                    p.fillRect(0, 0, w, h, lamp)
+            elif tname == "glass":
                 # Ambient luminous aurora studio orbs behind frosted cards
                 for cx, cy, rad, col_rgba in (
                     (w * 0.14, h * 0.12, max(w, h) * 0.42, (94, 242, 214, 34)),
@@ -494,6 +576,8 @@ class Backdrop:
             p.end()
             self._pm = pm
         painter.drawPixmap(0, 0, self._pm)
+        if tname == "booth":
+            self._mist(painter, widget)
 
 
 def windows_build() -> int:

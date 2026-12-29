@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0c13"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#07080b"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="SIB Studio"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; media-src blob: 'self'; img-src 'self' blob: data:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">
@@ -9,66 +9,74 @@
 <title>SIB Studio Mixer</title><link rel="stylesheet" href="studio.css">
 </head>
 <body>
-<header><div class="brand"><img src="icon.png" width="46" height="46" alt="SIB Studio Mixer"><span>Studio Mixer</span></div>
+<div class="boothSmoke" aria-hidden="true"></div>
+<header><button type="button" class="brand" id="about" aria-label="SIB Studio Mixer credits"><img src="mark.webp" width="70" height="32" alt="SIB"><span>Shadows<br>in the Booth</span></button>
 <div class="row"><button data-tab="settings" class="icon" id="downloads" aria-label="Offline studio" data-icon="download"></button>
-<button class="icon" id="open" aria-label="Open project" data-icon="folder"></button></div></header>
+<button class="icon" id="open" aria-label="Open files" data-icon="folder"></button></div></header>
 <main>
 <div id="status" role="status" hidden><div class="row apart"><span id="message"></span><strong id="percent"></strong><button id="cancel">Cancel</button></div><progress max="100" value="1"></progress></div>
 <div id="alert" role="alert" hidden></div>
 <section id="make" class="tab">
-<div class="row apart makeTitle"><h1>Beat maker</h1><button id="dice" data-icon="shuffle">Surprise me</button></div>
+<h1 class="srOnly">Beat maker</h1>
 <div class="hero">
-<div class="sleeve" aria-hidden="true"><div class="disc"><div class="labelArt"><b>SIB</b><i></i><small>STUDIO</small></div></div></div>
-<div id="tag">PRESET 01</div>
+<img class="sleeve" src="booth.webp" alt="Red Eyes and Blue Eyes at the mic" fetchpriority="high" draggable="false">
+<div class="coverFoot">
+<div class="vinyl" aria-hidden="true"></div>
+<div class="caption"><div id="tag">PRESET 01</div>
 <div class="preset"><select id="preset" aria-label="Producer presets"></select><span id="presetName" aria-live="polite"></span><span data-icon="down"></span></div>
-<div id="meta"></div>
-<div class="row browse"><button id="prevPreset" class="icon" data-icon="left" aria-label="Previous preset"></button><button id="nextPreset" class="icon" data-icon="right" aria-label="Next preset"></button><span id="position"></span></div>
+<div id="meta" class="srOnly"></div></div>
+<div class="row browse"><button id="prevPreset" class="icon" data-icon="left" aria-label="Previous preset"></button><button id="dice" class="icon" data-icon="shuffle" aria-label="Random preset"></button><button id="nextPreset" class="icon" data-icon="right" aria-label="Next preset"></button></div>
+</div>
 </div>
 <form id="compose">
-<div class="row apart"><label for="idea" class="heading">Your idea</label><div class="row"><button type="button" id="addAudio" class="text" data-icon="mic">Add audio</button><button type="button" id="blank" class="text">Clear</button></div></div>
-<textarea id="idea" rows="3" placeholder="Describe the instruments, groove and mood…"></textarea>
+<div class="row apart ideaHeading"><label for="idea" class="heading">Beat idea</label><div class="row"><button type="button" id="addAudio" class="text" data-icon="mic">Add audio</button><button type="button" id="blank" class="text">Clear</button></div></div>
+<textarea id="idea" rows="3" placeholder="Describe your sound…"></textarea>
 <div class="fields" id="primary"></div>
-<div class="row apart choices"><label class="vocalSwitch"><input id="beatVocals" type="checkbox" role="switch"><span>Beat vocals</span></label><label class="vocalSwitch"><input id="atmosphere" type="checkbox" role="switch"><span>Atmospheric FX</span></label></div>
+<div class="row apart choices">
+<label class="vocalSwitch"><input id="beatVocals" type="checkbox" role="switch" aria-label="Beat vocals"><span>Vocals</span></label>
+<label class="vocalSwitch"><input id="atmosphere" type="checkbox" role="switch" aria-label="Atmospheric FX"><span>Ambience</span></label>
+<label class="vocalSwitch"><input type="checkbox" id="takes" role="switch" aria-label="Auto Producer: compare 3 takes" checked><span>3 takes</span></label>
+</div>
 <div class="fields" id="layers" hidden></div>
-<button type="submit" class="main" id="generate" data-icon="spark" disabled>Generate beat</button>
-<label class="switch"><input type="checkbox" id="takes"> Offer 3 takes</label>
-<p class="hint">Start with four bars. Render the full song in Session.</p>
+<button type="submit" class="main" id="generate" data-icon="wave" disabled>Generate beat</button>
 
-<details id="capture"><summary data-icon="mic">Start with your audio</summary>
-<p>Hum, beatbox, play an instrument or tap a rhythm. A short, clear phrase works best.</p>
-<div class="fields"><label class="wide">How to use it<select id="source"><option value="replay">Replay melody with new instruments</option><option value="sample">Play my original instrument</option><option value="hum">Follow my humming</option><option value="beatbox">Follow my beatbox</option></select></label></div>
+<details id="capture"><summary data-icon="mic">Record & sample</summary>
+<div class="fields"><label class="wide">Source<select id="source"><option value="replay">Replay my melody</option><option value="sample">Keep my recording</option><option value="hum">Hum a melody</option><option value="beatbox">Beatbox</option></select></label></div>
 <div class="row equal"><button id="record" data-icon="mic" type="button">Record</button><button id="clip" type="button" data-icon="folder">Audio file</button></div>
 <input hidden type="file" id="clipFile" accept="audio/*,.m4a,.wav,.mp3,.flac">
 <audio controls id="inputAudio" hidden></audio><p id="captureInfo"></p>
 <div class="row equal" id="pads"><button type="button" data-hit="kick">Kick</button><button type="button" data-hit="snare">Snare</button><button type="button" data-hit="hat">Hat</button></div>
-<div class="row apart"><span id="padInfo">Tap to start finger drumming</span><button id="resetCapture" type="button" class="text">Reset input</button></div></details>
-<details><summary data-icon="sliders">Producer controls</summary><div class="fields" id="advanced"></div></details>
-<details><summary data-icon="keys">Instruments & vocals</summary><div class="fields" id="band"></div></details>
+<div class="row apart"><span id="padInfo">Tap a rhythm</span><button id="resetCapture" type="button" class="text">Reset</button></div></details>
+<details id="producer"><summary data-icon="sliders">Fine-tune</summary><div class="fields" id="advanced"></div>
+<label class="switch"><input type="checkbox" id="pocket" checked> Vocal space</label>
+<p>Set a seed to repeat a beat. Leave blank for fresh takes.</p>
+<button type="button" id="newIdea" class="text">Suggest an idea</button></details>
+<details><summary data-icon="keys">Instruments</summary><div class="fields" id="band"></div></details>
 </form></section>
 <section id="session" class="tab" hidden>
-<div class="row apart"><h1>Session</h1><button class="text" data-icon="pen" data-tab="write">Write lyrics</button></div><div id="empty" class="empty"><span data-icon="wave"></span><h2>Your studio is ready</h2><p>Generate a beat or open a project from Files.</p>
-<button class="main" data-tab="make">Make a beat</button></div>
+<h1 class="srOnly">Session</h1><div id="empty" class="empty"><div class="vinyl"></div><h2>Start a session</h2>
+<button class="main" data-tab="make">Make a beat</button><button class="text" data-tab="library">Open library</button></div>
 <div id="loaded" hidden>
 <div id="takeTabs" class="row equal"></div>
-<div class="player"><div class="row apart"><div id="playTag"></div><div class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div></div><h2 id="title"></h2><p id="subtitle"></p>
+<div id="monitor" class="row equal"></div>
+<div class="player"><div class="vinyl" aria-hidden="true"></div><div class="row apart"><div id="playTag"></div><div class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div></div><h2 id="title"></h2><p id="subtitle"></p>
 <div class="waveform"><canvas id="wave"></canvas><input type="range" id="seek" aria-label="Seek" min="0" max="1000" value="0"></div>
 <div class="row apart clock"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
 <div class="row transport"><button class="icon" data-icon="restart" id="restart" aria-label="Restart"></button><button class="circle" id="play" data-icon="play" aria-label="Play"></button><button class="icon" id="loop" data-icon="loop" aria-label="Loop" aria-pressed="false"></button></div>
 <audio id="player" preload="auto" playsinline></audio></div>
-<div id="voiceControl"></div><div id="locations" class="chips"></div><div id="songActions"></div>
+<div id="locations" class="chips"></div><div id="songActions"></div>
 <div class="row equal"><button id="save" data-icon="save">Save</button><button id="share" data-icon="share">Share</button></div>
 <button data-tab="write" id="songLyrics" data-icon="pen"><span>Lyrics<small id="excerpt">Start writing to this beat</small></span><span data-icon="right"></span></button>
-<div id="project"></div><div id="edits"></div>
+<div id="project"></div><div id="voiceControl"></div><div id="edits"></div>
 </div></section>
 <section id="write" class="tab" hidden>
-<div class="row apart"><h1>Lyrics</h1><button class="text" id="drafts" data-icon="folder">Drafts</button></div>
-<div class="row equal exchange"><button id="getProject" data-icon="folder">Open SIB lyrics</button><button id="toWindows" data-icon="share">Send to Windows</button></div>
+<div class="banner"><h1>Lyrics</h1><button id="drafts" data-icon="folder">Drafts</button></div>
 <input type="file" id="lyricFile" hidden>
 <div class="row apart"><input id="songTitle" aria-label="Song title" maxlength="90" placeholder="Untitled song"><button id="sendLyrics" class="icon" data-icon="share" aria-label="Share lyrics"></button></div>
 <div class="row apart"><small id="draftStatus" role="status"></small><button class="text" id="rehearse" data-icon="mic">Rehearse</button></div>
 <div class="paper">
 <div class="row apart"><span id="lineCount">Start a line</span><button class="text" id="structure">+ Section</button></div>
-<textarea id="lyrics" rows="7" aria-label="Lyrics" placeholder="Write your first line…&#10;Start a new line for the next bar." spellcheck="true"></textarea>
+<textarea id="lyrics" rows="7" aria-label="Lyrics" placeholder="Write your first line…" spellcheck="true"></textarea>
 <div id="syllables" aria-hidden="true"></div><div class="row apart"><span id="lyricStats"></span><button id="undoLine" class="text" hidden>Undo rewrite</button></div>
 </div>
 <div class="row equal" id="assist"><button data-pane="rhymes" aria-pressed="true">Rhymes</button><button data-pane="ideas" aria-pressed="false">Ideas</button><button data-pane="check" aria-pressed="false">Flow</button></div>
@@ -83,18 +91,25 @@
 <label>Tempo · BPM<input id="lyricBpm" type="number" inputmode="decimal" min="30" max="300" value="100"></label>
 <label>First bar<input id="firstBar" type="number" inputmode="numeric" min="1" max="999" value="1"></label>
 <label>Bars per line<input id="lineBars" type="number" inputmode="decimal" min="0.25" max="8" step="0.25" value="1"></label></div>
-<p>Rehearse with the current track. Tap Sync as each line begins to set its timing.</p></details>
-<p>Drafts save on this device. Open a Windows .sibproj here without its audio, or use Library for a project with audio. Save in Session to link your draft to a beat.</p>
+<p>In Rehearse, tap Sync at the start of each line.</p></details>
+<div class="row equal exchange"><button id="getProject" data-icon="folder">Open lyrics</button><button id="toWindows" data-icon="share">To Windows</button></div>
 </section>
-<section id="library" class="tab" hidden><h1>Library</h1><button class="main" id="browse" data-icon="folder">Open files or ZIP</button>
-<p>Open a .sibbeat.json, an audio mix, or a .sibproj with its Audio files. You can also ZIP the whole project folder.</p>
+<section id="library" class="tab" hidden><div class="banner"><div class="vinyl" aria-hidden="true"></div><img class="mixtape" alt="" src="tape.png"><h1>Library</h1><button id="browse" data-icon="folder">Open files</button></div>
 <h2>On this device</h2><div id="find" class="row" hidden><input type="search" id="search" placeholder="Search beats or BPM" aria-label="Search beats or BPM"><button id="favorites" data-icon="heart" aria-pressed="false">Favorites</button></div><div id="saved"></div><p id="storage"></p></section>
-<section id="settings" class="tab" hidden><h1>Offline studio</h1>
-<div class="panel"><h2>Install on iPhone</h2><p>In Safari, tap Share → Add to Home Screen. Turn on Open as Web App if shown and tap Add.</p>
-<h2>Instrument library</h2><p id="cacheState">The engine and instruments download as you use them. On Wi-Fi, save the full library for travel.</p>
-<button id="offline" data-icon="download">Download everything</button></div>
-<div class="panel"><h2>About SIB</h2><p id="credits"></p>
-<p><a href="Session-credits.txt">Instrument credits</a> · <a href="Cabinet-credits.txt">Cabinet IR</a> · <a href="notices.txt">Software</a> · <a href="CMUDICT_LICENSE.txt">Dictionary</a> · <a href="WORD_FREQ_LICENSE.txt">Word ranks</a></p></div>
+<section id="settings" class="tab" hidden><h1>Studio</h1>
+<div class="panel credits" id="credits">
+<img src="booth.webp" alt="Red Eyes and Blue Eyes in the booth" width="720" height="372">
+<h2>Shadows in the Booth</h2>
+<div class="duo" id="creators"></div>
+<blockquote><span id="dedication"></span><cite>— Tevin</cite></blockquote>
+<small id="version"></small></div>
+<details id="offlinePanel"><summary data-icon="download">Offline studio</summary>
+<p id="cacheState">Save the full instrument library over Wi-Fi.</p>
+<button id="offline" data-icon="download">Download all</button>
+<p>iPhone: Safari → Share → Add to Home Screen.</p></details>
+<details><summary data-icon="heart">Beat memory</summary><p id="memoryState"></p><button id="forget">Reset memory</button></details>
+<details><summary data-icon="stack">Credits & licenses</summary><p id="voiceCredit"></p>
+<p><a href="Session-credits.txt">Instruments</a> · <a href="Cabinet-credits.txt">Cabinet IR</a> · <a href="notices.txt">Software</a> · <a href="CMUDICT_LICENSE.txt">Dictionary</a> · <a href="WORD_FREQ_LICENSE.txt">Word ranks</a></p></details>
 </section>
 </main>
 <aside id="mini" hidden aria-label="Now playing">
@@ -102,7 +117,7 @@
 <button id="miniPlay" class="icon" aria-label="Play" data-icon="play"></button>
 <button id="miniShare" class="icon" aria-label="Share current beat" data-icon="share"></button>
 </aside>
-<nav aria-label="Studio"><div class="indicator" aria-hidden="true"></div><button data-tab="make" data-icon="wave">Create</button><button data-tab="session" data-icon="sliders">Session</button><button data-tab="write" data-icon="pen">Lyrics</button><button data-tab="library" data-icon="stack">Library</button><button data-tab="settings" data-icon="download">Offline</button></nav>
+<nav aria-label="Studio"><div class="indicator" aria-hidden="true"></div><button data-tab="make" data-icon="wave">Create</button><button data-tab="session" data-icon="sliders">Session</button><button data-tab="write" data-icon="mic">Lyrics</button><button data-tab="library" data-icon="vinyl">Library</button><button data-tab="settings" data-icon="dots">More</button></nav>
 <input type="file" id="files" multiple hidden>
 <dialog id="stage"><div class="row apart"><h2>Rehearse</h2><button class="icon" data-icon="close" aria-label="Close rehearsal" id="exitStage"></button></div>
 <div id="cues"></div><div class="row apart"><span id="syncInfo"></span><button id="resetSync" class="text">Reset timing</button></div>

@@ -208,9 +208,12 @@ def offbeats(plan, mode, bar, kit):
     return sorted(out, key=lambda hit: hit[0])
 
 
+ROLL_STYLES = ("auto", "written", "triplets", "fast")
+
+
 def can_tune(plan):
     return (available(plan) and plan.get("density") != "original"
-            and style(plan) in ("auto", "written", "triplets", "fast"))
+            and style(plan) in ROLL_STYLES)
 
 
 def tuning(plan):

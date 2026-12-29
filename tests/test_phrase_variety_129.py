@@ -5,6 +5,29 @@ import pytest
 from sib_studio.core.beatgen import country, drums, engine as E, flow, theory
 
 
+def test_radio_fiddle_resolves_against_the_alternating_fifth_on_both_returns():
+    from sib_studio.core.beatgen import performance, producer
+    plan = producer.shortlist(idea="modern country radio instrumental", seed=2378, length="auto_song")[2]
+    assert plan["sounds"]["melody"] == "live:solo"
+    legacy = dict(plan, design={k:v for k,v in plan["design"].items() if k != "country_suspensions"})
+    old, now = (E.arrange(p)[0] for p in (legacy, plan))
+    for bar in (24, 44):
+        def phrase(score):
+            return [n for n in score["melody"] if n[0]//16 == bar]
+        a, b = phrase(old), phrase(now)
+        assert [n[2] for n in a] == [n[2] for n in b] == [66, 71, 67, 66]
+        assert b[:2] == a[:2] and b[-1] == a[-1] and b[2][0] > a[2][0]
+        assert (bar*16+8, 30) in {(t, m) for t, _, m, *_ in now["bass"]}
+        for score, lo, hi in ((old, .26, .34), (now, .09, .21)):
+            played, _, _ = performance.perform(plan, "melody", score["melody"])
+            held, = [d*15/plan["bpm"] for t,d,m,*_ in played if bar*16+7 <= t < bar*16+10 and m == 67]
+            assert lo < held < hi
+    assert old["bass"] == now["bass"] and old["drums"] == now["drums"]
+    assert E.arrange(E.deserialize_plan(E.serializable_plan(plan)))[0] == now
+    for key in ("melody", "chords"):
+        assert E.arrange(dict(plan, edited_parts=[key])) == E.arrange(dict(legacy, edited_parts=[key]))
+
+
 @pytest.mark.parametrize("key", ("late", "float"))
 def test_atmospheric_phrases_start_in_different_parts_of_the_beat(key):
     calls, lines = [], set()

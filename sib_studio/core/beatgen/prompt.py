@@ -436,6 +436,8 @@ def section_requests(text):
     """Remove local directions from global casting. Store visits, not bar offsets."""
     if not re.search(r"\b(?:intro|verses?|(?:pre)?(?:hooks?|chorus(?:es)?)|bridge|outro)\b", text or "", re.I):
         return text, []
+    from . import motion
+    text = motion.player_text(text)
     text = _COUNTED_PLAYER.sub(r"\g<count> intro with only \g<player>", text)
     clean = list(text)
     rules = []

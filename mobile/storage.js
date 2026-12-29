@@ -23,7 +23,7 @@ export async function save(item){
  const data=await item.audio.arrayBuffer()
  await tx('readwrite',s=>{
    s.put({id:'audio-'+id,data,editor:item.editor})
-   return s.put({id,name:item.name,draftId:item.draftId,plan:item.plan,part:item.part,created:Date.now(),type:item.audio.type})
+    return s.put({id,name:item.name,draftId:item.draftId,plan:item.plan,part:item.part,medium:item.medium,created:Date.now(),type:item.audio.type})
  })
  return id
 }
@@ -53,10 +53,11 @@ export async function library(load){
  const list=await Promise.all(keys.filter(id=>!id.startsWith('audio-')).map(id=>tx('readonly',s=>s.get(id))))
  if(current!==revision)return
  $('#find').hidden=!list.length
- if(!list.length)box.append(el('p','Tap Save in Session to keep a copy of a beat here.'))
+ if(!list.length)box.append(el('p','Saved beats appear here.'))
  for(const item of list.sort((a,b)=>b.created-a.created)){
   const row=el('div','','item'),b=btn(item.name,()=>load(item))
-  b.append(el('small',new Date(item.created).toLocaleDateString()+' · '+(item.plan?item.plan.bpm+' BPM · '+item.part:'Audio')))
+  row.dataset.medium=item.medium||(item.plan?'vinyl':'cd')
+  b.append(el('small',new Date(item.created).toLocaleDateString()+' · '+(item.plan?item.plan.bpm+' BPM · '+item.part:item.medium==='tape'?'Project preview':'Audio')))
   row.dataset.key=(item.name+' '+(item.plan?.bpm||'')+' BPM '+(item.plan?.style||'')).toLowerCase()
   const heart=btn('',async()=>{
    heart.disabled=true
@@ -80,10 +81,10 @@ export async function library(load){
   box.append(row)
  }
  if(list.length){
-  const empty=el('p','No matches. Try another search or turn off Favorites.')
+  const empty=el('p','No matches.')
   empty.id='noResults';box.append(empty);filterLibrary()
  }
- $('#storage').textContent='This library stays in this browser or Home Screen app. Export important beats to Files for backup.'
+ $('#storage').textContent=list.length?'Local copies only. Export for backup.':''
 }
 export async function share(file){
  try{

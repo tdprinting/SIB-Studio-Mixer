@@ -6,7 +6,7 @@ const pad=$('#lyrics'),audio=$('#player'),status=$('#draftStatus')
 const schemes=['Previous line','Two lines up (ABAB)',"Section's main rhyme"]
 const modes={end:'end',internal:'all',perfect:'strict end',off:'off'}
 function excerpt(){
- $('#excerpt').textContent=pad.value.split('\n').find(s=>s.trim()&&!s.startsWith('['))||'Start writing to this beat'
+ $('#excerpt').textContent=pad.value.split('\n').find(s=>s.trim()&&!s.startsWith('['))||''
 }
 const prefix='sib-draft-',current='sib-current-draft'
 const fields=['songTitle','concept','lyricBpm','firstBar','lineBars','scheme','rhymeMode']
@@ -128,7 +128,7 @@ function failed(){
 function pump(){
  if(running||!queued)return
  if(!worker){
-  $('#toolsState').textContent='Opening the English rhyme dictionary…'
+  $('#toolsState').textContent='Loading rhymes…'
   worker=new Worker('words.js')
   worker.onerror=failed
   worker.onmessage=({data})=>{
@@ -210,11 +210,11 @@ function display({lines,ideas,issues,groups,stats}){
  const box=$('#matches'),bank=$('#starters'),report=$('#report')
  box.replaceChildren();bank.replaceChildren();report.replaceChildren()
  if(ideas.target){
-  box.append(el('p','Rhymes for “'+ideas.target+'” · tap to insert'))
+  box.append(el('p','Rhymes for “'+ideas.target+'”'))
   const {perfect,multi,near}=ideas.rhymes
   chips(box,'Perfect',perfect);chips(box,'Multi-syllable',multi);chips(box,'Slant',near)
   if(!perfect.length&&!multi.length&&!near.length)box.append(el('p','Try another word or spelling.'))
- }else box.append(el('p','Start a line or search for a word. Select text in your lyrics to replace it with a rhyme.'))
+ }else box.append(el('p','Write a line or search above.'))
  chips(bank,'On theme',ideas.word_bank)
  chips(bank,'Line endings',ideas.endings.map(x=>x[0]))
  for(const tip of ideas.tips.slice(0,2))bank.append(el('p',tip))

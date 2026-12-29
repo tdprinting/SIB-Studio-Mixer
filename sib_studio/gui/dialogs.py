@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QDialog, QFormLayout, QComboBox, QSpinBox, QDoubl
                                QVBoxLayout, QLabel, QCheckBox, QLineEdit, QPushButton, QHBoxLayout, QFileDialog,
                                QGroupBox, QRadioButton, QButtonGroup, QTabWidget, QWidget, QMessageBox)
 
-from .. import APP_NAME, APP_LONG_NAME, __version__, CREATORS
+from .. import APP_NAME, APP_LONG_NAME, __version__, CREATORS, DEDICATION
 from . import theme, glass
 from .audio_engine import list_devices, default_devices
 from ..core.audition import find_audition
@@ -116,7 +116,7 @@ class AudioSettingsDialog(QDialog):
         idx_t = self.theme_box.findData(theme.current_theme())
         if idx_t >= 0:
             self.theme_box.setCurrentIndex(idx_t)
-        self.theme_box.setToolTip("Switch between Frosted Glass, Simplistic Minimal, and Detailed Studio Console themes")
+        self.theme_box.setToolTip("Choose Shadows in the Booth, Glass, Simplistic or Detailed")
         form.addRow("Theme", self.theme_box)
         self.level = QComboBox()
         self.level.addItems(levels.LEVELS)
@@ -454,7 +454,9 @@ class AboutDialog(QDialog):
         self.setMinimumWidth(460)
         lay = QVBoxLayout(self)
         logo = QLabel()
-        pm = QPixmap(os.path.join(os.path.dirname(__file__), "..", "..", "assets", "brand", "logo_wide.png"))
+        pm = QPixmap(os.path.join(theme.BOOTH, "cover.jpg"))
+        if pm.isNull():
+            pm = QPixmap(os.path.join(os.path.dirname(__file__), "..", "..", "assets", "brand", "logo_wide.png"))
         if not pm.isNull():
             dpr = self.devicePixelRatioF()
             pm = pm.scaledToWidth(int(340 * dpr), Qt.SmoothTransformation)
@@ -468,15 +470,16 @@ class AboutDialog(QDialog):
                    f"<span style='color:{theme.MUTED}'>Version {__version__}</span></div>")
         t.setAlignment(Qt.AlignCenter)
         lay.addWidget(t)
-        cols = [theme.RED, theme.BLUE]
+        cols = [theme.THEMES["booth"][c] for c in ("RED", "BLUE")]
         cred = "<br>".join(
-            f"<span style='font-size:12pt'><b>{n}</b> &nbsp;<span style='color:{cols[i % 2]}'>({nick})</span></span>"
+            f"<span style='font-size:12pt'><b style='color:{cols[i % 2]}'>{nick}</b> ({n})</span>"
             for i, (n, nick) in enumerate(CREATORS))
         c = QLabel(f"<div style='text-align:center'><span style='color:{theme.MUTED}'>CREATED BY</span><br>{cred}</div>")
         c.setAlignment(Qt.AlignCenter)
         lay.addWidget(c)
-        d = QLabel("Record over beats, auto-match vocals to the beat's key and tempo, tune, de-breath,\n"
-                   "clean and polish rap vocals to studio quality — and send it all to Adobe Audition.")
+        d = QLabel(f"<i>{DEDICATION}</i><br>— Tevin")
+        d.setWordWrap(True)
+        d.setContentsMargins(24, 8, 24, 8)
         d.setAlignment(Qt.AlignCenter)
         d.setObjectName("muted")
         lay.addWidget(d)

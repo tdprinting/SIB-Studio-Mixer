@@ -123,3 +123,44 @@ def test_solo_mute_and_fx_fader_follow_the_saved_mix_and_stems(tmp_path):
     assert loaded["mixer"] == solo["mixer"]
     assert not E.score_changes(E.arrange(loaded)[0],ev)
     assert E.mix_mutes(dict(loaded,mixer=dict(loaded["mixer"],solo=[]))) == {"bass","counter"}
+
+
+@pytest.mark.parametrize("idea,solo,muted", [
+    ("atmospheric rap with a beat switch", [], ["chords"]),
+    ("dark trap beat with 808 and granular pad", ["bass","melody"], []),
+    ("after hours with a duet", [], ["counter","drums"]),
+    ("country instrumental with fiddle", [], []),
+    ("late-night instrumental", [], [*E.PARTS,"fx"]),
+])
+def test_stereo_print_releases_the_last_bus_and_preserves_the_mix(idea,solo,muted,monkeypatch):
+    from sib_studio.core.beatgen import mixing
+    sr = 12000
+    p = E.make_plan(idea, length="auto_song", seed=232, bpm=137.25,
+                    part_gains={"drums":.88,"melody":.74,"fx":.33},
+                    custom_sections=[["Intro",1,.5,["chords"]],["Hook",4,1.,E.PARTS]])
+    p["mixer"] = dict(muted=muted,solo=solo)
+    step = 15./p["bpm"]
+    units = E.render_units(p,sr)
+    fx = mixing.transition_track(p,E.sections(p),step,len(units["bass"]),sr)
+    master = E.master_from_processed(p,units,fx,sr,step)
+    recording = E.recording_mix(p,units,fx,sr)
+    muted = E.mix_mutes(p)
+    baseline = E.aligned_stems(p,units,fx,sr)
+    consumed = E.aligned_stems(p,units,fx,sr,consume=True)
+    assert not units and set(consumed) == set(baseline)
+    for k in baseline:
+        np.testing.assert_array_equal(baseline[k],consumed[k])
+    rendered = []
+    orig = E.process_stems
+    def render(*args,**kwargs):
+        assert all(ref() is None for k,ref in rendered)
+        new = orig(*args,**kwargs)
+        rendered.extend((k,weakref.ref(v)) for k,v in new.items())
+        return new
+    monkeypatch.setattr(E,"process_stems",render)
+    for target, tracking in ((master,False),(recording,True)):
+        rendered.clear()
+        actual = E.render_mix(p,sr,recording=tracking)
+        np.testing.assert_array_equal(actual,target)
+        assert {k for k,ref in rendered} == set(E.PARTS)-muted
+        assert all(ref() is None for k,ref in rendered)

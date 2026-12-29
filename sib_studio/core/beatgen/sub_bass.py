@@ -140,7 +140,11 @@ def label(plan):
 
 def harmonics(plan):
     return ((plan.get("design") or {}).get("sub_harmonics") == 1
-            and voice(plan) in _PRESENCE)
+            and can_shape(plan))
+
+
+def can_shape(plan):
+    return voice(plan) in _PRESENCE
 
 
 def low(plan):
@@ -435,6 +439,7 @@ _ENV = {
 # The fourth through eighth harmonics put a quiet pitch cue around 200–400 Hz
 # even when a speaker can't reproduce the root. Keep the brighter Punch softer.
 _PRESENCE = {"round": .95, "punch": .67}
+HARMONIC_VOICES = tuple(_PRESENCE)
 _OVERTONES = {4: .034, 5: .048, 6: .062, 7: .025, 8: .04}
 
 
