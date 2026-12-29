@@ -88,8 +88,8 @@ def hands(plan, bar, hits):
     return sorted(result)
 
 
-def _moving_guide(pairs, guides, hand, end, volume, foreground, collision):
-    """Play a requested color on just one side of a held passing note."""
+def _staggered(pairs, guides, hand, end, volume, foreground, collision, *, upper=False):
+    """Let one bow carry the harmony while the other enters around the singer."""
     # When a ninth is a semitone below the singer's third, a sustained
     # pair can omit the extension. Let one player change bow in a gap.
     # Keep the other voice still, with no more than two players sounding.
@@ -97,24 +97,35 @@ def _moving_guide(pairs, guides, hand, end, volume, foreground, collision):
     # ninth the melody can lean on the third at both ends of the bar.
     options = []
     for low, high in pairs:
+        anchor, moving = (high, low) if upper else (low, high)
         if any(pc not in (low%12, high%12) for pc in guides):
             continue
-        if collision(low, 0, end):
+        if collision(anchor, 0, end):
             continue
-        stops = [(t, t+d) for t,d,m,_ in foreground if abs(m-high) in (1, 13)]
+        stops = [(t, t+d) for t,d,m,_ in foreground if abs(m-moving) in (1, 13)]
         start = 0
         for onset, release in sorted(stops)+[(end+.25, end)]:
             duration = min(end, onset-.25)-start
             if duration >= 2.65:
                 effort = (abs(hand[0]-low)+abs(hand[1]-high)-.4*duration
-                          + collision(high, start, start+duration))
+                          + collision(moving, start, start+duration))
                 options.append((effort, low, high, start, duration))
             start = max(start, round(release+.2, 4))
     if options:
         _, low, high, start, length = min(options)
+        if upper:
+            return ([(0, end, high, round(volume*.86)),
+                     (start, round(length, 4), low, round(volume*.83))], (low, high))
         return ([(0, end, low, round(volume*.83)),
                  (start, round(length, 4), high, round(volume*.86))], (low, high))
 
+
+def _moving_guide(pairs, guides, hand, end, volume, foreground, collision):
+    """Play a requested color on just one side of a held passing note."""
+    part = _staggered(pairs, guides, hand, end, volume, foreground, collision)
+    if part:
+        return part
+    options = []
     for t in (8, 4, 12):
         if t > end-3.:
             continue
@@ -144,7 +155,8 @@ def _moving_guide(pairs, guides, hand, end, volume, foreground, collision):
     return line, second
 
 
-def _bow(notes, chord, previous, bar, broken, busy, foreground=(), *, handover=False, stagger=False):
+def _bow(notes, chord, previous, bar, broken, busy, foreground=(), *, handover=False, stagger=False,
+         upper_anchor=False):
     """Give the section a moving upper line over a held inner voice.
 
     Doubling a sub root with a violin sample required an extreme downward
@@ -221,6 +233,10 @@ def _bow(notes, chord, previous, bar, broken, busy, foreground=(), *, handover=F
     missing = any(pc not in (base%12, top%12) for pc in bar.guides)
     if missing or (handover and stagger and foreground and (rub(base, 0, release) or rub(top, entry, end))):
         change = _moving_guide(pairs, bar.guides, (low, high), end, v, foreground, collision)
+        if not change and upper_anchor:
+            # A duet can occupy every lower inversion at the downbeat.
+            # Reverse the handover while keeping both players in range.
+            change = _staggered(pairs, bar.guides, (low, high), end, v, foreground, collision, upper=True)
         if change:
             return change
     result = [(0, release, base, round(v * .83))]
@@ -282,6 +298,16 @@ def _echo(plan, bar, chord, last, scale):
     start = {"late": 7, "push": 3, "float": 5, "swing": 6}[key]
     interval = max(-5, min(5, (b[2]-a[2]) * (-1 if bar.visit else 1)))
     end = phrases.nearest(min(72, b[2]), chord, 55, 76)
+    if (plan["design"].get("line_spacing") == 1 and bar.root_pc is not None
+            and not (plan["scale"] == "phrygian" and bar.root_pc == plan["root"])
+            and not plan.get("fixed_harmony") and not plan.get("custom_sections")
+            and "chords" not in plan.get("edited_parts", ())):
+        # The echo has only two attacks. Keep the pickup's length and
+        # direction, but leave a flat ninth over the bass to shorter runs.
+        # A Phrygian tonic has a dedicated short pickup after this pass.
+        avoid = (bar.root_pc+1) % 12
+        if avoid not in chord:
+            scale = scale - {avoid}
     first = phrases.nearest(end-interval, scale, 55, 76)
     if first == end:
         return [(start, min(6., bar.cut-start-.3), end, round(a[3]*.68))]
@@ -310,6 +336,7 @@ def arrange(plan, score, chart):
         for t, *args in score[part]:
             lanes[part][int(t//16)].append((t % 16, *args))
     previous = None
+    lifted = {}
     for i, (bar, chord, parts) in enumerate(chart):
         notes = lanes["chords"][i]
         line = lanes["melody"][i]
@@ -317,14 +344,30 @@ def arrange(plan, score, chart):
         if (replies and not line and not vocal and bar.role == "Verse"
                 and parts & {"melody", "melody_soft"} and i not in getattr(score["melody"], "solos", ())):
             prior = lanes["melody"][i-1] if i else []
-            line.extend(_echo(plan, bar, chord, prior[-1] if prior else None, scale))
+            echo = _echo(plan, bar, chord, prior[-1] if prior else None, scale)
+            if (echo and plan["scale"] == "phrygian" and plan["design"].get("modal_turns") == 1
+                    and songcraft.active(plan) and not plan.get("fixed_harmony") and "chords" not in edits):
+                echo = songcraft.phrygian_turn(echo, plan["root"], chord, plan["bpm"])
+            line.extend(echo)
         if comp and notes and strings:
             broken = plan.get("chord_rhythm") in ("broken", "arp")
             front = line + vocal if listen else ()
             lanes["chords"][i], previous = _bow(
                 notes, chord, previous, bar, broken, bool(vocal), front,
                 handover=plan["design"].get("ring_clearance") == 1,
-                stagger=plan["design"].get("harmony_performance") == 1)
+                stagger=plan["design"].get("harmony_performance") == 1,
+                upper_anchor=plan["design"].get("line_spacing") == 1 and bar.role == "Pre-Hook")
+            # A later motif can replace the passing note that made the
+            # lower bow lift early. Keep the inversion and the upper line;
+            # a moving guide that changes pitch needs its original gate.
+            if (previous and front and
+                    (bar.role == "Pre-Hook" and (plan["design"].get("pre_hook_theme")
+                                                  or plan["design"].get("vocal_lift")) or
+                     bar.role == "Bridge" and plan["design"].get("bridge_theme"))):
+                first, *others = lanes["chords"][i]
+                end = max(t+d for t,d,*_ in others)
+                if first[2] == previous[0] and first[1] < end:
+                    lifted[i] = first[2], end
         elif comp and notes and keys:
             lanes["chords"][i] = _keys(notes, bar, line or vocal, accent)
         else:
@@ -333,3 +376,19 @@ def arrange(plan, score, chart):
         if changed:
             score[part][:] = [(16*i+t, *args) for i, group in enumerate(lanes[part])
                               for t, *args in group]
+    return lifted
+
+
+def finish_bows(score, lifted):
+    """Keep the low bow under a new melody when the old dissonance is gone."""
+    if not lifted:
+        return
+    for part in ("melody", "counter"):
+        for t, _, pitch, _ in score[part]:
+            i = int(t//16)
+            if i in lifted and abs(lifted[i][0]-pitch) in (1, 13):
+                del lifted[i]
+    for j, (t, d, pitch, v) in enumerate(score["chords"]):
+        i = int(t//16)
+        if not t % 16 and i in lifted and pitch == lifted[i][0]:
+            score["chords"][j] = t, lifted[i][1], pitch, v

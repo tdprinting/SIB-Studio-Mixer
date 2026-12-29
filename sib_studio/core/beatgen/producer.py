@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import random
 
-from . import engine, theory, sounds, variation, motion
+from . import engine, theory, sounds, variation, motion, hook_harmony
 from .brain import melody_features
 
 
@@ -31,15 +31,22 @@ def _played_hook(plan, score, width):
     source = getattr(score, "source", score)
     start = getattr(score, "start", 0)
     heard = {}
+    muted = engine.refrain.muted_layers(plan)
     for part in ("melody", "counter", "chords", "bass"):
         written = source[part]
         first = sum(n[0] < start for n in written) if start else 0
-        count = sum(n[0] < width for n in score[part])
+        # The singer must perform the complete line before we mute a layer.
+        # Removing a syllable first would change the timing of later attacks.
+        vocals = part == "counter" and muted
+        count = (sum(n[0] < start+width for n in written)-first if vocals
+                 else sum(n[0] < width for n in score[part]))
         line = heard[part] = []
         if not count:
             continue
         notes, swing, _ = performance.perform(plan, part, written)
-        for t, d, key, velocity, *_ in notes[first:first+count]:
+        for t, d, key, velocity, *role in notes[first:first+count]:
+            if vocals and role and engine.refrain.layer(role[0]) in muted:
+                continue
             onset = engine.D.apply_swing(t, swing)-start
             end = min(width, onset+d)
             if end > max(0., onset):
@@ -121,10 +128,27 @@ def _ensemble_fit(score, verse=64, *, lead_in_verse=False, overlap=None, omit=()
             - .035*excess - .22*int(missing_entry))
 
 
-def _preview(plan):
+def _preview(plan, *, ranking=False):
+    """Rate the audible excerpt while retaining the unmuted performance clock."""
+    score, width = _written_preview(plan, ranking=ranking)
+    if engine.refrain.muted_layers(plan):
+        if not isinstance(score, _HookScore):
+            score = _HookScore(score, 0, 128 if plan["length"] == "loop8" else 64, None)
+        written = score["counter"]
+        active = engine.singing.Score()
+        active.extend(engine.refrain.audible(plan, written))
+        roles = getattr(written, "roles", {})
+        active.roles.update({(t,m): roles.get((t,m), "lead") for t,d,m,v in active})
+        score["counter"] = active
+    return score, width
+
+
+def _written_preview(plan, *, ranking=False):
     """Return the performed excerpt and the verse offset, or zero for a loop."""
     clip = engine.balance.active(plan) and (plan.get("sketch") or {}).get("follow")
-    omitted = (plan.get("design") or {}).get("omit_parts")
+    design = plan.get("design") or {}
+    omitted = design.get("omit_parts") or design.get("section_parts") or design.get("omit_hits")
+    counted = design.get("section_lengths")
     supported = (engine.interplay.supported(plan) or engine.songcraft.active(plan) or clip or omitted) and not plan.get("custom_sections")
     if supported and plan["length"] in ("loop", "loop8"):
         return engine.arrange(plan)[0], 0
@@ -136,7 +160,6 @@ def _preview(plan):
 
     # Slice *after* scoring. Truncating the sections before scoring would
     # turn bar four into a fake transition and change the kick and pickup.
-    score, _ = engine.arrange(plan)
     starts = {}
     cursor = 0
     sections = engine.sections(plan)
@@ -144,11 +167,12 @@ def _preview(plan):
         starts.setdefault(name, cursor)
         cursor += 16*bars
     if "Hook" not in starts or ("Verse" not in starts and not omitted):
+        score, _ = engine.arrange(plan)
         return engine.arrangement.excerpt(score, [(0, 64)]), 0
     # A four-bar teaser can omit the answer and the pickup into the verse.
     # Use the same complete exchange as the piano roll, including bars 5–8.
     hook, length = starts["Hook"], 64
-    if supported and omitted:
+    if supported and (omitted or counted):
         # An omitted lead cannot satisfy hook_start's two-player condition.
         # Match the fullest available passage in the comparison player.
         from . import compare
@@ -163,7 +187,55 @@ def _preview(plan):
             if exchange is not None:
                 hook, length = exchange, 16*bars
                 break
-    return _HookScore(score, hook, length, starts.get("Verse")), length
+    verse = starts.get("Verse")
+    score = _ranking_score(plan, sections, hook, length, verse) if ranking else None
+    if score is None:
+        score, _ = engine.arrange(plan)
+    return _HookScore(score, hook, length, verse), length
+
+
+def _ranking_score(plan, sections, hook, length, verse):
+    """Write the whole history and the next phrase for an automatic candidate.
+
+    Only the comparison bars are rated. A sparse player's next entrance can
+    set a repeated note's articulation across a long rest. Include that
+    entrance, and keep the full form for guests and hand-edited material.
+    """
+    from . import performance
+    design = plan.get("design") or {}
+    if (verse is None or plan["length"] != "auto_song" or not engine.songcraft.active(plan)
+            or plan.get("edited_parts") or plan.get("custom_sections") or design.get("omit_parts")
+            or design.get("section_parts") or (plan.get("rhythm") or {}).get("hook_edits")
+            or engine.songcraft.active(plan, "trade_leads")):
+        return None
+    stop = hook + length
+    through = max(stop, verse+64)//16 + 4
+    # Use the actual section masks: a switched verse can follow a bass-free
+    # break, and a mallet reply can sit out a whole verse. Find their next
+    # possible phrase before writing anything, so we rarely have to redo it.
+    sensitive = {part for part in ("bass", "chords", "melody", "counter")
+                 if performance.needs_next_pitch(plan, part)}
+    waiting = sensitive.copy()
+    cursor = 0
+    for _, size, _, parts in sections:
+        end = cursor + size
+        if waiting and end > stop//16:
+            entering = waiting.intersection(parts)
+            if "melody" in waiting and "melody_soft" in parts:
+                entering.add("melody")
+            if entering:
+                through = max(through, min(end, max(cursor, stop//16)+4))
+                waiting -= entering
+        cursor = end
+    if through+4 >= cursor:
+        return None
+    score, _ = engine.arrangement.score(plan, sections, through_bar=through)
+    for part in sensitive:
+        # The part may be present in the mask but silent in the phrase.
+        line = score[part]
+        if line and hook <= line[-1][0] < stop:
+            return None
+    return score
 
 
 def _crowding(events, window):
@@ -245,7 +317,7 @@ def _foundation(plan, score, width):
     bass = [n for n in score["bass"] if n[0] < width]
     low = {n[0] for n in bass}
     chords = {round(t) for t, *_ in score["chords"] if t < width}
-    attacks = kick or low or chords
+    attacks = kick or low or chords or {round(t) for t, _, _ in score["drums"] if t < width}
     if not attacks:
         return -10., 0., 0.
     cells = [tuple(sorted(t % 16 for t in attacks if t//16 == i)) for i in range(bars)]
@@ -277,6 +349,8 @@ def _features(plan, *, preview=None):
                 and (engine.interplay.supported(plan) or engine.songcraft.active(plan)
                      or (plan.get("sketch") or {}).get("follow"))):
             window = 128
+        if not plan.get("custom_sections") and (plan.get("design") or {}).get("section_parts"):
+            omit = {part for part in engine.PARTS if not any(t < window for t, *_ in ev[part])}
         if (plan.get("sketch") or {}).get("follow") and engine.balance.active(plan):
             # The imported line is fixed. Rate the part that will actually
             # answer it, including rests, rather than a discarded draft.
@@ -295,7 +369,7 @@ def _features(plan, *, preview=None):
                 if solos:
                     front, other = solos, front
                     singers = roles
-            if not front and omit:
+            if not front and (omit or engine.refrain.muted_layers(plan)):
                 if not other:
                     return _foundation(plan, ev, window)
                 front, other = other, []
@@ -332,7 +406,8 @@ def _features(plan, *, preview=None):
         # Audition the written rhythm before rendering any sound. A useful
         # pocket has shared accents, space after the low notes and a reply.
         if verse:
-            groove += _ensemble_fit(ev, verse, lead_in_verse=engine.songcraft.active(plan, "verse_lead"),
+            carry = engine.songcraft.active(plan, "verse_lead") or engine.songcraft.active(plan, "verse_theme")
+            groove += _ensemble_fit(ev, verse, lead_in_verse=carry,
                                     overlap=_harmonic_cost(plan, ev, window), omit=omit)
         elif engine.interplay.supported(plan) or engine.songcraft.active(plan):
             groove -= .07 * _harmonic_cost(plan, ev, window)
@@ -343,7 +418,9 @@ def _features(plan, *, preview=None):
             groove -= penalty * _crowding(ev, window)
         attacks = [s for s,v,_ in ev["drums"] if v=="kick" and s<window]
         bass = [note for note in ev["bass"] if note[0]<window]
-        if "drums" in omit:
+        no_kick = not attacks and ((plan.get("design") or {}).get("section_parts")
+                                   or "kick" in (plan.get("design") or {}).get("omit_hits", ()))
+        if "drums" in omit or no_kick:
             attacks = [n[0] for n in bass]
         target = .36 if plan["style"]=="jersey" else .72 if plan["rhythm"]["sub"] else .79
         unison = len(bass)/max(1,len(attacks))
@@ -359,7 +436,7 @@ def _features(plan, *, preview=None):
         return_hits = set(cells[0]).intersection(cells[2]) - {0}
         groove += .28*bool(return_hits)
         if "bass" not in omit:
-            if "drums" not in omit:
+            if "drums" not in omit and not no_kick:
                 groove -= .9*abs(unison-target)
             groove -= .65*abs(coverage-.56)
         groove -= .5*(bool(attacks) and len(set(cells))==1 and plan["style"] not in ("latin_trap","jersey"))
@@ -378,6 +455,10 @@ def _features(plan, *, preview=None):
 def _take(draft, label):
     """Prepare the actual performance before ranking it against other takes."""
     p = engine.arrangement.rnb_take(dict(draft, take=label), label)
+    if engine.beat_switch.available(p) and not engine.beat_switch.span(p):
+        # Compare three ways back into the hook. A count in the request
+        # takes precedence across all three performances.
+        p = engine.beat_switch.change(p, {"Hook": 4, "Space": 8, "Bounce": "verse"}[label])
     if (label == "Bounce" and (p.get("design") or {}).get("backbeat") == "written"
             and p["density"] != "original" and engine.backbeat.available(p)
             and not engine.backbeat.request(p.get("idea")) and p.get("palette") == "session"):
@@ -392,7 +473,12 @@ def _take(draft, label):
             p = engine.sub_bass.change(p, tone="round" if label == "Space" else "punch")
     if label == "Space" and "melody" not in p.get("edited_parts", ()) and not engine.reinterpret.active(p):
         # Leave beat four of each answer free for the artist.
-        p["melody"] = [n for n in p["melody"] if n[0] % 32 < 24]
+        if engine.songcraft.active(p, "hook_harmony") and not hook_harmony.request(p.get("idea")):
+            p = engine.songcraft.change(p, "hook_harmony", False)
+        # The held rap answer can be a single entrance right on the clap.
+        # Keep that entrance; the player will damp it before beat four.
+        delayed = bool(p.get("rap")) and engine.beat_switch.reprise(p)
+        p["melody"] = [n for n in p["melody"] if n[0] % 32 < 24 or delayed and n[0] % 32 == 24]
         p["melody"] = engine.interplay.space_melody(p)
         if not engine.voices.active(p) and "counter" not in p.get("edited_parts", ()):
             p["counter"] = [n for n in p["counter"] if n[0] % 32 >= 24]
@@ -443,7 +529,7 @@ def shortlist(*, seed=None, cancel=None, **options):
             if cancel and cancel():
                 raise InterruptedError
             if variation.remembers_comparison(p):
-                preview = _preview(p)
+                preview = _preview(p, ranking=True) if p["length"] == "auto_song" else _preview(p)
                 features = _features(p, preview=preview)
                 signature = variation.signature(p, played=preview[0])
             else:
@@ -453,6 +539,8 @@ def shortlist(*, seed=None, cancel=None, **options):
             lead = p["sounds"]["melody"]
             pair = (lead,p["sounds"]["chords"])
             omit = () if p.get("custom_sections") else p["design"].get("omit_parts", ())
+            if not p.get("custom_sections") and p["design"].get("section_parts"):
+                omit = {part for part in engine.PARTS if not any(t < 64 for t, *_ in preview[0][part])}
             same_pair = not {"melody", "chords"}.intersection(omit) and any(
                 (q["sounds"]["melody"],q["sounds"]["chords"])==pair for q in chosen)
             same_lead = "melody" not in omit and any(q["sounds"]["melody"]==lead for q in chosen)
@@ -502,9 +590,9 @@ def restructure(plan, name):
 def can_set_intro(plan):
     """The section editor owns custom orders, including an absent opening."""
     return (plan.get("length") == "auto_song" and not plan.get("custom_sections")
-            and not plan.get("reference") and engine.songcraft.supported(plan)
-            and (plan.get("design") or {}).get("theme_reprise") == 1
-            and engine.arrangement.auto_form(plan)[0][0] == "Intro")
+            and not (plan.get("reference") or plan.get("sketch") or plan.get("instrument_clip"))
+            and plan.get("sounds", {}).get("drums") != "kit:ref"
+            and (plan.get("design") or {}).get("harmony_performance") == 1)
 
 
 def set_intro(plan, bars):
@@ -516,6 +604,46 @@ def set_intro(plan, bars):
     else:
         design["intro_length"] = bars
     return dict(plan, design=design)
+
+
+def set_verses(plan, count):
+    """Keep the unused verse's length, switch sound and local rules for an expansion."""
+    if not can_set_intro(plan) or count not in engine.arrangement.VERSE_COUNTS:
+        raise ValueError("Choose one, two or three verses for an automatic song.")
+    design = dict(plan["design"])
+    if count == 2:
+        design.pop("verse_count", None)
+    else:
+        design["verse_count"] = count
+    return dict(plan, design=design)
+
+
+def fit_lengths(plan, form):
+    """Retain the automatic band when only whole four-bar phrases changed."""
+    if not can_set_intro(plan):
+        return None
+    original = engine.sections(plan)
+    if len(form) != len(original):
+        return None
+    from collections import Counter
+    visits = Counter()
+    rules = list(plan["design"].get("section_lengths", ()))
+    for (role, count, level, parts), (name, size, energy, players) in zip(original, form):
+        visits[role] += 1
+        if (role, level, parts) != (name, energy, set(players)):
+            return None
+        if count == size:
+            continue
+        # The Intro menu handles automatic openings; the full editor also
+        # supports nonstandard pickups and custom two-bar sections.
+        if role == "Intro" or size not in (4, 8, 12, 16):
+            return None
+        visit = visits[role]
+        rules = [r for r in rules if (r["role"], r["visit"]) != (role, visit)]
+        rules.append(dict(role=role, visit=visit, bars=size))
+    if rules == plan["design"].get("section_lengths", []):
+        return plan
+    return dict(plan, design=dict(plan["design"], section_lengths=rules))
 
 
 def expand(plan, form):
@@ -545,8 +673,13 @@ def change_instruments(plan, palette):
         return restored
     if palette not in ("session", "acoustic") or not sounds.session.installed():
         raise ValueError("Recorded instruments are unavailable.")
-    idea = plan.get("idea") or ""
+    idea, _ = engine.beat_switch.split_keys(plan.get("idea"))
+    idea, _ = engine.prompt.section_lengths(idea)
+    idea, _ = engine.prompt.section_requests(idea)
     pinned = {"drums": "kit:ref"} if plan["sounds"]["drums"] == "kit:ref" else {}
+    if engine.country_trap.active(plan):
+        pinned["drums"] = plan["sounds"]["drums"]
+        pinned["bass"] = sounds.session.bass_sound("melodic_trap", idea, palette == "acoustic")
     parsed = engine.parse_idea(idea)
     roles = parsed["roles"]
     if plan.get("guitar"):

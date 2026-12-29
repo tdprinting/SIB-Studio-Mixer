@@ -24,15 +24,18 @@ def kit(plan):
 
 def inflect(plan, part, notes, strength):
     """Use the same slow scoop, slur and vibrato curves in MIDI and audio."""
+    from . import performance
     name = plan["sounds"][part]
     if (name not in ("live:solo", "live:harmonica") or part not in ("melody", "counter")
             or not active(plan, part)):
         return notes
     fiddle = name == "live:solo"
     step = 15./plan["bpm"]
-    rng = random.Random(plan["arrangement_seed"] ^ (0x1D78 if fiddle else 0xA67))
+    touch_at = performance.expression(plan, part, plan["arrangement_seed"] ^ (0x1D78 if fiddle else 0xA67))
     played = []
     for i, (t, d, m, v, *_) in enumerate(notes):
+        # The bow can arrive just ahead of the written downbeat.
+        rng = touch_at(round(t))
         # The sampler plays these instruments monophonically. Match that
         # on a pitch-bending MIDI channel before sending the next gesture.
         if i+1 < len(notes):
@@ -96,7 +99,9 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0):
         y[:bloom] *= np.linspace(support, 1., bloom, dtype=np.float32)[:, None]
         fade = min(n//2, max(round((.046 if linked else .022)*sr), n-round(d*sr)))
         y[-fade:] *= np.linspace(1., 0., fade, dtype=np.float32)[:, None]
-        out[start:stop] += y
+        # The recording can cover the whole written note but end partway
+        # through its release. Leave the rest of the tail silent.
+        out[start:start+n] += y
     return out
 
 

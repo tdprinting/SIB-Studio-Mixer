@@ -866,7 +866,7 @@ def _choke_monophonic(buf, start_idx, prev_end, sr):
 
 # ---------------------------------------------------------------- one call for any sound
 def render_notes(sound_id, notes, sec_per_step, total_s, sr, swing=0.0, progress=None, drive=None, expressive=False,
-                 treatment=None, natural=False, *, align=False, section=False, history=(), offset=0):
+                 treatment=None, natural=False, *, align=False, section=False, history=(), offset=0, skip=()):
     """notes: (step, len_steps, midi, vel[, glide_midi]) -> stereo float32 (total_s + tail)."""
     eng, _, rest = sound_id.partition(":")
     ev = []
@@ -897,7 +897,7 @@ def render_notes(sound_id, notes, sec_per_step, total_s, sr, swing=0.0, progress
                 prior = [(0., n[2], n[3], n[1]*sec_per_step, n[4] if len(n)>4 else None) for n in history]
                 ev = prior + ev
             a = session.play(rest, ev, sr, n_out, expressive=expressive, natural=natural,
-                             align=align, section=section, first=len(history) if ev else 0)
+                             align=align, section=section, first=len(history) if ev else 0, skip=skip)
             return a[preroll:]
         eng, rest = "synth", session.PATCHES[rest][3]
     if eng == "sf":
@@ -920,7 +920,7 @@ def render_notes(sound_id, notes, sec_per_step, total_s, sr, swing=0.0, progress
             for _, _, m, *_ in history:
                 variations[m] = (variations.get(m, 0)+1) % 3
         drv_key = None if drive is None else round(float(drive), 3)
-        for t, m, v, d, g in ev:
+        for index, (t, m, v, d, g) in enumerate(ev, len(history)):
             i = int(max(0.0, t) * sr)
             if i >= n_out:
                 continue
@@ -929,6 +929,8 @@ def render_notes(sound_id, notes, sec_per_step, total_s, sr, swing=0.0, progress
             if variations is not None:
                 take = variations.get(m, 0)
                 variations[m] = (take+1) % 3
+            if index in skip:
+                continue
             ck = (rest, int(m), round(float(d), 4), v_q, g, drv_key, take)
             y = note_cache.get(ck)
             if y is None:

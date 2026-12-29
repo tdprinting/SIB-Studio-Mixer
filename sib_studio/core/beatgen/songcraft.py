@@ -3,12 +3,19 @@ from __future__ import annotations
 
 import re
 
-from . import beat_switch, drums, flow, interplay, phrases, theory, voices
+from . import beat_switch, country_trap, drums, flow, hook_harmony, interplay, phrases, theory, verse_theme, voices
 
 
-OPTIONS = {"hook_dynamics": "Develop hooks", "open_hook": "Leave room for a vocal hook",
-           "studio_depth": "Studio depth",
-           "verse_lead": "Lead in country verses", "trade_leads": "Trade melody phrases"}
+OPTIONS = {"hook_dynamics": "Develop hooks", "hook_harmony": "Harmonize the final hook",
+           "hook_comp": "Vary hook accompaniment",
+           "open_hook": "Leave room for a vocal hook",
+            "studio_depth": "Studio depth",
+             "verse_lead": "Lead in country verses", "verse_theme": "Carry the verse melody",
+             "pre_hook_changes": "Vary pre-hook chords",
+             "pre_hook_theme": "Shape the pre-hook",
+             "vocal_lift": "Answer the sung pre-hook",
+             "bridge_theme": "Develop the bridge", "outro_theme": "Shape the ending",
+             "trade_leads": "Trade melody phrases"}
 CHORUS = ("Loop", "Loop A", "Loop B", "Hook")
 
 
@@ -35,10 +42,31 @@ def available(plan, option):
             plan.get(part) and part not in plan.get("edited_parts", ())
             and part not in plan["design"].get("omit_parts", ())
             for part in ("melody", "counter")))
+    if option == "hook_harmony":
+        return (not voices.used(plan) and bool(plan.get("counter")) and bool(plan.get("melody"))
+                and not {"melody", "counter", "chords"}.intersection(plan.get("edited_parts", ()))
+                and hook_harmony.can_play(plan))
+    if option == "hook_comp":
+        from . import hook_comp
+        return hook_comp.can_play(plan)
     if option == "verse_lead":
         return (plan["style"] == "country" and bool(plan.get("melody"))
                 and not {"melody", "counter"}.intersection(plan.get("edited_parts", ()))
                 and (not voices.active(plan) or plan["vocal_hook"]["mode"] in ("refrain", "harmony")))
+    if option == "verse_theme":
+        return verse_theme.can_play(plan)
+    if option == "pre_hook_changes":
+        from . import pre_hook
+        return pre_hook.can_change(plan)
+    if option in ("pre_hook_theme", "vocal_lift"):
+        from . import pre_hook
+        return pre_hook.can_play(plan, sung=option == "vocal_lift")
+    if option == "bridge_theme":
+        from . import bridge_theme
+        return bridge_theme.can_play(plan)
+    if option == "outro_theme":
+        from . import ending
+        return ending.can_play(plan)
     if option == "trade_leads":
         # Adding a singer parks the instrumental Counter take in vocal_hook.
         # It can still answer on Melody, leaving Counter available to sing.
@@ -54,8 +82,43 @@ def defaults(plan):
     if not supported(plan):
         return ()
     result = ["hook_dynamics", "studio_depth"]
+    from . import hook_comp
+    if available(plan, "hook_comp") and hook_comp.requested(plan.get("idea")):
+        result.append("hook_comp")
     if available(plan, "open_hook") and voices.backing(plan.get("idea")):
         result.append("open_hook")
+    elif available(plan, "hook_harmony"):
+        text = plan.get("idea") or ""
+        requested = hook_harmony.request(text)
+        feature = re.search(r"\b(?:instrumentals?|anthem|song|music|ballad)\b", text, re.I)
+        # Leave room on backing tracks. Give a full instrumental a second
+        # voice on the return, and vary the arrangement across generic beats.
+        if requested or (requested is None and plan.get("density") not in ("open", "original")
+                         and (feature or plan.get("density") == "full" or plan["design"]["motif"] % 2)):
+            result.append("hook_harmony")
+    if available(plan, "verse_theme") and verse_theme.requested(plan):
+        result.append("verse_theme")
+    lift_text = re.sub(r"\bpre[ -]?chorus\b", "pre-hook", plan.get("idea") or "", flags=re.I)
+    if (available(plan, "pre_hook_changes")
+            and not re.search(r"\b(?:plain pre[ -]?hook|(?:same|repeat|simple|classic) pre[ -]?hook chords|"
+                              r"(?:no|without|skip|avoid) pre[ -]?hook (?:chord )?(?:changes|turnarounds?))\b",
+                              lift_text, re.I)):
+        result.append("pre_hook_changes")
+    from . import pre_hook
+    lift = "vocal_lift" if voices.active(plan) and not pre_hook.accents(plan) else "pre_hook_theme"
+    if (not plan.get("custom_sections") and available(plan, lift)
+            and not re.search(r"\b(?:plain pre[ -]?hook|(?:no|without|skip|avoid) (?:a |the )?pre[ -]?hook theme)\b",
+                              lift_text, re.I)):
+        result.append(lift)
+    if (not plan.get("custom_sections") and available(plan, "bridge_theme")
+            and not re.search(r"\b(?:plain bridge|(?:no|without|skip) (?:a |the )?bridge theme)\b",
+                              plan.get("idea") or "", re.I)):
+        result.append("bridge_theme")
+    if (available(plan, "outro_theme") and not re.search(
+            r"\b(?:(?:plain|simple|one[ -]note|single[ -]note) (?:ending|outro)|"
+            r"(?:no|without|skip|avoid) (?:a |the )?(?:outro|ending) (?:theme|fill|lick)|"
+            r"hold (?:the )?(?:last|final) note)\b", plan.get("idea") or "", re.I)):
+        result.append("outro_theme")
     if available(plan, "verse_lead"):
         text = (plan.get("idea") or "").lower()
         # A complete country tune carries its own melody. Beat requests and
@@ -68,12 +131,18 @@ def defaults(plan):
         song = voices.active(plan) and (sung or tune and not hook_only and
                                        re.search(r"\b(?:vocals?|singer|singing)\b", text))
         solo = not voices.active(plan) and (re.search(r"\binstrumentals?\b", text) or tune)
+        if (plan.get("playing") or {}).get("country") == "trap" and not re.search(
+                r"\b(?:instrumentals?|lead in (?:the )?verses?)\b", text):
+            # Keep the rap verse open even when a full song is requested.
+            solo = False
         if (solo or song) and not voices.backing(text):
             result.append("verse_lead")
     return result
 
 
 def active(plan, option="hook_dynamics"):
+    if option == "hook_harmony" and active(plan, "open_hook"):
+        return False
     return ((plan.get("design") or {}).get(option) == 1 and plan.get("density") != "original"
             and available(plan, option))
 
@@ -149,12 +218,26 @@ def bass_approach(plan, notes, chord, dest):
             or {"bass", "drums", "chords"}.intersection(plan.get("edited_parts", ()))
             or not active(plan)):
         return notes
+    if country_trap.active(plan):
+        return country_trap.pickup(plan, notes, chord, dest)
     if plan["style"] == "country" and not plan["rhythm"]["sub"]:
         from . import country
         return country.connect_bass(plan, notes, chord, dest)
     t, d, m, v, slide = notes[-1]
+    # An approach from above a repeated Phrygian tonic can leave two
+    # adjacent low notes sounding together for an entire beat. Approach
+    # from below instead, leaving short turns and actual slides intact.
+    above = (plan["design"].get("modal_turns") == 1 and plan["scale"] == "phrygian"
+              and dest == 0 and notes[0][2] % 12 == plan["root"] and (m-1) % 12 == plan["root"]
+              and d*15/plan["bpm"] >= .24)
+    if (plan["design"].get("night_resolution") == 1 and plan["design"].get("finger_bass") == 1
+            and not (plan.get("fixed_harmony") or plan.get("custom_sections"))):
+        # A repeated minor chord can also be iii in a major key. Approach
+        # from below while the guitar's open root is still sounding.
+        anchor = theory.degree_pitch(plan["root"], plan["scale"], dest) % 12
+        above |= (notes[0][2] % 12 == (m-1) % 12 == anchor and anchor in chord and d*15/plan["bpm"] >= .24)
     if (t < 9 or slide is not None or d < 1.25 or m % 12 == notes[0][2] % 12
-            or (m+1) % 12 not in chord):
+            or not above and (m+1) % 12 not in chord):
         return notes
     root = theory.degree_pitch(plan["root"], plan["scale"], dest) % 12
     previous = notes[-2][2]
@@ -170,7 +253,8 @@ def bass_approach(plan, notes, chord, dest):
     # Use the other diatonic neighbor. Keep the octave close to the last
     # bass stroke, including at the bottom of the playable register.
     options = [n for n in range(max(29, target-2), min(48, target+2)+1)
-               if n != target and n % 12 in scale and (n+1) % 12 not in chord]
+               if n != target and n % 12 in scale and (n+1) % 12 not in chord
+               and not (above and n % 12 == m % 12)]
     if (plan["design"].get("finger_bass") and abs(target-m) > 3 and root in chord
             and (root+1) % 12 not in chord and all(n == previous for n in options)):
         options.append(target)
@@ -194,18 +278,21 @@ def _near(pitch, chord, avoid):
     return phrases.nearest(pitch, chord - {avoid % 12} or chord, 55, 81)
 
 
-def _release(notes, stop, swing):
+def _release(notes, stop, swing, bpm):
     """Keep a delayed attack on this side of the next downbeat or vocal entry."""
     out = []
     for i, (t, d, m, v) in enumerate(notes):
         end = min(stop, notes[i+1][0]) if i+1 < len(notes) else stop
         room = end - drums.apply_swing(t, swing)
         if room >= .4:
-            out.append((t, round(min(d, room-.08), 4), m, v))
+            # A late sixteenth at double time needs most of the remaining
+            # subdivision. Shorten the gap before sacrificing the attack.
+            gap = min(.08, max(.01, room-.05*bpm/15))
+            out.append((t, round(min(d, room-gap), 4), m, v))
     return out
 
 
-def _connect(notes, chord, scale, previous, low=55, high=81):
+def _connect(notes, chord, scale, previous, low=55, high=81, *, close=False):
     """Keep the contour while smoothing large leaps and resolving long passing tones."""
     out = []
     for j, (t, d, m, v) in enumerate(notes):
@@ -224,6 +311,10 @@ def _connect(notes, chord, scale, previous, low=55, high=81):
                 return (abs(note-m)*.65 + 2.2*max(0, leap-5) + .84*max(0, after-6)
                         + 3.8*(note == prior) + 2.2*(note == following))
             candidates = [p for p in range(low, high+1) if p % 12 in pool]
+            if close and prior is not None:
+                # A held pickup can run almost to the downbeat. Stay
+                # within a fifth even when the next pitch is much lower.
+                candidates = [p for p in candidates if abs(p-prior) <= 7] or candidates
             if candidates:
                 m = min(candidates, key=cost)
         out.append((t, d, m, v))
@@ -281,6 +372,11 @@ def _instrumental(plan, bar, chord, line, scale, previous):
         limit = min(limit, (8 if sparse else 10 if slow else 12) + (1 if drive else 0))
         if bar.final_hook and bar.last:
             limit = min(bar.cut, 13.5)
+        elif (sparse and bar.role == "Hook" and len(notes) == 1 and notes[0][0] == 8
+              and plan.get("rap") and beat_switch.reprise(plan)):
+            # A delayed, held answer can begin right on the half-time clap.
+            # Let it sound briefly before the player on beat four replies.
+            limit = min(bar.cut, 10.5)
         notes = [n for n in notes if n[0] < limit-.6]
         if (not notes and country and bar.final_hook and i == 3 and not sparse
                 and plan["design"].get("country_cadence") == 1 and limit >= 9):
@@ -335,31 +431,58 @@ def _instrumental(plan, bar, chord, line, scale, previous):
         target = _near(first+direction*3, chord, first)
         delta = target-first
         if abs(delta) <= 5:
-            notes = [(t, d, phrases.nearest(m+delta, chord if j in (0, len(notes)-1) else scale,
-                                             55, 81), min(112, v+3))
+            # A shuffled downstroke can ring until a very late upstroke.
+            # Keep the strong beats of the transposed line on the changes;
+            # leave the offbeats free to pass through the rest of the scale.
+            shuffle = key == "shuffle" and plan["design"].get("country_harmony") == 1
+            notes = [(t, d, phrases.nearest(m+delta, chord if j in (0, len(notes)-1)
+                                             or shuffle and t % 4 == 0 else scale, 55, 81), min(112, v+3))
                      for j, (t, d, m, v) in enumerate(notes)]
     elif i == 2 and slow and len(notes) >= 3 and not drive:
         # Let the room finish the call. The first two attacks remain the cue.
         t, _, m, v = notes[1]
         notes = [notes[0], (t, min(6.6, limit-t-.2), phrases.nearest(m, chord, 55, 81), v)]
-    if i == 6 and plan["design"].get("modal_turns") == 1 and "chords" not in plan.get("edited_parts", ()):
+    modal = plan["design"].get("modal_turns") == 1
+    fingered = (plan["design"].get("finger_bass") == 1 and plan["design"].get("harmony_performance") == 1)
+    if i == 6 and (modal or fingered) and "chords" not in plan.get("edited_parts", ()):
         # Transposing the answer can turn a small return into a tritone
         # down to the flat ninth and back. Use a chord member within a
         # fourth of the outer notes. Leave passing steps and grace notes alone.
         for j in range(1, len(notes)-1):
             t, d, m, v = notes[j]
             outer = notes[j-1][2]
-            if (outer == notes[j+1][2] and abs(outer-m) >= 4 and d >= 1.5
+            if (outer == notes[j+1][2] and (abs(outer-m) >= 4 or fingered and d*15/plan["bpm"] >= .28)
+                    and d >= 1.5
                     and m % 12 not in chord and (m-1) % 12 in chord):
                 choices = [k for k in range(max(55, outer-5), min(81, outer+5)+1)
                            if k % 12 in chord and (k-outer)*(m-outer) > 0]
                 if choices:
                     notes[j] = (t, d, min(choices, key=lambda k: abs(m-k)), v)
     notes = _same_note(notes, chord, scale, not drive)
+    if (fingered and plan["design"].get("night_resolution") == 1 and not plan.get("fixed_harmony")
+            and "chords" not in plan.get("edited_parts", ()) and bar.visit and len(notes) > 2):
+        # On a returning phrase the upper neighbour of the fifth can
+        # become a long slide into the seventh instead of resolving back.
+        # Give the fifth to the melody as the bass comes up to meet it.
+        for j in range(1, len(notes)-1):
+            t,d,m,v = notes[j]
+            if (m % 12 not in chord and (m-1) % 12 in chord and (m-bar.root_pc) % 12 == 8
+                    and notes[j+1][2] == m+2 and m < notes[j-1][2] <= m+5 and d*15/plan["bpm"] >= .3):
+                notes[j] = t,d,m-1,v
     if country or i in (2, 4, 6, 7):
         notes = _connect(notes, chord, scale, previous, 60 if sound == "live:harmonica" else 55,
-                         79 if country else 81)
-    return _release(notes, limit, drums.swing_for(plan))
+                          79 if country else 81)
+    swing = drums.swing_for(plan)
+    if (i % 2 and (fingered and bar.visit or flow.mode(plan) and i % 4 == 3)
+            and plan["design"].get("harmony_performance") == 1 and not plan.get("fixed_harmony")
+            and plan["scale"] in ("major", "minor") and "chords" not in plan.get("edited_parts", ())):
+        notes = phrases.resolve_neighbor(notes, chord, swing, plan["bpm"])
+    elif (plan["design"].get("night_pocket") == 1 and plan["scale"] in ("major", "minor")
+          and not plan.get("fixed_harmony") and "chords" not in plan.get("edited_parts", ())):
+        # A transposed answer can introduce a new upper neighbor even when
+        # the written opening stayed on chord tones.
+        notes = phrases.resolve_neighbor(notes, chord, swing, plan["bpm"], root=bar.root_pc)
+    return _release(notes, limit, swing, plan["bpm"])
 
 
 def _fill_rhythm(plan, bar, start, stop, instrument, seed, swing):
@@ -389,6 +512,31 @@ def _fill_rhythm(plan, bar, start, stop, instrument, seed, swing):
         cell = cell[:1]
     beats = [start+t for t in cell if stop-drums.apply_swing(start+t, swing) >= minimum]
     return beats or [start]
+
+
+def _country_pickup(plan, bar, chord, line):
+    """Pick a passing flat ninth just before the landing over a held root."""
+    if (len(line) < 3 or bar.root_pc is None or plan["design"].get("country_cadence") != 1
+            or plan.get("fixed_harmony") or "chords" in plan.get("edited_parts", ())):
+        return line
+    swing = drums.swing_for(plan)
+    sec = 15/plan["bpm"]
+    result = list(line)
+    for j in range(1, len(line)-1):
+        t, d, m, v = line[j]
+        u, _, dest, _ = line[j+1]
+        if ((m-bar.root_pc) % 12 != 1 or m % 12 in chord or dest % 12 not in chord
+                or d*sec < .23 or u-t-d > .7):
+            continue
+        # A shuffle upstroke can be twice the length of the following note.
+        # Keep the accents on either side, including an offbeat destination.
+        for step in (1., 1.5, .75, .5):
+            pick = u-step
+            room = u - drums.apply_swing(pick, swing)
+            if pick > t and .075 <= (room-.08)*sec <= .19:
+                result[j] = (pick, round(room-.08, 4), m, v)
+                break
+    return result
 
 
 def _country_reply(plan, bar, chord, line, player, scale, sung):
@@ -457,6 +605,16 @@ def _country_reply(plan, bar, chord, line, player, scale, sung):
     if count == 3:
         near = scale - {goal % 12, first % 12}
         pitches.insert(1, phrases.nearest((first+goal)/2, near or chord, 57, 80))
+        if ((country_trap.active(plan) or plan["design"].get("country_harmony") == 1)
+                and pitches[1] == goal+1 and pitches[1] % 12 not in chord):
+            # Give the bass its kick, then pick the upper neighbour just
+            # before the landing. Preserve both ends of the reply.
+            landing = drums.apply_swing(beats[2], swing)
+            length = landing-drums.apply_swing(beats[1], swing)
+            pickup = beats[2]-1
+            room = landing-drums.apply_swing(pickup, swing)
+            if length >= .24*plan["bpm"]/15 and room >= .08+.06*plan["bpm"]/15:
+                beats = [beats[0], pickup, beats[2]]
     result = []
     for j, (t, m) in enumerate(zip(beats, pitches)):
         end = j+1 == count
@@ -465,11 +623,66 @@ def _country_reply(plan, bar, chord, line, player, scale, sung):
         if bar.role in ("Verse", "Intro", "Outro"):
             v -= 9
         result.append((t, gate, m, v))
-    return _release(result, stop, swing)
+    return _release(_country_pickup(plan, bar, chord, result), stop, swing, plan["bpm"])
+
+
+def phrygian_turn(line, root, chord, bpm):
+    """Let the flat second speak briefly above a held root, then resolve.
+
+    Durations of instrumental notes already refer to the played clock.
+    A grace note keeps its attack; a held ending settles on a chord tone.
+    The same rule applies to the written call and to later verse quotes.
+    """
+    if not line or root not in chord or (root+1) % 12 in chord:
+        return line
+    result = []
+    for j, (t, d, m, v) in enumerate(line):
+        if (m-1) % 12 == root and d*15/bpm >= .19:
+            previous = result[-1][2] if result else None
+            end = line[j+1][2] if j+1 < len(line) else None
+            if end is not None and 0 < abs(end-m) <= 2:
+                # Allow a little extra decay for a harp or ringing key.
+                d = round(.148*bpm/15, 4)
+            else:
+                choices = [n for n in range(max(55,m-5), min(81,m+5)+1)
+                           if n % 12 in chord and n not in (previous, end)]
+                if choices:
+                    m = min(choices, key=lambda n: (abs(n-m), n))
+                else:
+                    d = round(.148*bpm/15, 4)
+        result.append((t, d, m, v))
+    return result
+
+
+def passing_turn(line, root, chord, swing, bpm):
+    """Keep a descending slur connected; a rising pickup gets a shorter attack."""
+    if not line or root not in chord:
+        return line
+    resolved = phrases.resolve_neighbor(line, chord, swing, bpm, root=root)
+    return phrygian_turn(resolved, root, chord, bpm)
+
+
+def _modal_fill(line, chord, bpm):
+    """A picked fill can sustain into the alternating fifth on beat three."""
+    result = []
+    for t,d,m,v in line:
+        if m % 12 not in chord and (m-1) % 12 in chord and d*15/bpm >= .175:
+            # Keep the pitch, even on the characteristic flattened second.
+            # The player damps the string before the bass comes forward.
+            d = round(.135*bpm/15, 4)
+        result.append((t, d, m, v))
+    return result
+
+
+def _passing_length(t, swing, bpm):
+    """Longest subdivision up to 200 ms between two sung attacks."""
+    onset = drums.apply_swing(t, swing)
+    return next((d for d in (1.5, 1., .75, .5)
+                 if drums.apply_swing(t+d, swing)-onset <= .2*bpm/15), .5)
 
 
 def modal_pickups(plan, notes):
-    """Write sustained modal pickups into the source take before arranging harmonies.
+    """Fit sustained pickups to the mode before arranging vocal harmonies.
 
     Keep the opening, the piano roll and every chorus in agreement. Use
     the chord as written so a different bass performance can't move a
@@ -480,6 +693,10 @@ def modal_pickups(plan, notes):
         return notes
     harmony = phrases.harmony(plan["chords"], plan["loop_bars"])
     swing = drums.swing_for(plan)
+    diatonic = plan["design"].get("vocal_pickups") == 1
+    slow_duet = (plan.get("vocal_hook") or {}).get("duet_cue") is not None
+    country_mode = (plan["style"] == "country" and plan["design"].get("modal_turns") == 1
+                    and not plan.get("fixed_harmony"))
     out = list(notes)
     for i in range(len(out)-1):
         t, d, m, v = out[i]
@@ -490,18 +707,61 @@ def modal_pickups(plan, notes):
         if m % 12 in chord or (m-1) % 12 not in chord:
             continue
         held = drums.apply_swing(t+d, swing)-drums.apply_swing(t, swing)
-        if held < max(1.8, .24*plan["bpm"]/15):
+        if held < max(1.25 if diatonic or slow_duet or country_mode else 1.8, .24*plan["bpm"]/15):
             continue
+        progression = plan["progression"]
+        degree = progression[int(t//16) % len(progression)]
+        root = theory.degree_pitch(plan["root"], plan["scale"], degree)
+        if diatonic:
+            # On a ballad even a dotted sixteenth can hang over the bass
+            # for 300 ms. Protect the quick notes of a run and the written
+            # fourth resolving to the third; the bassist hears that cue.
+            # A country bassist alternates the root and fifth. Only prepare
+            # the fifth if the singer holds across beat three. A pickup above
+            # the root follows the actual verse or bridge chord below.
+            if plan["style"] == "country":
+                if (m-root) % 12 != 8 or t % 16 + d < 8 + .24*plan["bpm"]/15:
+                    continue
+            elif (m-root) % 12 != 1:
+                continue
         previous = out[i-1][2] if i and out[i-1][0]//16 == t//16 else None
         if dest == m-1:
+            if country_mode and (m-root) % 12 in (1, 8):
+                # A country duet often breathes between the pickup and
+                # the run. Keep the breath and the rhythm of the run. On
+                # connected syllables give the time back to the arrival.
+                anchor = t if (m-root) % 12 == 1 else max(t, 16*(t//16)+8)
+                short = anchor-t + _passing_length(anchor, swing, plan["bpm"])
+                if d > short:
+                    out[i] = (t, short, m, v)
+                    if abs(t+d-u) < .001:
+                        out[i+1] = (round(t+short, 5), round(length+d-short, 5), dest, velocity)
+                continue
             # Sing the appoggiatura, then settle into the sustained vowel
-            # sooner. Keep the downbeat, the breath and the final release.
-            if previous is None and abs(t+d-u) < .001 and (i+2 == len(out) or out[i+2][0]//16 != t//16):
-                short = min(d, 1.5 if plan["bpm"] >= 120 else 1.)
+            # sooner. A turn from the root to its neighbour and back keeps
+            # all three notes, the opening attack and the final release.
+            turn = (not diatonic and previous == dest and (m-root) % 12 == 1
+                    and abs(sum(out[i-1][:2])-t) < .001)
+            run = (plan["design"].get("night_resolution") == 1 and (m-root) % 12 == 1
+                   and not plan.get("fixed_harmony") and not plan.get("custom_sections"))
+            if (abs(t+d-u) < .001 and (run or (previous is None or turn)
+                    and (i+2 == len(out) or out[i+2][0]//16 != t//16))):
+                short = min(d, _passing_length(t, swing, plan["bpm"]))
                 out[i] = (t, short, m, v)
                 out[i+1] = (round(t+short, 5), round(length+d-short, 5), dest, velocity)
+            elif slow_duet and previous is None and (m-root) % 12 == 1 and u > t+d:
+                # An isolated pickup before a run has its own breath. Leave
+                # the run on the beat and release the vowel into that rest.
+                out[i] = (t, min(d, _passing_length(t, swing, plan["bpm"])), m, v)
             continue
-        out[i] = (t, d, phrases.sung_pickup(m, dest, previous, chord), v)
+        pitch = phrases.sung_pickup(m, dest, previous, chord)
+        if country_mode and pitch == m and (m-root) % 12 == 8:
+            # In a 5–b6–b7–b6–5 turn, moving the sixth onto a chord tone
+            # would repeat the previous syllable. Take a breath above the
+            # alternating fifth, leaving the quick run on its own clock.
+            anchor = max(t, 16*(t//16)+8)
+            d = min(d, anchor-t+_passing_length(anchor, swing, plan["bpm"]))
+        out[i] = (t, d, pitch, v)
     return out
 
 
@@ -524,24 +784,63 @@ def vocal_approach(plan, notes, chord, degree):
     # written. The singer swings both ends of each syllable. Keep short
     # turns intact even when the previous syllable had a longer hold.
     modal = plan["design"].get("modal_turns") == 1
-    played = modal or plan["design"].get("swing_division") == 8
+    diatonic = plan["design"].get("vocal_pickups") == 1
+    slow_duet = modal and (plan.get("vocal_hook") or {}).get("duet_cue") is not None
+    minimum = 1.25 if diatonic or slow_duet else 1.8 if modal else 2.4
+    played = modal or plan["design"].get("swing_division") == 8 or diatonic
     swing = drums.swing_for(plan) if played else 0.
     for i, (t, d, m, v, role) in enumerate(notes):
-        if role not in ("lead", "reply") or (m-root) % 12 != 1:
+        if role not in ("lead", "reply"):
+            continue
+        # A new pre-hook or bridge chord can put a held fourth or flat
+        # sixth a semitone above the alternating third or fifth. Preserve
+        # the suspension until beat three, just as in the source chorus.
+        band = plan["design"].get("country_harmony") == 1
+        sixth = ((diatonic or modal) and (m-root) % 12 == 8
+                 and (plan.get("playing") or {}).get("country") != "trap")
+        alternate = (band and ((m-root) % 12 == 5 or sixth) and m % 12 not in chord
+                     and (m-1) % 12 in chord and drums.apply_swing(t+d, swing) >= 8 + .24*plan["bpm"]/15)
+        if not alternate and (m-root) % 12 != 1:
             continue
         held = drums.apply_swing(t+d, swing)-drums.apply_swing(t, swing) if played else d
-        if held < max(1.8 if modal else 2.4, .24*plan["bpm"]/15):
+        if held < max(minimum, .24*plan["bpm"]/15):
             continue
         # Retain the cadence, the direction into it and any existing third
         # or sixth. Do not turn two slurred syllables into a repeated note.
-        dest = next((n for u, _, n, _, r in notes if r == role and u > t), None)
-        if dest is None or dest == m:
+        following = next((j for j, (u, _, _, _, r) in enumerate(notes) if r == role and u > t), None)
+        if following is None or (notes[following][2] == m and not modal):
             continue
+        dest = notes[following][2]
         previous = next((n for _, _, n, _, r in reversed(result[:i]) if r == role), None)
         stack = [n for j, (u, w, n, _, _) in enumerate(result)
                  if i != j and min(u+w, t+d)-max(u, t) > .05]
+        # A bridge can transpose a neighbor into a flat ninth. Move the
+        # resolution forward under the same harmony if both intervals sing.
+        turn = (modal and previous == dest and dest == m-1 and
+                all(abs(dest-k) in (3, 4, 5, 7, 8, 9, 12) for k in stack))
+        if turn or ((diatonic or slow_duet or sixth) and dest == m-1 and (alternate or held < 2.4) and not stack):
+            # On a bridge the singer can be approaching a different root
+            # from the written hook. Lean into that same note sooner while
+            # keeping the entire breath and its end in place.
+            u, w, n, level, _ = result[following]
+            anchor = max(t, 8) if alternate else t
+            short = anchor-t + _passing_length(anchor, swing, plan["bpm"])
+            if n == dest and -.001 <= u-t-d <= .25 and d > short:
+                result[i] = (t, short, m, v, role)
+                result[following] = (round(u+short-d, 5), round(w+d-short, 5), dest, level, role)
+                continue
+        if alternate and dest == m-1:
+            continue
+        if (diatonic and held < 2.4 and plan["style"] == "country" and not (band and i == 0 and dest > m)
+                and (d < 2.4 or sum(r == role for *_, r in notes) > 2)):
+            # Leave short three-note turns intact. A held offbeat followed
+            # by just the landing can still be a full syllable on a shuffle.
+            continue
+        # On a reharmonized bridge, a held vowel and the short pickup
+        # following it can both land a semitone above the new root. Give
+        # the held note to a chord tone; keep the pickup and its timing.
         options = [k for k in range(max(56, m-3), min(77, m+3)+1) if k % 12 in chord
-                   and (dest-k)*(dest-m) > 0 and abs(dest-k) <= max(5, abs(dest-m))
+                   and (dest == m or (dest-k)*(dest-m) > 0) and abs(dest-k) <= max(5, abs(dest-m))
                    and (not played or previous is None or
                         k != previous and abs(k-previous) <= max(5, abs(m-previous)))
                    and all((k-n)*(m-n) > 0 and abs(k-n) in (3, 4, 5, 7, 8, 9) for n in stack)]
@@ -638,6 +937,11 @@ def accompaniment(plan, score, chart):
             return
     broken = (plan.get("chord_rhythm") in ("broken", "arp")
               and (plan.get("design") or {}).get("chord_spacing") == 1)
+    # The sequenced country arpeggio has its own picking accents. Leave
+    # those unisons intact while still damping sustained dissonances.
+    written_picking = (plan["style"] == "country" and not fretted
+                       and plan.get("chord_rhythm") in ("broken", "arp")
+                       and not (plan.get("playing") or {}).get("comp"))
     if plan["style"] == "country":
         if not fretted and plan["design"].get("harmony_performance") != 1:
             return
@@ -648,9 +952,21 @@ def accompaniment(plan, score, chart):
         return
     from . import performance
     ringing = plan["design"].get("ring_clearance") == 1
-    performed = (ringing and plan["design"].get("harmony_performance") == 1
-                 and (plan.get("humanize", .2) > 0 or plan["design"].get("swing_division") == 8))
+    # With Humanize off there is no player sustain to project. Swing
+    # still moves the written attacks, independently of ring clearance.
+    humanized = plan.get("humanize", .2) > 0
+    performed = plan["design"].get("harmony_performance") == 1 and (ringing or not humanized)
     sw = drums.swing_for(plan) if performed else 0.
+    # A swing offset followed by the guitarist's late release can leave
+    # even a sixteenth sounding under a ballad pickup for a quarter second.
+    ninth_limit = 1.2
+    timed = performed and plan["design"].get("inner_releases") == 1
+    if timed and plan["style"] == "rnb":
+        # At ballad tempos a written sixteenth can last a quarter of a
+        # second before sustain. Allow room for the pianist's pedal lift.
+        ninth_limit = min(ninth_limit, .17*plan["bpm"]/15)
+    elif performed and fretted:
+        ninth_limit = min(ninth_limit, .20*plan["bpm"]/15)
     # The bass can carry the downbeat when a country singer leans a
     # semitone above a low open string. Keep an exposed thumb line intact.
     supported_bars = ({int(t//16) for t, d, *_ in score["bass"] if t % 16 == 0 and d >= 3}
@@ -670,7 +986,14 @@ def accompaniment(plan, score, chart):
                 d = drums.apply_swing(t+d, sw)-at
             front[int(t//16)].append((at-16*int(t//16), d, m, v))
     chords = score["chords"]
+    if timed and plan["style"] == "rnb":
+        # Start with the earliest entrance. Otherwise a late melody can
+        # release a key first and hide its sustain under an earlier vowel.
+        for voices_in_bar in front:
+            voices_in_bar.sort()
     sustained = performance.ringing_line(plan, "chords", chords) if ringing else chords
+    sung_keys = (not fretted and performed and (plan["style"] == "rnb" or timed and broken) and voices.active(plan)
+                 and plan["design"].get("line_spacing") == 1)
     for j, (t, d, m, v) in enumerate(chords):
         i = int(t//16)
         # Solo markers protect the soloist. The inner voices of a keyboard
@@ -679,20 +1002,36 @@ def accompaniment(plan, score, chart):
         # bass player, even that string can be damped under a held ninth.
         if not front[i]:
             continue
-        if m < 49 and i not in supported_bars and (i not in solos or "bass" not in chart[i][2]):
+        # The low third of a guitar grip is an inner voice when the
+        # guitarist already has a lower string ringing under the singer.
+        inner_string = (m < 49 and performed and fretted and voices.active(plan)
+                        and any(u//16 == i and u <= t < u+w-1.2 and k < m
+                                for u,w,k,_ in chords[max(0,j-6):j]))
+        # A low fifth under a singer can lift while the pianist holds
+        # the root in the right hand. Protect an exposed left-hand root.
+        inner_key = (sung_keys and m < 49 and m % 12 != chart[i][0].root_pc
+                     and any(abs(t-u) < .35 and w >= 3 and k % 12 == chart[i][0].root_pc
+                             for u,w,k,_ in chords[max(0,j-5):j+6]))
+        if (m < 49 and not (inner_string or inner_key) and i not in supported_bars
+                and (i not in solos or "bass" not in chart[i][2])):
             # An exposed bass note anchors a solo. A later thumb stroke
             # under a sung pickup can be brushed if a treble string is
             # already carrying the chord.
-            if not (performed and fretted and i not in solos and t % 16 >= 2
-                    and voices.active(plan) and any(
-                        u <= t < u+w-1.2 and k >= 50 and u//16 == i
-                        for u,w,k,_ in chords[max(0,j-7):j])):
+            if not (performed and fretted and i not in solos and t % 16 >= 2 and voices.active(plan)):
+                continue
+            ringing_above = any(u <= t < u+w-1.2 and k >= 50 and u//16 == i
+                                for u,w,k,_ in chords[max(0,j-7):j])
+            # A fingerpicked high string can also take over from the
+            # thumb on the very next sixteenth beneath a sustained voice.
+            follows = (plan["design"].get("vocal_pickups") == 1 and any(
+                0 < u-t <= 1.2 and k >= 50 and u//16 == i and w >= 1.2 for u,w,k,_ in chords[j+1:j+4]))
+            if not (ringing_above or follows):
                 continue
         start = t % 16
         if performed:
             # Strummed notes share the swing of the first pick even if the
             # brush spans several milliseconds on either side of the beat.
-            anchor = round(start) if fretted else start
+            anchor = round(start) if fretted and humanized else start
             start += drums.apply_swing(anchor, sw)-anchor
         level = 1.
         extra = sustained[j][1]-d
@@ -700,22 +1039,37 @@ def accompaniment(plan, score, chart):
             held = min(start+d+extra, u+length) - max(start, u)
             if held <= 0:
                 continue
-            if abs(pitch-m) == 13 and held > 1.2:
+            if abs(pitch-m) == 13 and held > ninth_limit:
                 # Keep an expressive passing ninth. When both players
                 # sustain it, let the inner voice give way to the lead.
                 if u > start+.85:
                     d = min(d, round(max(.66, u-start-.12-extra), 4))
                 else:
                     level = min(level, .72)
-                    d = min(1.1, d)
+                    # A late restrike below a note already ringing for a
+                    # beat needs a shorter brush at ballad tempos. Keep the
+                    # color on the downbeat and damp just the inner key.
+                    limit = 1.1
+                    if timed and plan["style"] == "rnb":
+                        limit = min(limit, max(.60, .158*plan["bpm"]/15))
+                    if performed and plan["sounds"]["chords"] in ("live:strings", "live:cello"):
+                        # A bow rings beyond the written gate. Let the ninth
+                        # speak on the downbeat and lift beneath a sung third.
+                        limit = min(limit, max(.66, .16*plan["bpm"]/15))
+                    if performed and start-u >= 4:
+                        limit = min(limit, max(.66, .135*plan["bpm"]/15.))
+                    d = min(limit, d)
                 extra = 0.
-            elif pitch == m and m >= 55 and abs(start-u) < .36:
+            elif not written_picking and pitch == m and m >= 55 and abs(start-u) < .36:
                 level = min(level, .68)
-            elif abs(pitch-m) == 1 and held > .9:
+            elif abs(pitch-m) == 1 and held > (.65 if timed and plan["style"] == "rnb" else .9):
                 # Keep the grip. Brush the passing note if the lead is already
                 # sounding, otherwise lift just before its entrance.
                 if u > start+.6:
-                    d = min(d, round(max(.46, u-start-.12-extra), 4))
+                    # At double time the last string of a wide strum needs
+                    # time for its pick attack before the hand can damp it.
+                    brush = max(.46, .052*plan["bpm"]/15) if performed and fretted else .46
+                    d = min(d, round(max(brush, u-start-.12-extra), 4))
                 else:
                     level = min(level, .59)
                     d = min(.82, d)
@@ -736,6 +1090,15 @@ def arrange(plan, score, chart):
     sung = voices.active(plan)
     quotes = (develop and not country and plan["design"].get("phrase_rhythm") == 1
               and "chords" not in edits)
+    phrygian = (quotes and plan["design"].get("modal_turns") == 1 and plan["scale"] == "phrygian"
+                 and not plan.get("fixed_harmony"))
+    night = plan["design"].get("night_resolution") == 1 and plan["style"] == "rnb"
+    neighbor = (quotes and plan["design"].get("line_spacing") == 1 and (flow.mode(plan) or night)
+                and plan["scale"] != "phrygian" and not plan.get("fixed_harmony")
+                and not plan.get("custom_sections"))
+    modal_country = (country and develop and plan["design"].get("modal_turns") == 1
+                     and not plan.get("fixed_harmony") and "chords" not in edits)
+    reprise = develop and beat_switch.reprise(plan)
     if sung and not country and not quotes:
         # The rap singer has dedicated handovers in interplay and continuity.
         return
@@ -766,18 +1129,36 @@ def arrange(plan, score, chart):
             if (country and line and bar.role in CHORUS and flow.slot(bar)
                     and plan["design"].get("country_cadence") == 1
                     and plan["sounds"]["melody"] != "live:banjo"):
-                low = 60 if plan["sounds"]["melody"] == "live:harmonica" else 55
-                line = country_band.chorus_notes(line, prior, chord, low)
+                    low = 60 if plan["sounds"]["melody"] == "live:harmonica" else 55
+                    line = country_band.chorus_notes(line, prior, chord, low)
+                    line = _country_pickup(plan, bar, chord, line)
             lanes["melody"][index] = line
+        if (phrygian or neighbor) and (bar.role == "Verse" or bar.role in CHORUS and flow.slot(bar)):
+            phrase = lanes["melody"][index]
+            lanes["melody"][index] = (
+                phrygian_turn(phrase, plan["root"], chord, plan["bpm"]) if phrygian else
+                passing_turn(phrase, bar.root_pc, chord, drums.swing_for(plan), plan["bpm"]))
+        if reprise and bar.role == "Hook":
+            lanes["melody"][index] = beat_switch.answer(plan, bar, lanes["melody"][index], prior, chord, scale)
+        if modal_country:
+            lanes["melody"][index] = line = _modal_fill(line, chord, plan["bpm"])
         if not country or "counter" not in parts or not (develop or carry and bar.role == "Verse"):
             continue
         if sung:
             if carry and answer and bar.role == "Verse" and bar.i % 4 in (1, 3):
                 line = line or [plan["melody"][0]]
             lanes["melody"][index] = _country_reply(plan, bar, chord, answer, line, scale, True)
+            if (bar.role == "Hook" and not bar.i and index and chart[index-1][0].role == "Pre-Hook"
+                    and plan["design"].get("reply_register") == 1 and index-1 not in solos
+                    and "chords" not in edits and not plan.get("custom_sections")):
+                from . import registers
+                registers.pickup(plan, lanes["melody"][index-1], lanes["melody"][index])
         elif line and (bar.role in CHORUS or carry and bar.role == "Verse") and flow.slot(bar) % 2 and plan.get("counter"):
             source = answer or [plan["counter"][0]]
             lanes["counter"][index] = _country_reply(plan, bar, chord, line, source, scale, False)
+        if modal_country:
+            part = "melody" if sung else "counter"
+            lanes[part][index] = _modal_fill(lanes[part][index], chord, plan["bpm"])
     for part in ("melody", "counter") if country and not sung else ("melody",):
         score[part][:] = [(i*16+t, *args) for i, group in enumerate(lanes[part])
                           for t, *args in group]
@@ -823,7 +1204,7 @@ def exposed_line(plan, score, chart):
         if notes:
             t, d, m, v = notes[-1]
             notes[-1] = (t, max(5., d), m, v)
-        for t, d, m, v in _release(notes, bar.cut, drums.swing_for(plan)):
+        for t, d, m, v in _release(notes, bar.cut, drums.swing_for(plan), plan["bpm"]):
             score[part].append((16*i+t, d, m, v))
             if hasattr(score[part], "roles"):
                 score[part].roles[16*i+t, m] = "cut" if plan["vocal_hook"]["mode"] == "chop" else "lead"
@@ -979,6 +1360,8 @@ def vocal_replies(plan, score, chart):
             or plan["vocal_hook"]["mode"] in ("hum", "chop")):
         return
     answer = plan["vocal_hook"]["mode"] == "answer"
+    high = (plan["design"].get("lead_register") == 1
+            and plan["sounds"]["melody"] in ("live:glass", "live:ocarina"))
     if answer and plan["design"].get("harmony_performance") != 1:
         return
     singing = [[] for _ in chart]
@@ -1010,14 +1393,22 @@ def vocal_replies(plan, score, chart):
             for attack, length, pitch in lines:
                 start = drums.apply_swing(attack, swing)
                 finish = drums.apply_swing(attack+length, swing)
-                if (abs(pitch-m) in (1, 13) and min(end+extra, finish)-max(on, start) > .85
+                # The high soloist may play the neighbouring octave. Clear
+                # the sung entrance before placing that part in its range.
+                adjacent = abs(pitch-m) in (1, 13) or high and (pitch-m) % 12 in (1, 11)
+                if (adjacent and min(end+extra, finish)-max(on, start) > .85
                         or not answer and pitch == m and abs(on-start) < .4):
                     if answer and start <= on:
                         # In call-and-response mode the instrumentalist still
                         # leads. Keep a short pick on an existing vowel.
                         end = min(end, on+.76)
                         continue
-                    end = min(end, start-.26-extra)
+                    # A shorter pick also gets a shorter natural release.
+                    # Leave the written gate alone when its existing margin
+                    # already covers the scaled ringing time.
+                    target = start-.26
+                    ring = extra*max(0., min(1., (target-on)/d)) if d else 0.
+                    end = min(end, target-(ring if ring > .26 else 0.))
                     extra = 0.
             if end == on+d:
                 result.append((t, d, m, v))

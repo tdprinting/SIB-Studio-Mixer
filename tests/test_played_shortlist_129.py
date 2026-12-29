@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from sib_studio.core.beatgen import compare, drums, engine as E, performance, producer, variation
+from sib_studio.core.beatgen import compare, drums, engine as E, performance, producer, refrain, variation
 
 
 @pytest.mark.parametrize("idea,seed", [
@@ -42,6 +42,100 @@ def test_comparison_remembers_the_hook_the_user_hears(idea, seed):
     assert p == saved
 
 
+@pytest.mark.parametrize("idea,seed,label", [
+    ("Travis Scott hard trap beat switch", 6731, "Hook"),
+    ("Drake type rap beat", 6732, "Space"),
+    ("R&B with a wordless duet", 6733, "Bounce"),
+    ("country shuffle with fiddle and harmonica", 6731, "Hook"),
+    ("country ballad with a singer", 6732, "Space"),
+    ("late night R&B with vocal chops", 6733, "Bounce"),
+    ("dark trap, melodic 808 and 4 bar hook", 6731, "Hook"),
+    ("country instrumental with a guitar solo", 6733, "Bounce"),
+])
+def test_early_ranking_keeps_all_audible_events_and_the_history_signature(idea, seed, label):
+    p = producer._take(E.make_plan(idea, seed=seed, length="auto_song", flow="auto",
+                                   humanize=.79, swing=.21), label)
+    if "harmony" in refrain.available(p):
+        p = refrain.toggle(p, "harmony", False)
+    saved = deepcopy(p)
+    full = producer._preview(p)
+    early = producer._preview(p, ranking=True)
+    a, width = full
+    b, other = early
+    assert (width, a.start, a.verse) == (other, b.start, b.verse)
+    assert b.start == compare.passages(p)["Hook"][0]
+    assert not E.score_changes(a, b)
+    assert sum(map(len, b.source.values())) < sum(map(len, a.source.values()))
+    assert producer._played_hook(p, a, width) == producer._played_hook(p, b, width)
+    assert producer._features(p, preview=full) == producer._features(p, preview=early)
+    assert variation.signature(p, played=b) == variation.signature(p)
+    assert p == saved
+
+
+@pytest.mark.parametrize("idea,seed,part", [
+    ("hazy trap beat with a flute", 6735, "counter"),
+    ("Travis Scott hard trap beat switch", 6732, "melody"),
+    ("late-night R&B with electric bass", 6735, "bass"),
+])
+def test_ranking_finds_the_next_player_entrance_after_a_rest_in_one_pass(idea, seed, part, monkeypatch):
+    p = producer._take(E.make_plan(idea, seed=seed, length="auto_song", flow="auto"), "Hook")
+    full, width = producer._preview(p)
+    stop = full.start + width
+    next_note = next(row for row in full.source[part] if row[0] >= stop)
+    assert next_note[0] >= stop+64 and performance.needs_next_pitch(p, part)
+    if part == "counter":
+        # The harp plays the same note again after sitting out sixteen bars.
+        # A four-bar lookahead would give the last note a different damper.
+        assert next_note[2] == full[part][-1][2]
+        cut = E.arrangement.score(p, E.sections(p), through_bar=stop//16+4)[0]
+        early = producer._HookScore(cut, full.start, width, full.verse)
+        assert producer._played_hook(p, early, width)[part] != producer._played_hook(p, full, width)[part]
+    writes = []
+    original = E.arrangement.score
+    def track(*args, **kwargs):
+        result = original(*args, **kwargs)
+        writes.append(result[1])
+        return result
+    monkeypatch.setattr(E.arrangement, "score", track)
+    view, _ = producer._preview(p, ranking=True)
+    assert len(writes) == 1 and next_note[0]//16 < writes[0] < sum(s[1] for s in E.sections(p))
+    assert next_note in view.source[part]
+    assert producer._played_hook(p, view, width) == producer._played_hook(p, full, width)
+
+
+def test_ranking_keeps_full_player_assignments_masks_and_edits():
+    p = producer._take(E.make_plan("country song with fiddle, acoustic guitar and pedal steel",
+                                   seed=6731, length="auto_song", flow="auto"), "Hook")
+    sung = E.voices.change(p, "refrain")
+    guest = E.songcraft.change(sung, "trade_leads", True)
+    local = E.make_plan("space trap beat switch, no drums in verse two", seed=6732, length="auto_song")
+    for plan in (guest, local, dict(p, edited_parts=["counter"])):
+        view, _ = producer._preview(plan, ranking=True)
+        assert not E.score_changes(view.source, E.arrange(plan)[0])
+
+
+def test_shortlist_preserves_rank_with_saved_history_and_cancels_during_scoring(tmp_path, monkeypatch):
+    from sib_studio.core.beatgen.brain import BeatBrain
+    path = tmp_path/"history.json"
+    brain = BeatBrain(str(path))
+    brief = "late night R&B, wordless duet with electric bass"
+    brain.remember_song(E.make_plan(brief, length="auto_song", seed=1337))
+    saved = path.read_bytes()
+    args = dict(idea=brief, length="auto_song", seed=1301, brain=brain)
+    calls = 0
+    def cancelled():
+        nonlocal calls
+        calls += 1
+        return calls == 15
+    with pytest.raises(InterruptedError):
+        producer.shortlist(cancel=cancelled, **args)
+    assert calls == 15 and path.read_bytes() == saved
+    ranked = producer.shortlist(**args)
+    monkeypatch.setattr(producer, "_ranking_score", lambda *args: None)
+    assert producer.shortlist(**args) == ranked
+    assert path.read_bytes() == saved
+
+
 def test_cost_uses_the_held_register_and_heard_dynamics():
     p = E.make_plan("atmospheric rap instrumental", seed=5, humanize=0, bpm=126, length="loop")
     score = dict(melody=[(1, 4, 73, 88)], counter=[], bass=[], chords=[])
@@ -51,6 +145,44 @@ def test_cost_uses_the_held_register_and_heard_dynamics():
     assert cost(59) == cost(72, .6) == cost(60, level=26) == 0
     assert producer._harmonic_cost(p, dict(score, bass=[(1, 4, 36, 90, None)]), 64) > 0
     assert producer._harmonic_cost(p, dict(score, bass=[(1, 1.5, 36, 90, 38)]), 64) == 0
+
+
+@pytest.mark.parametrize("length", ("loop", "loop8", "auto_song"))
+def test_shortlist_skips_muted_layers_without_retiming_the_singers(length):
+    p = E.make_plan("slow R&B with a wordless duet, no vocal chops or harmonies",
+                    length=length, seed=2364, flow="auto", swing=.33, humanize=.83)
+    q = refrain.toggle(refrain.toggle(p, "harmony", True), "cut", True)
+    saved = deepcopy(p)
+    assert refrain.muted_layers(p) == {"harmony", "cut"}
+    assert E.arrange(p) == E.arrange(q)
+    view, offset = producer._preview(p)
+    full = E.arrange(p)[0]["counter"]
+    before = producer._preview(q)[0]["counter"]
+    line = view["counter"]
+    assert full == view.source["counter"]
+    assert line == refrain.audible(p, before) and line
+    assert set(line.roles.values()) <= {"lead", "reply"}
+    assert all(line.roles[t,m] == before.roles[t,m] for t,d,m,v in line)
+    width = offset or (128 if length == "loop8" else 64)
+    heard = producer._played_hook(p, view, width)["counter"]
+    played, swing, _ = performance.perform(q, "counter", full)
+    assert swing == 0
+    expected = [(t-view.start, min(t+d-view.start, width), m, v)
+                for t,d,m,v,role in played if view.start <= t < view.start+width
+                and role in ("lead", "reply")]
+    np.testing.assert_allclose(heard, expected, atol=1e-7)
+    assert producer._features(p, preview=(view, offset)) == producer._features(p)
+    assert p == saved
+
+
+def test_muting_the_entire_vocal_scores_the_audible_instrumental():
+    p = E.make_plan("late night rap with a wordless duet", seed=2404, flow="auto", length="auto_song")
+    for name in refrain.available(p):
+        p = refrain.toggle(p, name, False)
+    view, width = producer._preview(p)
+    assert not view["counter"] and view.source["counter"]
+    assert not producer._played_hook(p, view, width)["counter"]
+    assert producer._features(p) == producer._features(p, preview=(view, width))
 
 
 @pytest.mark.parametrize("text,parts", [

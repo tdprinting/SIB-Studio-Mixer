@@ -28,7 +28,7 @@ def style_text(text):
     return _LOCAL.sub(" ", text or "")
 
 
-def request(text):
+def request(text, *, excluded=()):
     text = " ".join((text or "").lower().split())
     if re.search(r"\b(?:(?:no|without|skip|mute|remove) (?:the |any )?back[ -]?beat|back[ -]?beat off)\b", text):
         return "off"
@@ -37,7 +37,9 @@ def request(text):
     layered = re.search(r"\b(?:layer(?:ed)?|stack(?:ed)?) (?:the |a )?(?:(?:hook|chorus) )?"
                         r"(?:back[ -]?beat|snares?|claps?)\b", text)
     # Keep negative lists local: "no snare or rim, use a clap" still plays.
-    chosen, omitted = set(), set()
+    # A list can start on another part of the kit ("no kick or snare").
+    # The full prompt parser knows which hand strokes that list includes.
+    chosen, omitted = set(), {"rim", "snare", "clap"}.intersection(excluded)
     end = 0
     negative = False
     for m in _VOICE.finditer(text):

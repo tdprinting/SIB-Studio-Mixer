@@ -195,6 +195,20 @@ def test_new_idea_releases_only_the_settings_the_preset_supplied(panel):
     assert view.length.currentData() == "loop8" and view.plan is before
 
 
+def test_country_writers_in_the_chords_picker_generate_editable_charts(panel):
+    view, _, _ = panel
+    view.idea.setText("Texas shuffle with fiddle")
+    view.length.setCurrentIndex(view.length.findData("loop8"))
+    for writer in ("country_classic", "country_turn"):
+        view.prog_combo.setCurrentIndex(view.prog_combo.findData(writer))
+        opts = view._options()
+        assert opts["progression"] == writer
+        p = E.make_plan(**opts, seed=2360)
+        assert p["style"] == "country" and p["playing"]["country"] == "shuffle"
+        assert p["design"]["country_changes"] == writer and not p["fixed_harmony"]
+        assert ("country_harmony" in p["design"]) == (writer == "country_turn")
+
+
 def test_hat_menu_follows_the_take_and_changes_only_the_drum_bus(panel, monkeypatch):
     view, _, _ = panel
     view._sync_band(view.plan)
@@ -207,6 +221,13 @@ def test_hat_menu_follows_the_take_and_changes_only_the_drum_bus(panel, monkeypa
         view.plan = update(view.plan)
         view._sync_band(view.plan)
     monkeypatch.setattr(view, "_run_partial_update", apply)
+    assert view.hat_timing_menu.isEnabled() and view.hat_timing_actions["auto"].isChecked()
+    view.hat_timing_actions["ahead"].trigger()
+    assert E.hi_hats.timing(view.plan) == "ahead"
+    view.hat_actions["off"].trigger()
+    assert not view.hat_timing_menu.isEnabled()
+    view.hat_actions["triplets"].trigger()
+    assert view.hat_timing_menu.isEnabled() and view.hat_timing_actions["ahead"].isChecked()
     assert view.roll_pitch_menu.isEnabled()
     view.roll_pitch_actions["down"].trigger()
     assert E.hi_hats.tuning(view.plan) == "down"
@@ -253,6 +274,25 @@ def test_reverb_menu_follows_the_singer_and_restores_a_bypassed_effect(panel, mo
     assert not any(a.isChecked() for items in view.send_masks.values() for a in items.values())
 
 
+def test_fit_kick_menu_uses_the_new_take_without_a_drum_reroll(panel, monkeypatch):
+    view, _, _ = panel
+    p = E.make_plan("rap beat with a melodic 808", seed=9254, length="loop8")
+    view._sync_band(p)
+    assert not view.follow_kicks.isVisible()
+    view.plan = E._reroll(p, "melody", None, 896)
+    view._sync_band(view.plan)
+    assert view.follow_kicks.isVisible()
+
+    def apply(label, changed, update, parts):
+        assert changed == "drums" and parts == ["drums", "bass"]
+        view.plan = update(view.plan)
+        view._sync_band(view.plan)
+
+    monkeypatch.setattr(view, "_run_partial_update", apply)
+    view.follow_kicks.trigger()
+    assert view.plan["rhythm"] == p["rhythm"] and not view.follow_kicks.isVisible()
+
+
 def test_808_menu_changes_only_the_bass_and_keeps_written_notes(panel, monkeypatch):
     view, _, _ = panel
     view._sync_band(view.plan)
@@ -261,6 +301,7 @@ def test_808_menu_changes_only_the_bass_and_keeps_written_notes(panel, monkeypat
     view._sync_band(view.plan)
     assert view.sub_menu.menuAction().isVisible() and view.sub_actions["round"].isChecked()
     assert view.low_808.isEnabled() and view.low_808.isChecked()
+    assert view.sub_harmonics.isEnabled() and view.sub_harmonics.isChecked()
 
     def apply(label, changed, update, parts):
         assert changed == "bass" and parts == ["bass"]
@@ -268,16 +309,125 @@ def test_808_menu_changes_only_the_bass_and_keeps_written_notes(panel, monkeypat
         view._sync_band(view.plan)
 
     monkeypatch.setattr(view, "_run_partial_update", apply)
+    view.sub_harmonics.trigger()
+    assert not E.sub_bass.harmonics(view.plan) and not view.sub_harmonics.isChecked()
+    view.sub_harmonics.trigger()
+    view.sub_actions["driven"].trigger()
+    assert not view.sub_harmonics.isEnabled() and not view.sub_harmonics.isChecked()
+    view.sub_actions["punch"].trigger()
+    assert view.sub_harmonics.isEnabled() and view.sub_harmonics.isChecked()
     view.sub_actions["driven"].trigger()
     assert view.sub_actions["driven"].isChecked() and not view.sub_actions["round"].isChecked()
     assert E.sub_bass.voice(view.plan) == "driven"
     view.low_808.trigger()
     assert not E.sub_bass.low(view.plan)
+    assert view.melodic_808.isEnabled()
+    before = E.sub_bass.melodic(view.plan)
+    view.melodic_808.trigger()
+    assert view.melodic_808.isChecked() == E.sub_bass.melodic(view.plan) != before
     view.plan = E.apply_note_edits(view.plan, {"bass": [(0., 4., 39, 103, 31)]})
     view._sync_band(view.plan)
     assert not view.low_808.isEnabled() and view.sub_actions["driven"].isEnabled()
+    assert not view.melodic_808.isEnabled() and not view.melodic_808.isChecked()
     view._sync_band(E.set_texture(view.plan, False))
     assert not view.sub_actions["round"].isEnabled()
+    assert not view.sub_harmonics.isEnabled()
+
+
+def test_pre_hook_menu_preserves_the_hook_and_follows_the_part_selection(panel, monkeypatch):
+    view, _, _ = panel
+    p = E.make_plan("atmospheric rap instrumental, 4-bar pre-hook", seed=4325, flow="auto")
+    view.plan = p
+    view._sync_band(p)
+    action = view.songcraft_actions["pre_hook_theme"]
+    assert action.isVisible() and action.isEnabled() and action.isChecked()
+    assert action.text() == "Shape the pre-hook"
+    events = []
+
+    def apply(label, changed, update, parts):
+        assert changed is None and parts == []
+        view.plan = update(view.plan)
+        view._sync_band(view.plan)
+        events.append(E.arrange(view.plan)[0])
+
+    monkeypatch.setattr(view, "_run_partial_update", apply)
+    action.trigger()
+    assert not action.isChecked()
+    action.trigger()
+    assert action.isChecked() and view.plan == p
+    assert {"melody"} <= E.score_changes(*events) <= {"melody", "chords"}
+    for source in (dict(p, length="loop"), dict(p, edited_parts=["melody"]),
+                   E.voices.change(p, "refrain")):
+        view._sync_band(source)
+        assert not action.isVisible() and not action.isChecked()
+    view._sync_band(E.deserialize_plan(E.serializable_plan(p)))
+    assert action.isVisible() and action.isChecked()
+    changes = view.songcraft_actions["pre_hook_changes"]
+    assert changes.text() == "Vary pre-hook chords" and changes.isVisible() and changes.isChecked()
+    initial = E.song_chords(p)
+    changes.trigger()
+    assert not changes.isChecked() and action.isChecked() and E.song_chords(view.plan) != initial
+    changes.trigger()
+    assert changes.isChecked() and view.plan == p
+    view._sync_band(E.update_chord_bar(p, 0, degree=3))
+    assert not changes.isVisible() and not changes.isChecked()
+    view._sync_band(p)
+    vocal = view.songcraft_actions["vocal_lift"]
+    assert not vocal.isVisible()
+    view.plan = E.voices.change(p,"duet")
+    view._sync_band(view.plan)
+    assert not action.isVisible() and vocal.isVisible() and vocal.isEnabled() and not vocal.isChecked()
+    vocal.trigger()
+    assert vocal.isChecked() and view.plan["design"]["vocal_lift"] == 1
+    view._sync_band(E.deserialize_plan(E.serializable_plan(view.plan)))
+    assert vocal.isVisible() and vocal.isChecked()
+    vocal.trigger()
+    assert not vocal.isChecked() and view.plan == E.voices.change(p,"duet")
+
+
+def test_hook_backing_menu_plays_the_same_take_and_disappears_for_written_chords(panel, monkeypatch):
+    view, _, _ = panel
+    p = E.make_plan("country instrumental", seed=6600, length="auto_song", flow="auto")
+    view.plan = p
+    view._sync_band(p)
+    action = view.songcraft_actions["hook_comp"]
+    assert action.text() == "Vary hook accompaniment" and action.isVisible() and action.isChecked()
+    def apply(label, changed, update, parts):
+        assert changed is None and parts == []
+        old = view.plan
+        view.plan = update(old)
+        assert E.score_changes(E.arrange(old)[0], E.arrange(view.plan)[0]) == {"chords"}
+        view._sync_band(view.plan)
+    monkeypatch.setattr(view, "_run_partial_update", apply)
+    action.trigger()
+    assert not action.isChecked() and view.songcraft_actions["hook_dynamics"].isChecked()
+    action.trigger()
+    assert action.isChecked() and view.plan == p
+    view._sync_band(E.apply_note_edits(p, {"chords":p["chords"]}))
+    assert not action.isVisible() and not action.isChecked()
+
+
+def test_ending_menu_keeps_the_hook_and_leaves_a_sung_ending_alone(panel, monkeypatch):
+    view, _, _ = panel
+    p = E.make_plan("country instrumental with fiddle", seed=6600, length="auto_song", flow="auto")
+    view.plan = p
+    view._sync_band(p)
+    action = view.songcraft_actions["outro_theme"]
+    assert action.text() == "Shape the ending" and action.isVisible() and action.isChecked()
+    def apply(label, changed, update, parts):
+        assert changed is None and parts == []
+        old = view.plan
+        view.plan = update(old)
+        assert E.pattern_for_editing(old)["melody"] == E.pattern_for_editing(view.plan)["melody"]
+        assert E.arrange(old)[0]["melody"] != E.arrange(view.plan)[0]["melody"]
+        view._sync_band(view.plan)
+    monkeypatch.setattr(view, "_run_partial_update", apply)
+    action.trigger()
+    assert not action.isChecked() and view.songcraft_actions["hook_dynamics"].isChecked()
+    action.trigger()
+    assert action.isChecked() and view.plan == p
+    view._sync_band(E.make_plan("slow R&B with a wordless duet", seed=6600, length="auto_song"))
+    assert not action.isVisible() and not action.isChecked()
 
 
 def test_playing_edits_follow_the_cursor_and_paused_remixes_never_restart(panel, monkeypatch):

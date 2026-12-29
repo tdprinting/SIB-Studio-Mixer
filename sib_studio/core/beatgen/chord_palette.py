@@ -18,17 +18,19 @@ _NOTES = {"c": 0, "d": 2, "e": 4, "f": 5, "g": 7, "a": 9, "b": 11}
 _COLORS = (
     ("triad", r"triads?|simple chords|no (?:chord )?extensions?"),
     ("6/9", r"6/9|six[ -]nine chords?"),
-    ("add9", r"add[ -]?9|added ninths?"),
-    ("sus4", r"sus[ -]?4|suspended (?:fourths?|chords?)"),
+    ("add9", r"add[ -]?9|added (?:ninth|9th)s?"),
+    ("sus4", r"sus[ -]?4|suspended (?:fourths?|chords?)|suspensions?"),
     ("sus2", r"sus[ -]?2|suspended seconds?"),
-    ("6th", r"(?:sixth|6th) chords?"),
+    ("6th", r"(?:sixth|6th) chords?|sixths|6ths"),
     ("7th", r"(?:seventh|7th) chords?|sevenths|7ths"),
     ("9th", r"(?:ninth|9th) chords?|ninths|9ths"),
     ("power", r"power chords?"),
     ("rich", r"(?:rich|lush|dreamy|soulful|jazzy|extended|colorful|colourful) "
              r"(?:(?:piano|guitar|keyboard) )?(?:chords?|voicings?|harmony)"),
 )
-_NEGATIVE = re.compile(r"\b(?:no|without|skip|avoid|remove|don't use|do not use) (?:the |any )?$")
+_NEGATIVE = re.compile(r"\b(?:no|without|skip|avoid|remove|leave out|(?:do not|don't) (?:use|want)) "
+                       r"(?:(?:the|any) )?(?:(?:major|minor) )?$")
+_MORE = re.compile(r"\s*(?:,\s*(?:(?:and|or|nor) )?|(?:and|or|nor) )(?:(?:major|minor) )?")
 
 
 def split(text, *, validate=True):
@@ -117,17 +119,28 @@ def resolve(symbols, root=None, scale=None, *, preferred="minor"):
 
 def requests(text):
     """A negative request also rules out the same extension on an automatic take."""
-    text = " ".join((text or "").lower().split())
+    text = " ".join((text or "").lower().replace("’", "'").split())
     blocked = set()
     wanted = None
     # Consume the whole expression: the ninth in "no added ninths" is
     # part of the same request, not a second instruction to play ninths.
+    last = None
     for match in _REQUEST.finditer(text):
         quality = _COLORS[int(match.lastgroup[1:])][0]
-        if _NEGATIVE.search(text[:match.start()]):
-            blocked.update({"7th","9th","add9","6th","6/9"} if quality == "rich" else
-                           {"9th","add9","6/9"} if quality == "9th" else (quality,))
-        elif wanted is None or wanted == "rich":
+        if (_NEGATIVE.search(text[:match.start()])
+                or last is not None and _MORE.fullmatch(text[last:match.start()])):
+            if quality == "rich":
+                blocked.update(("7th", "9th", "add9", "6th", "6/9"))
+            elif quality == "sus4" and match[0].startswith(("suspended chord", "suspension")):
+                blocked.update(("sus2", "sus4"))
+            else:
+                # A ninth chord contains a seventh. An added ninth doesn't.
+                blocked.update({"9th": ("9th", "add9", "6/9"), "7th": ("7th", "9th"),
+                                "6th": ("6th", "6/9")}.get(quality, (quality,)))
+            last = match.end()
+            continue
+        last = None
+        if wanted is None or wanted == "rich":
             wanted = quality
     return wanted, blocked
 
@@ -294,8 +307,47 @@ def guide_tones(plan, degree, quality, previous):
     degrees = {"sus4": (3,), "add9": (1,), "6th": (5,), "6/9": (5, 1)}.get(quality, ())
     if previous == (degree, "sus4") and quality not in ("sus4", "sus2", "power"):
         degrees = (2, *degrees)
-    elif plan.get("fixed_harmony") or plan["design"].get("chord_request") == quality:
+    if (plan.get("fixed_harmony") or plan["design"].get("chord_request") == quality
+            or plan["design"].get("country_harmony") == 1 and quality == "7th"):
         # A named extension belongs in the performance even if the bass
         # and melody players are both muted. The bass can carry the root.
-        degrees = {"7th": (6,), "9th": (6, 1), "sus2": (1,)}.get(quality, degrees)
+        degrees += {"7th": (6,), "9th": (6, 1), "sus2": (1,)}.get(quality, ())
     return tuple(theory.degree_pitch(plan["root"], plan["scale"], degree+i) % 12 for i in degrees)
+
+
+def piano_guides(strokes, bar, root):
+    """Keep a named extension when a pianist simplifies the right hand.
+
+    An arpeggio can repeat the fifth while missing the added note. Replace
+    one doubling on that same subdivision, keeping the thumb and the pulse.
+    A silent bar, a handwritten part and actual guitar fingerings stay intact.
+    """
+    if not bar.guides or not strokes:
+        return strokes
+    notes = list(strokes)
+    for pc in bar.guides:
+        played = [m % 12 for t, _, m, _ in notes if t < bar.cut]
+        if pc in played:
+            continue
+        choices = []
+        for i, (t, d, m, v) in enumerate(notes):
+            if t >= bar.cut or m < 52 or m % 12 == root and t < .5:
+                continue
+            repeat = played.count(m % 12) > 1
+            if m % 12 in bar.guides and not repeat:
+                continue
+            for pitch in range(max(52, m-9), min(81, m+9)+1):
+                if pitch % 12 != pc:
+                    continue
+                # Preserve a third before taking a fifth, and avoid placing
+                # a ninth immediately beside the third in a sustained stack.
+                tight = sum(abs(k-pitch) in (1, 13) for j, (u, w, k, _) in enumerate(notes)
+                            if j != i and min(t+d, u+w) - max(t, u) > .7)
+                cost = (12*tight + 5*(not repeat) + 3*((m-root) % 12 in (3, 4))
+                        + .5*abs(pitch-m) + .07*t)
+                choices.append((cost, i, pitch))
+        if choices:
+            _, i, pitch = min(choices)
+            t, d, _, v = notes[i]
+            notes[i] = (t, d, pitch, v)
+    return sorted(notes)

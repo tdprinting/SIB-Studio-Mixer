@@ -119,3 +119,42 @@ def test_hook_grid_and_sung_performance_survive_a_new_bass_take(monkeypatch):
     a, b = E.arrange(p)[0], E.arrange(q)[0]
     assert set(E.score_changes(a, b)) == {"bass"}
     assert singing.perform(p, a["counter"]) == singing.perform(q, b["counter"])
+
+
+@pytest.mark.parametrize("sound", ["live:harp", "live:grand", "live:clean", "live:pedalsteel",
+                                   "live:solo", "live:harmonica"])
+@pytest.mark.parametrize("part", ["melody", "counter"])
+def test_an_earlier_fill_cannot_change_touch_after_two_bars_of_rests(sound, part):
+    p = E.make_plan("country instrumental", seed=4761, humanize=.72, swing=.38,
+                    length="loop8", sounds={part:sound})
+    assert p["design"]["bar_expression"] == 1
+    first = [(1., 2.8, 64, 82), (5., 1.6, 66, 80)]
+    fill = [(9., 1.6, 65, 84), (11., 1.6, 67, 86), (14., 1.7, 70, 81)]
+    phrase = [(64., 4.93, 69, 83), (69., 2.6, 65, 78), (74., 5., 71, 81),
+              (80., 4., 70, 87), (86., 8., 66, 90)]
+
+    def hear(plan, notes):
+        played = performance.perform(plan, part, notes+phrase)[0]
+        assert len(played) == len(notes)+len(phrase)
+        return played[-len(phrase):]
+
+    assert hear(p,first) == hear(p,first+fill)
+    assert hear(p,first) == hear(E.deserialize_plan(E.serializable_plan(p)),first)
+    legacy = dict(p,design={k:v for k,v in p["design"].items() if k!="bar_expression"})
+    assert hear(legacy,first) != hear(legacy,first+fill)
+    assert E.performance_changes(legacy,p) == {"melody","counter"}
+    for plan in (legacy, p):
+        assert hear(dict(plan,edited_parts=[part]),first) == phrase
+
+
+def test_mallet_pickups_keep_the_same_damper_decision_many_bars_later():
+    p = E.make_plan("R&B instrumental with a harp, 4-bar pre-hook, build into the hook",
+                    seed=4761, root=7, scale="dorian", swing=.1, humanize=.5, length="auto_song",
+                    flow="auto", density="full", transitions={"hook_drop_beats":1.})
+    q = songcraft.change(p, "pre_hook_theme", False)
+    before, after = [E.arrange(plan)[0] for plan in (q,p)]
+    assert before["melody"] != after["melody"]
+    for key in ("melody", "chords"):
+        def line(score):
+            return [n for n in performance.ringing_line(p,key,score[key]) if n[0]>=48*16]
+        assert line(before) == line(after) and line(after)

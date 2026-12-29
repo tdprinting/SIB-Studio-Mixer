@@ -201,23 +201,88 @@ def suspension_cues(plan, bar=None):
     prior = plan["design"].get("bass_cues", ())
     cues = [row for row in prior if row[0] != bar] if bar is not None else []
     omitted = () if plan.get("custom_sections") else plan["design"].get("omit_parts", ())
+    spacing = plan["design"].get("line_spacing") == 1 and not plan.get("fixed_harmony")
     for name in ("melody", "counter"):
         if name in omitted or name in plan.get("edited_parts", ()):
             continue
         line = plan[name]
+        sung = name == "counter" and bool(plan.get("vocal_hook"))
         for (t, d, pitch, _), (u, _, dest, _) in zip(line, line[1:]):
             index = int(t//16)
             if bar is not None and index != bar:
                 continue
-            if (pitch != dest+1 or u//16 != index or u > t+d+1.
-                    or d*15/plan["bpm"] < .29):
+            # The first singer can breathe before the long syllable.
+            # The bassist hears the pickup even when the two aren't tied.
+            breath = 1.6 if spacing and sung else 1.
+            if u//16 != index or u > t+d+breath or d*15/plan["bpm"] < .29:
                 continue
             prog = plan["progression"]
             root = theory.degree_pitch(plan["root"], plan["scale"], prog[index % len(prog)])
-            if (dest-root) % 12 not in (3, 4, 7):
+            below = pitch-1
+            if (below-root) % 12 not in (3, 4, 7):
                 continue
-            cues.append([index, t%16, d, dest%12, name == "counter" and bool(plan.get("vocal_hook"))])
+            if below != dest:
+                # A singer may circle the fifth via the seventh. A long
+                # instrumental pickup can also rise to the seventh, with
+                # the fifth left to the bass player after the resolution.
+                modal = sung and plan["design"].get("modal_turns") == 1
+                interval = (below-root) % 12
+                # A singer can rise from the flat sixth to the upper root
+                # before dropping into the seventh. Hold back the fifth
+                # during that vowel as well as during a stepwise approach.
+                rises = (sung and plan["design"].get("night_resolution") == 1
+                         and interval == 7 and dest-pitch == 4)
+                neighbor = (sung or name == "melody") and spacing and (abs(dest-pitch) <= 3 or rises)
+                if not (modal and interval == 7 or neighbor):
+                    continue
+                chord = {m % 12 for s, _, m, _ in plan["chords"] if s//16 == index}
+                # The pianist can omit the fifth in a four-note ninth.
+                # The bassist still has that string available, just as a
+                # returning fourth can sit above the third of an add9.
+                hidden_fifth = neighbor and interval == 7 and (root+2) % 12 in chord
+                if pitch % 12 in chord or not hidden_fifth and below % 12 not in chord:
+                    continue
+            cues.append([index, t%16, d, below%12, sung])
     return sorted(cues)
+
+
+def _suspensions(plan, bar):
+    """Read the stored cues on the same swung clock for either bass rhythm."""
+    from . import drums
+    swing = drums.swing_for(plan)
+    avoid = []
+    if bar.role in ("Hook", "Loop", "Loop A", "Loop B"):
+        for index, t, d, pitch, vocal in plan["design"].get("bass_cues", ()):
+            if index == flow.slot(bar) % plan["loop_bars"]:
+                start = drums.apply_swing(t, swing)
+                end = drums.apply_swing(t+d, swing) if vocal else start+d
+                avoid.append((start, end, pitch))
+    return swing, avoid
+
+
+def full_line(plan, bar, low, chord=()):
+    """The busier drummer keeps every accent while a held note resolves."""
+    suspended = (chord and plan["design"].get("night_resolution") == 1
+                 and not (plan.get("custom_sections") or plan.get("fixed_harmony"))
+                 and (bar.root_pc+5) % 12 in chord and (bar.root_pc+4) % 12 not in chord)
+    if (len(low) < 2 or plan["design"].get("line_spacing") != 1
+            or not (suspended or plan["design"].get("bass_cues"))
+            or plan["rhythm"]["bass"] != "auto" or plan["rhythm"]["sub"]
+            or {"bass", "drums", "chords"}.intersection(plan.get("edited_parts", ()))):
+        return low
+    from . import drums
+    swing, avoid = _suspensions(plan, bar)
+    root = low[0][2]
+    for j, (t, d, pitch, level, glide) in enumerate(low):
+        if (not j or glide is not None or (pitch-root) % 12 not in (3, 4, 7)
+                or j == len(low)-1 and t >= 9 and (bar.i % 2 or bar.last)):
+            continue
+        at = drums.apply_swing(t, swing)
+        if ((suspended and (pitch-bar.root_pc) % 12 == 4 and d*15/plan["bpm"] >= .24)
+                or any(pitch % 12 == n and min(end, at+d)-max(start, at) >= max(1.25, .24*plan["bpm"]/15)
+                       for start, end, n in avoid)):
+            low[j] = t, d, root, level, glide
+    return low
 
 
 def finger_line(plan, bar, low, chord, dest, kit):
@@ -232,7 +297,8 @@ def finger_line(plan, bar, low, chord, dest, kit):
         t, d, m, v, g = low[-1]
         # A leading tone can also sit one semitone above the bottom of a
         # sustained bridge voicing. Play the step into the next root below it.
-        near = (plan["design"].get("modal_turns") == 1 and bar.role == "Bridge" and chord
+        near = ((plan["design"].get("modal_turns") == 1 or plan["design"].get("night_resolution") == 1)
+                and bar.role == "Bridge" and chord
                 and "chords" not in plan.get("edited_parts", ()) and 10 <= m-target <= 11
                 and m >= 41 and (m-1) % 12 in chord and (m+1) % 12 not in chord)
         if t >= 9 and (m-target > 12 or near) and abs(m-12-low[-2][2]) <= 12:
@@ -249,16 +315,8 @@ def finger_line(plan, bar, low, chord, dest, kit):
     ghost = any(k == "deadpluck" for _, k, _ in kit)
     short = plan.get("take") == "Bounce" or r["touch"] == "staccato"
     quiet = plan.get("take") == "Space" or plan.get("density") == "open"
-    cues = plan["design"].get("bass_cues")
-    avoid = []
-    if cues and bar.role != "Verse":
-        from . import drums
-        swing = drums.swing_for(plan)
-        for index, t, d, pitch, vocal in cues:
-            if index == i % plan["loop_bars"]:
-                start = drums.apply_swing(t, swing)
-                end = drums.apply_swing(t+d, swing) if vocal else start+d
-                avoid.append((start, end, pitch))
+    from . import drums
+    swing, avoid = _suspensions(plan, bar)
     played = []
     for j, (t, d, m, v, g) in enumerate(low):
         last = j == len(low)-1
@@ -276,8 +334,9 @@ def finger_line(plan, bar, low, chord, dest, kit):
                 # Let the third arrive with its resolution. A fifth or an
                 # octave can still answer the kick under a long suspension.
                 at = drums.apply_swing(t, swing)
-                hold = {pc for start, end, pc in avoid
-                        if min(end, at+d)-max(start, at) >= max(1.5, .28*plan["bpm"]/15)}
+                minimum = (max(1.2, .24*plan["bpm"]/15) if plan["design"].get("line_spacing") == 1
+                           else max(1.5, .28*plan["bpm"]/15))
+                hold = {pc for start, end, pc in avoid if min(end, at+d)-max(start, at) >= minimum}
                 tones = [k for k in tones if k % 12 not in hold or k % 12 == root % 12] or tones
             if tones:
                 accent = (turn + i % 2 + j-1 + (i//2 % 2)*(seed//13)) % 4

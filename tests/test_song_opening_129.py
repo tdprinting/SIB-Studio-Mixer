@@ -105,6 +105,33 @@ def test_rnb_shortlist_starts_with_the_call_or_the_verse_and_keeps_the_live_brea
     assert E.sections(producer._take(longer, "Hook"))[0][:2] == ("Intro", 8)
 
 
+def test_slow_rnb_opens_earlier_only_on_new_automatic_songs(monkeypatch):
+    plans = [E.make_plan("R&B instrumental", seed=i) for i in range(2358, 2406)]
+    first = [next(t for t, name in E.section_markers(p) if name == "Hook 1") for p in plans]
+    assert max(first) <= 48 and mean(first) < 33
+    assert {E.sections(p)[1][0] for p in plans} == {"Verse", "Hook"}
+    for p in plans:
+        form = E.sections(p)
+        assert sum(r == "Verse" for r,*_ in form) == 2
+        assert sum(r == "Hook" for r,*_ in form) == 3
+        assert [n for r,n,_,parts in form if r == "Bridge" and "bass" in parts] == [4]
+    p = plans[2365-2358]
+    assert [s[:2] for s in E.sections(p)][:2] == [("Intro", 8), ("Hook", 8)]
+    old = dict(p, design=dict(p["design"], form="rise"))
+    assert next(t for t, name in E.section_markers(old) if name == "Hook 1") == pytest.approx(240*20/66)
+    monkeypatch.setattr("random.randrange", lambda *a: 4311)
+    for q in (p, old):
+        assert E.sections(E.deserialize_plan(E.serializable_plan(q))) == E.sections(q)
+        assert E.sections(E.reroll(q, "drums")) == E.sections(q)
+    for opts in (dict(density="original"), dict(reference={"bpm": 66}), dict(length="loop8"),
+                 dict(length="verse_first"), dict(custom_sections=E.serialize_sections(old))):
+        assert E.make_plan("R&B instrumental", seed=2365, **opts)["design"]["form"] == "rise"
+    q = E.make_plan("R&B instrumental, no intro", seed=2365)
+    assert E.sections(q) == E.sections(p)[1:]
+    q = E.make_plan("R&B instrumental", seed=2364)
+    assert E.sections(producer.set_intro(q, 8))[0][:2] == ("Intro", 8)
+
+
 def test_custom_sections_loops_sketches_and_references_own_their_openings():
     p = E.make_plan("after hours with no intro", seed=2363)
     q = dict(p, custom_sections=[["Intro", 3, .5, ["chords"]], ["Verse", 4, .75, E.PARTS]])

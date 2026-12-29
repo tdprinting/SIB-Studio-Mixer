@@ -31,7 +31,25 @@ def test_full_song_voice_leading_and_development(style):
             assert 0 <= s < s+d <= bars*16+.0001 and m%12 in keys and 0 < v <= 127
     for a,b in pairwise(ev["melody"]):
         assert a[0]+a[1] <= b[0]+.001
-    for s,d,*_ in ev["counter"]:
+    replies = ev["counter"]
+    if E.songcraft.active(p, "hook_harmony"):
+        # Deliberate harmony belongs to the last return. The ordinary
+        # responses must still occupy real rests, including in that hook.
+        dry = E.arrange(E.songcraft.change(p, "hook_harmony", False))[0]
+        assert E.score_changes(dry, ev) <= {"counter"}
+        replies = dry["counter"]
+        assert all(n in ev["counter"] for n in replies)
+        first = sum(n for _,n,*_ in E.sections(p))
+        for label,n,*_ in reversed(E.sections(p)):
+            first -= n
+            if label == "Hook":
+                break
+        for s,d,m,v in ev["counter"]:
+            if (s,d,m,v) not in replies:
+                assert first*16 <= s < (first+n)*16
+                assert any(t < s < t+ln and abs(k-m) in (3,4,8,9,15,16)
+                           for t,ln,k,_ in ev["melody"])
+    for s,d,*_ in replies:
         assert not any(s < t+ln-.001 and t < s+d-.001 for t,ln,*_ in ev["melody"])
     hooks = [ns for name,ns in sections(p,"melody") if name=="Hook"]
     assert len(hooks)==3

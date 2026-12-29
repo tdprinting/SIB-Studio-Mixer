@@ -7,14 +7,32 @@ import re
 from . import phrases, production, theory as T
 
 
+_BEAT = re.compile(
+    r"\b(?:"
+    r"(?:rap|hip[ -]?hop|trap|boom[ -]?bap|west coast|808s?) (?:type )?"
+    r"(?:instrumentals?|beats?(?![ -]switch))"
+    r"|(?:instrumentals?|beats?) (?:for |in the style of )?(?:melodic |hard |atmospheric |psychedelic |modern )?"
+    r"(?:rap|hip[ -]?hop|trap|boom[ -]?bap|west coast|808s?)"
+    r")\b", re.I)
+
+
+def full_beat(text):
+    """A requested rap beat or instrumental normally needs room to record verses."""
+    return bool(_BEAT.search(text or ""))
+
+
 def atmosphere(text):
     """A requested mood can narrow the automatic player and tempo choices."""
     if not re.search(r"\b(?:trap|rap|hip[ -]?hop)\b", text or "", re.I):
         return None
     if re.search(r"\b(?:psychedelic|hazy|spacey|spaced[ -]out|trippy)\b", text, re.I):
         return "late"
+    # Keep the description attached to the genre. A dark piano in a
+    # boom-bap beat or a roomy reverb on a snare shouldn't set its tempo.
     if re.search(r"\b(?:late[ -]night|moody|nocturnal|intimate|atmospheric|"
-                 r"(?:melodic|dark) (?:rap|hip[ -]?hop))\b", text, re.I):
+                 r"(?:melodic|dark|ambient|spacious|wavy|dreamy|modern)"
+                 r"(?:[ ,]+(?:and |& )?(?:slow|smooth|melodic|dark|ambient|spacious|wavy|dreamy|modern)){0,2}"
+                 r" (?:rap|hip[ -]?hop)|(?:ambient|spacious) trap)\b", text, re.I):
         return "float"
 
 

@@ -243,7 +243,11 @@ class BeatComparison(QDialog):
             melody = sounds.label(p["sounds"]["melody"])
             if engine.songcraft.active(p, "trade_leads"):
                 melody += " / " + sounds.label(p["vocal_hook"]["sound"])
-            return melody, sounds.label(p["sounds"]["chords"]), sounds.label(p["sounds"]["counter"])
+            chords = sounds.label(p["sounds"]["chords"])
+            window = engine.beat_switch.key_window(p)
+            if window and window[1] <= compare.passages(p)[key][0] < window[2]:
+                chords = engine.beat_switch.KEYS[window[0]]
+            return melody, chords, sounds.label(p["sounds"]["counter"])
         bands = [players(p) for p in self.plans]
         same = len(set(bands)) == 1
         summary = f"{engine.describe(self.plans[0])}\nFour bars · Matched loudness"
@@ -269,6 +273,9 @@ class BeatComparison(QDialog):
                 bass += " · " + engine.sub_bass.label(p).replace(" 808", "")
             label.setText("  ·  ".join([*(detail if same else names), kit]))
             extra = []
+            if window := engine.beat_switch.key_window(p):
+                sid, lo, hi = window
+                extra.append(f"Bars {lo//16+1}–{hi//16}: {engine.beat_switch.KEYS[sid]} on chords")
             if engine.hi_hats.available(p):
                 extra.append("Hi-hats: "+engine.hi_hats.STYLES[engine.hi_hats.style(p)][0])
                 pitch = engine.hi_hats.tuning(p)

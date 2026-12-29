@@ -86,6 +86,11 @@ def test_low_guitar_string_damps_under_a_steel_solo_only_with_bass_support():
 @pytest.mark.parametrize("seed,bar", ((2363, 65), (2373, 59)))
 def test_suspended_strings_hand_over_to_the_upper_bow_on_an_early_passing_note(seed, bar):
     p = E.make_plan("psychedelic trap", seed=seed, flow="auto", length="auto_song")
+    # Isolate the damper under the original figure and chord. Either
+    # a new melody or the new pre-hook harmony can remove the crossing.
+    for option in ("pre_hook_changes", "pre_hook_theme"):
+        if songcraft.active(p, option):
+            p = songcraft.change(p, option, False)
     before = E.arrange(dict(p, design=dict(p["design"], ring_clearance=0)))[0]
     now = E.arrange(p)[0]
     assert E.score_changes(before, now) == {"chords"}
@@ -94,6 +99,22 @@ def test_suspended_strings_hand_over_to_the_upper_bow_on_an_early_passing_note(s
     passing = next(u for u, d, m, v in now["melody"] if u//16 == bar and abs(m-low) == 13)
     assert 2.5 <= length < passing-t and chord[1][0] <= passing
     assert chord[1:] == [n for n in before["chords"] if n[0]//16 == bar][1:]
+
+
+def test_new_pre_hook_restores_the_lower_bow_after_the_passing_ninth_is_gone():
+    p = E.make_plan("psychedelic trap", seed=2373, flow="auto", length="auto_song")
+    reharmonized = songcraft.change(p, "pre_hook_theme", False)
+    p = songcraft.change(p, "pre_hook_changes", False)
+    old = E.arrange(songcraft.change(p, "pre_hook_theme", False))[0]
+    score = E.arrange(p)[0]
+    def chord(data):
+        return [n for n in data["chords"] if n[0]//16 == 59]
+    a, b = chord(old), chord(score)
+    assert b[1:] == a[1:] and a[0][2:] == b[0][2:]
+    assert a[0][1] < 3 and b[0][1] == pytest.approx(13.05)
+    assert all(abs(m-b[0][2]) not in (1, 13) for t,d,m,v in score["melody"] if t//16 == 59)
+    assert E.song_chords(p)[59] == "C#sus2" and E.song_chords(reharmonized)[59] == "G#m"
+    assert chord(E.arrange(reharmonized)[0])[0] == b[0]
 
 
 @pytest.mark.parametrize("seed", (2386, 2441))
@@ -430,10 +451,33 @@ def test_vocal_pickup_leaves_short_consonant_notes_and_trims_only_the_clash():
     assert score["melody"] == [line[0], (1, 2.74, 64, 73), *line[3:]]
 
 
-@pytest.mark.parametrize("seed,bar,original,release", [(92180,11,8.5,3.74), (92127,30,2.6,.76)])
-def test_generated_instrument_leaves_a_wordless_answer_intact(seed, bar, original, release):
+@pytest.mark.parametrize("seed,section,offset,original,release",
+                         [(92180,"Verse",3,8.5,3.74), (92127,"Pre-Hook",2,2.6,.76)])
+def test_generated_instrument_leaves_a_wordless_answer_intact(seed, section, offset, original, release):
     p = E.make_plan("R&B at 78 bpm with wordless vocals", seed=seed, length="auto_song", flow="auto")
     assert p["vocal_hook"]["mode"] == "answer"
+    if section == "Pre-Hook":
+        # The shaped pickup now answers the voice in its actual rest.
+        # Check that handover, then isolate the original accompaniment.
+        shaped = E.arrange(p)[0]
+        [(at,d,_,_)] = [n for n in shaped["melody"] if n[0]//16 == 30]
+        assert at == 480 and at+d < next(t for t,*_ in shaped["counter"] if t//16 == 30)
+        p = songcraft.change(p, "pre_hook_theme", False)
+        assert E.arrange(p)[0]["counter"] == shaped["counter"]
+        # The new D#m9 puts the two attacks a whole step apart. Keep
+        # their full gates; the older Bmaj9 below still needs damping.
+        assert E.song_chords(p)[30] == "D#m9"
+        score = E.arrange(p)[0]
+        assert [n for n in score["melody"] if n[0]//16 == 30][-1][:3] == (490,2.6,75)
+        assert [n[2] for n in score["counter"] if n[0]//16 == 30] == [73]
+        p = songcraft.change(p, "pre_hook_changes", False)
+        assert E.song_chords(p)[30] == "Bmaj9"
+    # The phrase moves with the length of the intro.
+    bar = offset
+    for role, count, *_ in E.sections(p):
+        if role == section:
+            break
+        bar += count
     before = E.arrange(dict(p, design=dict(p["design"], harmony_performance=0)))[0]
     now = E.arrange(p)[0]
     assert now["counter"] == before["counter"] and now["counter"].roles == before["counter"].roles
@@ -451,7 +495,8 @@ def test_generated_instrument_leaves_a_wordless_answer_intact(seed, bar, origina
     ("country pop with a duet", 92183, 3, 47),
 ])
 def test_performed_pick_or_bow_makes_room_for_the_next_player(text, seed, bar, held):
-    p = E.make_plan(text, seed=seed, length="auto_song", flow="auto")
+    p = E.make_plan(text, seed=seed, length="auto_song", flow="auto",
+                    progression="country_classic" if "country" in text else "auto")
     old = E.arrange(dict(p, design=dict(p["design"], harmony_performance=0)))[0]
     now = E.arrange(p)[0]
     assert now["melody"] == old["melody"] and now["counter"] == old["counter"]

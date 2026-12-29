@@ -431,7 +431,7 @@ def render(plan, events, step, seconds, sr, only=None, *, window=None):
     live = plan["vocal_hook"].get("live") and vocal_phrasing.supports(plan, "live")
     throws = throw_slots(plan)
     performed = vocal_takes.active(plan)
-    muted = set(plan["vocal_hook"].get("muted", ())) & set(refrain.available(plan))
+    muted = refrain.muted_layers(plan)
     source = []
     seed = plan["vocal_hook"].get("seed", plan["seed"])
     amount = min(1., 4.*plan.get("humanize", .2))

@@ -93,19 +93,37 @@ def _k_weight_sos(sr):
     return np.array([b + a, b2 + a2])
 
 
+def _window_energy(x, sr, blk, hop):
+    """K-weighted mean squares at each 400 ms gate, including shared samples.
+
+    Accumulate in the original order, retaining the filter and running sum
+    across buffers. Only the window edges need to outlive each buffer.
+    """
+    starts = np.arange(0, len(x)-blk+1, hop)
+    edges = np.stack((starts, starts+blk))
+    sums = np.zeros((*edges.shape, x.shape[1]))
+    sos = _k_weight_sos(sr)
+    state = np.zeros((len(sos), 2, x.shape[1]))
+    total = np.zeros(x.shape[1])
+    for start in range(0, int(edges[1, -1]), 131072):
+        block, state = signal.sosfilt(sos, x[start:start+131072], axis=0, zi=state)
+        np.square(block, out=block)
+        block[0] += total
+        np.cumsum(block, axis=0, out=block)
+        total[:] = block[-1]
+        for positions, values in zip(edges, sums):
+            lo, hi = positions.searchsorted((start, start+len(block)), side="right")
+            values[lo:hi] = block[positions[lo:hi]-start-1]
+    return (sums[1]-sums[0])/blk
+
+
 def integrated_lufs(x, sr) -> float:
     x = dsp.as2d(x)
     if len(x) < int(0.4 * sr):
         x = np.vstack([x, np.zeros((int(0.4 * sr) - len(x) + 1, x.shape[1]), np.float32)])
-    y = signal.sosfilt(_k_weight_sos(sr), x, axis=0)
     blk = int(0.4 * sr)
     hop = int(0.1 * sr)
-    n = 1 + (len(y) - blk) // hop
-    if n <= 0:
-        return -70.0
-    sq = np.cumsum(np.vstack([np.zeros((1, y.shape[1])), y * y]), axis=0)
-    starts = np.arange(n) * hop
-    ms = (sq[starts + blk] - sq[starts]) / blk
+    ms = _window_energy(x, sr, blk, hop)
     z = ms.sum(axis=1)  # channel weights 1.0 for L/R
     lk = -0.691 + 10 * np.log10(np.maximum(z, 1e-12))
     gated = z[lk > -70]

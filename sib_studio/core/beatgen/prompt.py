@@ -10,6 +10,10 @@ _PATCH = "|".join(re.escape(s) for s in sorted(synth_palette.WORDS, key=len, rev
 _LEADS = ("synth:lead", "synth:silk", "synth:rage", "synth:whine", "surge:lead", "surge:whine",
           "sf:0:80", "sf:0:81")
 
+_INTRO_COUNT = r"(?:one|two|four|eight|[1248])[ -]bars?"
+_COUNT_AFTER_INTRO = re.compile(
+    rf"\bintro(?:duction)?(?: (?:for|of|lasting|is|lasts|at|to) |\s*[:=]\s*| )(?P<count>{_INTRO_COUNT})\b"
+    r"(?! (?:loop|beat[ -]switch|verses?|hooks?|chorus(?:es)?|bridge|outro)\b)", re.I)
 _INTRO = re.compile(
     r"\b(?:(?P<omit>no|without|skip|remove|cut)(?: an?| the| any)?|"
     r"(?P<length>one|two|four|eight|[1248])[ -]bars?|"
@@ -18,7 +22,8 @@ _INTRO = re.compile(
 
 def intro(text):
     """A count attached to an intro specifies the opening, not the song length."""
-    match = _INTRO.search(text or "")
+    text = _COUNT_AFTER_INTRO.sub(r"\g<count> intro", text or "")
+    match = _INTRO.search(_COUNTED_PLAYER.sub(r"\g<count> intro", text))
     if not match:
         return None
     if match["omit"]:
@@ -31,7 +36,37 @@ def intro(text):
 
 
 def length_text(text):
-    return _INTRO.sub("intro", text or "").lower()
+    from . import beat_switch
+    text = _COUNT_AFTER_INTRO.sub(r"\g<count> intro", text or "")
+    text = _COUNTED_PLAYER.sub(r"\g<player> intro", text)
+    return beat_switch.form_text(_INTRO.sub("intro", text)).lower()
+
+
+_HOOK_BREAK = re.compile(
+    r"\b(?:(?P<off>no|without|skip|remove)(?: the| a| any)? |"
+    r"(?:(?:leave|put|add) )?(?:a )?(?P<count>half(?: a)?|1/2|0\.5|one and a half|1\.5|1½|one|two|1|2|a)[ -]beats?(?: of)? )"
+    r"(?:pause|break|rest|gap|silence|space|drop(?:out)?|stop)"
+    r"(?: (?P<only>only))? (?:before|going into|into|ahead of) (?:the |each |every |any )?"
+    r"(?:(?P<last>last|final) )?(?:hooks?|chorus(?:es)?)\b", re.I)
+
+
+def hook_breaks(text):
+    """Read a rest before an entrance separately from the instruments and groove."""
+    settings = {}
+
+    def read(match):
+        word = (match["count"] or "").lower()
+        beats = (0. if match["off"] else .5 if word.startswith("half") or word in ("1/2", "0.5")
+                 else 1.5 if word in ("one and a half", "1.5", "1½") else 2. if word in ("two", "2") else 1.)
+        if match["last"]:
+            settings["final_hook_drop_beats"] = beats
+            if match["only"]:
+                settings.setdefault("hook_drop_beats", 0.)
+        else:
+            settings["hook_drop_beats"] = beats
+        return " "
+
+    return _HOOK_BREAK.sub(read, text or ""), settings
 
 
 _JOB = (r"(?P<counter>counter[ -]?melody|answering (?:line|part)|repl(?:y|ies)|answers?|response)|"
@@ -71,7 +106,7 @@ _FELT = r"(?:(?:soft )?felt (?:piano|grand|keys)|muted grand)"
 _CHORD_PLAYER = (rf"(?:{_PATCH}|{_FELT}|(?:electric |acoustic |nylon |steel[ -]string |jazz |clean )?guitar|"
                  r"(?:upright |grand |electric |tape |fm )?piano|stage ?73|rhodes|strings?|keys|organ|harp|pad)")
 _PART = (r"(?:(?:a|an|the) )?(?:drums?(?: kit)?|(?:(?:electric|upright|sub) )?bass(?: guitar)?|"
-         r"(?:(?:deep|sliding|round|punchy|driven) ){0,3}808s?(?: bass)?|"
+         r"(?:(?:deep|sliding|round|punchy|driven|melodic|moving) ){0,4}808s?(?: bass)?|"
          rf"chords? (?:played )?(?:on|with|by|from) (?:an? |the )?{_CHORD_PLAYER}|"
          rf"(?:{_CHORD_PLAYER} )?chords?)")
 _LIST = rf"{_PART}(?:(?:\s*,\s*(?:and )?|\s*(?:&|\+)\s*|\s+and\s+){_PART})*"
@@ -81,30 +116,186 @@ _ONLY = re.compile(
     r"with (?:an? )?(?:(?:one|two|four|eight|[1248])[ -]bars?|short|long|quick) intro)\b|"
     r",\s*(?!(?:with |and )?(?:a |an )?(?:vocal|singer|guitar|piano|keys|strings|lead|fiddle))))", re.I)
 
-_NEGATIVE = re.compile(r"\b(?:no|without|skip|avoid|leave out|remove|mute)\s+", re.I)
+_NEGATIVE = re.compile(r"\b(?:no|without|skip|avoid|leave out|remove|mute|"
+                       r"(?:don['’]t|do not) (?:add|use|include|play))\s+", re.I)
 _NEXT = re.compile(r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|&)\s+)", re.I)
-_LOCAL = re.compile(r"\s+(?:in|during|for|on|throughout) (?:the )?(?:first |last |second |final )?"
-                    r"(?:intro|verses?|pre[ -]?hooks?|hooks?|chorus(?:es)?|bridge|outro)\b", re.I)
+_ORDINAL = r"first|last|second|third|final|1st|2nd|3rd"
+_TOGETHER = r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+|\s*&\s*)"
+_RUN = r"(?:first|last|final) (?:two|three|[23])"
+# In "hook first, third pre-hook: 8 bars", first belongs to the opening order.
+_VISITS = (rf"(?<!hook[ -])(?<!chorus[ -])(?<!verse[ -])"
+           rf"(?:{_RUN}|(?:{_ORDINAL})(?:{_TOGETHER}(?:{_ORDINAL})){{0,2}})")
+_NUMBER = r"(?:[123]|one|two|three)\b(?![ -](?:bars?|beats?|verses?|hooks?|chorus(?:es)?)\b)"
+_SECTION = (rf"(?:the )?(?:(?P<visit>{_VISITS}) )?"
+            r"(?P<section>intro|verses?|pre[ -]?(?:hooks?|chorus(?:es)?)|hooks?|chorus(?:es)?|bridge|outro)\b"
+            rf"(?: (?P<number>{_NUMBER}(?:{_TOGETHER}{_NUMBER}){{0,2}}))?")
+_MENTION = re.compile(rf"\b{_SECTION}", re.I)
+_BAR_COUNT = r"four|eight|twelve|sixteen|4|8|12|16"
+_BARS = rf"(?P<bars>{_BAR_COUNT})[ -]bars?"
+_SECTION_FEEL = r"sung|vocal|open|drumless|bassless|melodic|rap|instrumental"
+_AFTER_SECTION = r"(?: (?:for|of|with|lasting|is|are|lasts?|at|to) |\s*[:=]\s*| )"
+_COUNT_LAST = re.compile(
+    rf"\b(?<!pre-)(?<!pre )(?P<description>{_SECTION})"
+    rf"(?:{_AFTER_SECTION}|,\s*(?=(?:{_BAR_COUNT})[ -]bars? each\b))"
+    rf"{_BARS}\b(?: each)?(?! (?:loop|beat[ -]switch)\b)", re.I)
+_GUITAR_SOLO = (r"(?P<solo>(?:(?:electric|acoustic|clean|jazz|nylon|steel[ -]string|"
+                r"(?:pedal|lap)[ -]steel) )?guitar solo|(?:pedal|lap)[ -]steel solo)")
+_COUNT_SOLO = re.compile(rf"\b{_BARS}(?: of)? {_GUITAR_SOLO}\b(?! loop\b)", re.I)
+_SOLO_COUNT = re.compile(rf"\b{_GUITAR_SOLO}{_AFTER_SECTION}{_BARS}\b(?! loop\b)", re.I)
+
+
+def _addresses(where, early=None):
+    """Expand a shared instruction; negative visits follow the end of the song."""
+    section = where["section"].lower()
+    role = ("Pre-Hook" if section.startswith("pre") else "Verse" if section.startswith("verse")
+            else "Hook" if section.startswith(("chorus", "hook")) else section.title())
+    visit = (early or where["visit"] or where["number"] or "").lower()
+    if not visit:
+        return role, (0,)
+    numbers = {"one": 1, "first": 1, "1": 1, "1st": 1, "two": 2, "second": 2, "2": 2, "2nd": 2,
+               "three": 3, "third": 3, "3": 3, "3rd": 3, "last": -1, "final": -1}
+    if re.fullmatch(_RUN, visit):
+        first, count = visit.split()
+        size = numbers[count]
+        return role, tuple(range(1, size+1) if first == "first" else range(-size, 0))
+    return role, tuple(dict.fromkeys(numbers[word] for word in re.split(_TOGETHER, visit)))
+
+
+def verse_count(text):
+    """Read the number of verses after separating bar counts, before local rests."""
+    text = (text or "").lower()
+    if "verse" not in text:
+        return
+    # "Verse one" identifies a visit. "One verse" asks for a shorter form.
+    text = re.sub(r"\b(?:no|without|skip|avoid|remove) (?:the |a )?"
+                  r"(?:(?:third|3rd) verse|verse (?:three|3))\b(?! (?:tune|melody|lead)\b)", "", text)
+    feel = rf"(?:(?:{_SECTION_FEEL}) )?"
+    if re.search(rf"\b(?:(?:3|three)(?:\s*[x×])?[ -]{feel}verses?|"
+                 rf"(?:third|3rd) {feel}verse|verse (?:three|3)(?![ -]bars?))\b", text):
+        return 3
+    for match in _MENTION.finditer(text):
+        if match["section"].startswith("verse") and 3 in _addresses(match)[1]:
+            return 3
+    if re.search(rf"\b(?:1|one|single)[ -]{feel}verse\b", text):
+        return 1
+    if re.search(rf"\b(?:two|2)[ -]{feel}verses?\b", text):
+        return 2
+
+
+def section_lengths(text):
+    """Separate section counts from loop lengths, preserving local playing directions."""
+    if "bar" not in (text or "").lower():
+        return text, []
+    text = re.sub(r"\b([123])\s*[x×]\s*(?=(?:4|8|12|16)[ -]bars? verses?\b)", r"\1 ", text, flags=re.I)
+    requests = []
+    words = {"four": 4, "eight": 8, "twelve": 12, "sixteen": 16}
+    # A requested guitar break belongs on the bridge of the automatic form.
+    # Retain the original instrument name for the band and the solo writer.
+    def solo(match):
+        if re.search(r"\b(?:no|without|skip|avoid|remove)(?: an?| the| any)? $",
+                     match.string[:match.start()], re.I):
+            return match["solo"]
+        return match["bars"]+"-bar bridge with "+match["solo"]
+
+    if "solo" in text.lower():
+        text = _SOLO_COUNT.sub(solo, _COUNT_SOLO.sub(solo, text))
+    # Resolve the count before a section first: "verse 1 8 bars" and
+    # "8 bar verse 1" specify the same visit.
+    def read(match):
+        prefix = match.groupdict()
+        early = prefix.get("early") or prefix.get("ordinal")
+        kind, visits = _addresses(match, early)
+        if kind == "Intro" or re.search(r"\bbeat[ -]switch (?:for|over|lasting) $",
+                                       match.string[:match.start()], re.I):
+            return match[0]
+        description = match["description"]
+        if early:
+            description = early+" "+description
+        if player := prefix.get("players"):
+            if prefix.get("only") or kind in ("Bridge", "Outro"):
+                description = player+" only in the "+description
+            else:
+                description = player+" "+description
+        elif feel := prefix.get("feel"):
+            if feel.lower() in ("drumless", "bassless"):
+                description = feel+" "+description
+            else:
+                # Keep the performance cue intact: "first sung hook".
+                start = len(description) - (match.end()-match.start("section"))
+                description = description[:start]+feel+" "+description[start:]
+        count = match["bars"].lower()
+        bars = int(count) if count.isdigit() else words[count]
+        requests.extend(dict(role=kind, visit=visit, bars=bars) for visit in visits)
+        # "No hats in verse 1, 8-bar chorus" starts a new instruction.
+        # Without the count, the chorus could inherit the verse's rest.
+        if re.search(r",\s*(?:and\s+)?(?:an?\s+|the\s+)?$", match.string[:match.start()], re.I):
+            description = "; "+description
+        return description
+
+    clean = _COUNT_FIRST.sub(read, text)
+    clean = _COUNT_LAST.sub(read, clean)
+    return re.sub(r",\s*;", ";", clean), requests
+
+
+_PREP = r"(?:in|during|for|on|throughout)"
+_LOCAL = re.compile(rf"\s+{_PREP} "+_SECTION, re.I)
+_MORE_SECTIONS = re.compile(
+    rf"(?:\s*,\s*(?:(?:and|or) )?|\s+(?:and|or|&) )(?:(?:{_PREP}) )?{_SECTION}"
+    r"(?! (?:melody|lead|guitar|vocals?|singer|bass|drums?|chords?|solo)\b)", re.I)
+_HATS = r"(?:hi(?:gh)?[ -]?)?hats?"
+_KIT = (r"kicks?(?: drums?)?|bass drums?|snares?(?: drums?)?|(?:hand[ -]?)?claps?|"
+        r"rim(?:[ -]?(?:shot|click))?s?|side[ -]?sticks?|snaps?|shakers?|"
+        rf"(?:closed|open) {_HATS}")
+_SOLO_PART = (rf"(?:(?:a|an|the) )?(?:{_CHORD_PLAYER}|fiddle|banjo|harmonica|pedal[ -]steel(?: guitar)?|"
+              rf"(?:lead |rhythm ){_CHORD_PLAYER}|{_KIT}|{_HATS}|back[ -]?beat|"
+              r"lead(?: melody| line)?|melody|counter(?:[ -]?melody)?|(?:wordless )?vocals?)")
+_LOCAL_PART = rf"(?:{_PART}|{_SOLO_PART})"
+_LOCAL_LIST = rf"{_LOCAL_PART}(?:(?:\s*,\s*(?:and )?|\s*(?:&|\+)\s*|\s+and\s+){_LOCAL_PART})*"
+_CONNECTED = rf"{_LOCAL_PART}(?:(?:\s*(?:&|\+)\s*|\s+and\s+){_LOCAL_PART})*"
+_COUNT_FIRST = re.compile(
+    rf"\b(?:(?P<early>{_VISITS}) )?{_BARS}(?: of| per| (?:in|for)(?: each)?| each)? (?:(?P<ordinal>{_VISITS}) )?"
+    rf"(?:(?P<feel>{_SECTION_FEEL}) |"
+    rf"(?P<players>{_CONNECTED})(?P<only>[ -]only)? )?"
+    rf"(?P<description>{_SECTION})(?! loop\b)", re.I)
+_COUNTED_PLAYER = re.compile(
+    rf"\b(?P<count>{_INTRO_COUNT}) (?P<player>{_CONNECTED})(?:[ -]only)? intro(?:duction)?\b", re.I)
+_ONLY_SECTION = re.compile(
+    rf"\b(?:(?:only|just) (?P<after>{_LOCAL_LIST})|(?P<before>{_CONNECTED})[ -]only)"
+    rf"\s+(?:{_PREP} )?{_SECTION}(?! (?:melody|lead|singer|solo)\b)", re.I)
+_SECTION_ONLY = re.compile(
+    rf"\b{_SECTION}(?: with| using|:| is)? (?:just|only) (?P<after>{_LOCAL_LIST})\b"
+    rf"(?! (?:{_PREP}|melody|lead|singer|solo)\b)", re.I)
+_BREAK = re.compile(r"\b(?P<part>drumless|bassless) "+_SECTION, re.I)
+_NO_VERSE = re.compile(
+    _NEGATIVE.pattern + rf"(?:a |the |any )?(?:(?P<visit>{_VISITS})[ -])?"
+    r"(?:verse (?:melod(?:y|ies)|tune|lead(?: melody| line)?)|melodic verses?)\b"
+    r"(?! (?:synth|guitar|vocal|singer)s?\b)", re.I)
 PLAYER = (rf"(?:{_PATCH}|{_FELT}|(?:electric |acoustic |clean |nylon |jazz |steel[ -]string )?guitars?|"
           r"(?:pedal|lap)[ -]steel(?: guitar)?|steel guitar|grand piano|electric piano|pianos?|"
           r"keys|rhodes|stage ?73|fiddles?|banjos?|harmonicas?|strings|flutes?|pads?|organs?|"
           r"harps?|cellos?|sax(?:ophones?)?|brass|trumpets?|bells?)")
 LEAD_PLAYER = re.compile(rf"\blead (?={PLAYER}\b|synths?\b)", re.I)
 _JOB_WORD = r"(?:lead(?: melody| line)?|melody|counter[ -]?melody|repl(?:y|ies)|answers?|rhythm|chords?|chord part)"
+WORDLESS_HOOK = r"wordless (?:refrains?|hooks?|chorus(?:es)?)"
+HOOK = r"(?:(?:last|final|returning|instrumental) )*(?:hook|chorus|refrain)"
 _OMIT_ITEM = re.compile(
     r"(?:(?:a|an|the|any)\s+)?(?:"
     r"(?P<solo>(?:(?:lead |acoustic |electric |pedal steel )?guitar |(?:pedal|lap)[ -]steel )?solos?)|"
+    rf"(?P<wordless>{WORDLESS_HOOK})|"
+    rf"(?P<harmony>(?:added |extra )*(?:(?:{HOOK}|instrumental|(?:backing )?vocal|backing) )?harmon(?:y|ies))|"
+    r"(?P<cuts>(?:vocal )?(?:chops?|chopping|stutters?|chopped vocals?))|"
     r"(?P<voice>(?:lead |female |male |wordless )*(?:vocals?|voices?|singers?|singing|duet))|"
-    r"(?P<hats>(?:hi(?:gh)?[ -]?)?hats?)|(?P<backbeat>back[ -]?beat)|"
+    rf"(?P<hats>{_HATS})|(?P<backbeat>back[ -]?beat)|"
+    rf"(?P<kit>{_KIT}|crash(?:es| cymbals?)?|ride(?:s| cymbals?)?|cymbals?|toms?|percussion)|"
     r"(?P<synth>synth[ -]leads?|lead synths?|synth bass)|"
     r"(?P<low>808s?(?: bass)?|sub[ -]?bass)|"
     rf"(?P<job>{_JOB_WORD})\s+(?:(?:on|by|played on) (?:the |an? )?)?(?P<by>{PLAYER})|"
     rf"(?P<sound>{PLAYER})(?:\s+(?:(?:on|as|playing) (?:the )?)?(?P<part>{_JOB_WORD}))?|"
     r"(?P<all_synths>synth(?:esi[sz]er)?s?)|"
     r"(?P<mute>drums?(?: kit)?|bass(?: line|line| guitar)?|lead(?: melody| line)?|melody|"
-    r"counter[ -]?melody|chords|chord part))\b"
+    r"counter(?:[ -]?melody)?|chords|chord part))\b"
     r"(?!\s+(?:solo\w*|singer\w*|vocal\w*|break\w*|fill\w*|guitar\w*|synth\w*|"
-    r"chops?|rolls?|slides?|glides?|sliding|gliding|portamento)\b)", re.I)
+    r"chops?|rolls?|slides?|glides?|sliding|gliding|portamento|pickups?|runs?|movement|harmonics?)\b)", re.I)
 
 _EXCLUDE = {
     "guitar": ("guitar", "clean", "jazzgtr", "steelgtr", "nylon", "twang", "stickgtr", "pedalsteel"),
@@ -152,6 +343,196 @@ def player_sounds(item):
     return blocked
 
 
+def _omitted_lists(text):
+    through = 0
+    for prefix in _NEGATIVE.finditer(text):
+        if prefix.start() < through:
+            continue
+        at = prefix.end()
+        items = []
+        while match := _OMIT_ITEM.match(text, at):
+            items.append(match)
+            link = _NEXT.match(text, match.end())
+            if not link:
+                break
+            at = link.end()
+            # "No kick and no bass in verse two" shares a single qualifier.
+            # A comma before another 'no' starts an independent direction.
+            if "," not in link[0] and (again := _NEGATIVE.match(text, at)):
+                at = again.end()
+        if items:
+            through = items[-1].end()
+            yield prefix.start(), items
+
+
+def _named_job(match):
+    instrument = (match["sound"] or match["by"]).lower()
+    job = (match["job"] or match["part"] or "").lower()
+    part = (None if not job else "chords" if job.startswith(("chord", "rhythm")) else
+            "melody" if job.startswith(("lead", "melody")) else "counter")
+    return instrument, part
+
+
+def _kit_voices(item):
+    if item["hats"]:
+        return ("hat", "openhat", "pedal")
+    if item["backbeat"]:
+        return ("snare", "clap", "rim", "snap")
+    name = item["kit"].lower()
+    if name.startswith(("bass", "kick")):
+        return ("kick",)
+    if name.startswith("side"):
+        return ("rim",)
+    if name.startswith("cymbal"):
+        return ("crash", "ride", "hat", "openhat", "pedal")
+    if name.startswith("ride"):
+        return ("ride",)
+    if name.startswith("tom"):
+        return ("htom", "ltom")
+    if name.startswith("percussion"):
+        return ("perc", "shaker", "cowbell", "cabasa")
+    if name.startswith(("open", "closed")):
+        return ("openhat",) if name.startswith("open") else ("hat",)
+    return (next(k for k in ("snare", "clap", "rim", "snap", "shaker", "crash") if k in name),)
+
+
+def _ensemble(names):
+    """Name instruments in the casting text and chairs in the section list."""
+    parts, choices, hits = set(), [], set()
+    full_kit = False
+    for name in re.split(r"\s*,\s*(?:and )?|\s*(?:&|\+)\s*|\s+and\s+", names.lower()):
+        name = re.sub(r"^(?:a|an|the) ", "", name)
+        if re.fullmatch(_PART, name):
+            part = ("drums" if name.startswith("drum") else "chords" if "chord" in name else "bass")
+            full_kit |= part == "drums"
+            choices.append(name)
+        elif (item := _OMIT_ITEM.fullmatch(name)) and item.lastgroup in ("hats", "kit", "backbeat"):
+            part = "drums"
+            hits.update(_kit_voices(item))
+        elif name in ("lead", "lead melody", "lead line", "melody"):
+            part = "melody"
+        elif name.startswith("counter"):
+            part = "counter"
+        elif "vocal" in name:
+            part = "counter"
+            choices.append("with a wordless vocal")
+        elif name.startswith(("lead ", "rhythm ")):
+            part = "melody" if name.startswith("lead ") else "chords"
+            choices.append(name)
+        elif re.fullmatch(_CHORD_PLAYER, name) and "chords" not in parts:
+            part = "chords"
+            choices.append(name+" chords")
+        else:
+            part = "melody"
+            choices.append(name+" melody")
+        parts.add(part)
+    rule = dict(only=[k for k in ("drums", "bass", "chords", "melody", "counter") if k in parts])
+    if hits and not full_kit:
+        rule["only_hits"] = sorted(hits)
+    return rule, choices
+
+
+def section_requests(text):
+    """Remove local directions from global casting. Store visits, not bar offsets."""
+    if not re.search(r"\b(?:intro|verses?|(?:pre)?(?:hooks?|chorus(?:es)?)|bridge|outro)\b", text or "", re.I):
+        return text, []
+    text = _COUNTED_PLAYER.sub(r"\g<count> intro with only \g<player>", text)
+    clean = list(text)
+    rules = []
+    choices = []
+
+    def add(where, **parts):
+        role, visits = _addresses(where)
+        rules.extend(dict(role=role, visit=visit, **parts) for visit in visits)
+
+    def local(where, **parts):
+        add(where, **parts)
+        end = where.end()
+        while more := _MORE_SECTIONS.match(text, end):
+            add(more, **parts)
+            end = more.end()
+        return end
+
+    for match in _NO_VERSE.finditer(text):
+        add(dict(visit=match["visit"], section="verse", number=None), omit=["melody"])
+        clean[match.start():match.end()] = " " * len(match[0])
+    for match in _BREAK.finditer(text):
+        end = local(match, omit=["drums" if match["part"].lower() == "drumless" else "bass"])
+        clean[match.start():end] = " " * (end-match.start())
+    for match in (*_ONLY_SECTION.finditer(text), *_SECTION_ONLY.finditer(text)):
+        if not "".join(clean[match.start():match.end()]).strip():
+            continue
+        rule, players = _ensemble(match["after"] or match["before"])
+        end = local(match, **rule)
+        # Leave positive sound choices (e.g. a moving 808) in the casting text.
+        # Keep a boundary so a preceding exclusion cannot swallow that list.
+        casting = ";"+", ".join(players)+";"
+        if len(casting) > end-match.start():
+            choices.append(casting)
+            casting = ";"
+        clean[match.start():end] = casting.ljust(end-match.start())
+    for start, items in _omitted_lists(text):
+        where = _LOCAL.match(text, items[-1].end())
+        if not where:
+            continue
+        excluded = set()
+        players = []
+        kit = set()
+        for item in items:
+            if item["mute"]:
+                name = item["mute"].lower()
+                excluded.add("drums" if name.startswith("drum") else "bass" if name.startswith("bass")
+                             else "chords" if name.startswith("chord") else "counter" if name.startswith("counter")
+                             else "melody")
+            elif item["voice"]:
+                excluded.add("vocal")
+            elif item["low"]:
+                excluded.add("sub")
+            elif item["kit"] or item["hats"] or item["backbeat"]:
+                kit.update(_kit_voices(item))
+            elif item["sound"] or item["by"]:
+                name, part = _named_job(item)
+                players.append(dict(part=part, sounds=sorted(player_sounds(name))))
+        if excluded or players or kit:
+            extra = {}
+            if players:
+                extra["players"] = players
+            if kit:
+                extra["omit_hits"] = sorted(kit)
+            end = local(where, omit=sorted(excluded), **extra)
+            clean[start:end] = " " * (end-start)
+    return "".join(clean+choices), rules
+
+
+def singer_text(text):
+    """Excluding backing voices or edits must leave the requested singer intact."""
+    if not re.search(r"wordless|harmon|chop|stutter", text, re.I):
+        return text
+    clean = list(text)
+    for _, items in _omitted_lists(text):
+        for match in items:
+            if match["wordless"] or match["harmony"] or match["cuts"]:
+                clean[match.start():match.end()] = " " * len(match[0])
+    return re.sub(r"\binstrumental harmon(?:y|ies)\b", "", "".join(clean), flags=re.I)
+
+
+def declined_layer(text, layer, *, vocal=True):
+    """Distinguish a layer from the whole band, including lists after 'without'."""
+    for _, items in _omitted_lists(text or ""):
+        where = _LOCAL.match(text, items[-1].end())
+        if where and (vocal or not re.search(r"\b(?:hooks?|chorus(?:es)?)\b", where[0], re.I)
+                      or re.search(r"\b(?:first|second)\b", where[0], re.I)):
+            continue
+        for item in items:
+            if not item[layer]:
+                continue
+            context = item[layer].lower()
+            if layer == "harmony" and ("instrumental" in context if vocal else "vocal" in context):
+                continue
+            return True
+    return False
+
+
 def omissions(text, intent=None):
     """Take negatives out of the player list; keep solo and vocal cues intact."""
     blocked, parts = set(), set()
@@ -165,38 +546,27 @@ def omissions(text, intent=None):
         parts.add("bass")
 
     clean = list(text)
-    for prefix in _NEGATIVE.finditer(text):
-        at = prefix.end()
-        items = []
-        while match := _OMIT_ITEM.match(text, at):
-            items.append(match)
-            link = _NEXT.match(text, match.end())
-            if not link:
-                break
-            at = link.end()
+    for start, items in _omitted_lists(text):
         # A section qualifier applies to the entire list. Keep it out of
         # the global mutes and never cast a negated instrument as a request.
-        if not items:
-            continue
         stop = items[-1].end()
-        clean[prefix.start():stop] = " " * (stop-prefix.start())
+        clean[start:stop] = " " * (stop-start)
         if _LOCAL.match(text, stop):
             continue
         for match in items:
             item = match[match.lastgroup].lower()
             if match["sound"] or match["by"]:
-                name = (match["sound"] or match["by"]).lower()
-                job = (match["job"] or match["part"] or "").lower()
-                if not job:
+                name, part = _named_job(match)
+                if not part:
                     blocked.update(player_sounds(name))
                     continue
-                part = ("chords" if job.startswith(("chord", "rhythm")) else
-                        "melody" if job.startswith(("lead", "melody")) else "counter")
                 per_part.setdefault(part, set()).update(player_sounds(name))
                 if part == "melody" and "guitar" in name:
                     intent["no_solo"] = True
             elif match.lastgroup in ("voice", "solo", "hats", "backbeat"):
                 intent["no_"+match.lastgroup] = True
+            elif match["kit"]:
+                intent["omit_hits"] = sorted(set(intent.get("omit_hits", ())).union(_kit_voices(match)))
             elif match["low"] or item == "synth bass":
                 blocked.add("synth:808")
             elif match["synth"] or match["all_synths"]:

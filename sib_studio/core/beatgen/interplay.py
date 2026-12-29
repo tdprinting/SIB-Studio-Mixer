@@ -9,7 +9,7 @@ from functools import lru_cache
 from itertools import pairwise, product
 import math
 
-from . import beat_switch, guitar, phrases, theory, voices
+from . import beat_switch, country_trap, guitar, phrases, theory, voices
 from .drums import apply_swing, swing_for
 
 
@@ -114,6 +114,14 @@ def switch(plan, key, enabled):
     return result
 
 
+def kick_accents(plan):
+    """Timing and strength of the lead the drummer learned this groove from."""
+    guide = plan["rhythm"].get("kick_guide")
+    if guide is not None:
+        return guide
+    return ((t, d, v) for t, d, _, v in plan["melody"])
+
+
 def kick_turn(plan, bar, kit, limit, next_role):
     """Keep the opening two-bar kick figure, then vary its last accent.
 
@@ -151,7 +159,7 @@ def kick_turn(plan, bar, kit, limit, next_role):
         return kit, None
     # Echo an offbeat from the original lead in the second half of the hook.
     src = i % plan["loop_bars"]
-    lead = {round(t % 16) for t, *_ in plan["melody"] if t // 16 == src}
+    lead = {round(t % 16) for t, *_ in kick_accents(plan) if t // 16 == src}
     t = next((s for s in candidates if i % 8 == 5 and s in lead), candidates[0])
     velocity = max(v for _, name, v in early if name == "kick")
     gain = .79 if bar.role == "Verse" else .92 if bar.final_hook else .86
@@ -420,11 +428,28 @@ def _answer(plan, bar, chord, line, player, kicks, sung, pickup):
         first = phrases.nearest(center+offset, chord, 24, 108)
     result = []
     pitch = first
+    tails = ()
+    if (shaped and plan["design"].get("line_spacing") == 1 and plan.get("humanize")
+            and not plan.get("custom_sections")):
+        from . import performance
+        tails = performance.held_lead(plan, line, swing)
     for j, t in enumerate(beats):
         if j:
             others = chord - {pitch % 12} or chord
             aim = pitch + sign*min(5, max(3, abs(contour))) if j == 1 else first
             pitch = phrases.nearest(aim, others, max(24, first-12), min(108, first+12))
+        if tails:
+            # A harp damper or a piano pedal can still be down in a
+            # written rest. Answer with a different note of the same chord.
+            at = apply_swing(t, swing)
+            held = [m for a,b,m in tails if a <= at and b-at >= .18*plan["bpm"]/15]
+            if any(abs(m-pitch) in (1, 13) for m in held):
+                choices = [k for k in range(max(24, pitch-7), min(108, pitch+7)+1)
+                           if k % 12 in chord and all(abs(k-m) not in (0, 1, 13) for m in held)
+                           and (not result or 0 < abs(k-result[-1][2]) <= 7)]
+                pitch = min(choices, key=lambda k: abs(k-pitch), default=pitch)
+                if not j:
+                    first = pitch
         end = beats[j+1] if j+1 < len(beats) else stop
         gap = min(end-t, apply_swing(end, swing)-apply_swing(t, swing), end-apply_swing(t, swing))
         gate = .96 if gap <= 1.25 else .84 if j == len(beats)-1 else .72
@@ -539,10 +564,14 @@ def _voice(chords, foreground, previous, *, strum=False, repeat_strums=False, sp
     costs = {key: {} for key in keys}
     if spaced and octave_reply is not None:
         # An inverted major seventh can sit a semitone below an octave
-        # reply from the sub. Leave it in the right hand when possible.
+        # reply from the sub. An add9 only a tone above it can also
+        # obscure the held part of a glide. Keep both in the right hand
+        # when there is room below the singer.
         for key in keys:
             costs[key][octave_reply-1] = 14.
             costs[key][octave_reply+1] = 14.
+            costs[key][octave_reply-2] = 4.
+            costs[key][octave_reply+2] = 4.
     if spaced and pedal is not None:
         # The left hand is still sounding when the right strikes again.
         # Inverting the top notes must not put a flat ninth on that pedal.
@@ -585,14 +614,15 @@ def _voice(chords, foreground, previous, *, strum=False, repeat_strums=False, sp
 
 def arrange(plan, score, chart, sung):
     """Use the final, section-specific lines. Keep guitar fingering and singer roles."""
-    new_score = (plan.get("design") or {}).get("version") == 2 and supported(plan)
+    crossover = country_trap.active(plan)
+    new_score = (plan.get("design") or {}).get("version") == 2 and (supported(plan) or crossover)
     manual_rhythm = {"drums", "bass"}.intersection(plan.get("edited_parts", ()))
     if not manual_rhythm and (new_score or active(plan, "turns")):
         from . import production_mix
         loop = plan["length"] in ("loop", "loop8") and not plan.get("custom_sections")
         auto = plan["rhythm"]["bass"] == "auto"
         requested = auto and plan["design"].get("slide_request") == 1 and plan["density"] != "original"
-        connect = requested or auto and (production_mix.turns(plan) or beat_switch.phrased(plan))
+        connect = requested or auto and (crossover or production_mix.turns(plan) or beat_switch.phrased(plan))
         resolve_slides(score["bass"], len(chart), loop, connect=connect, requested=requested,
                        swing=swing_for(plan))
     replies = active(plan, "replies")

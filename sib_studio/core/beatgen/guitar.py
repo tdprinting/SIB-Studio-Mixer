@@ -226,12 +226,14 @@ class Touch:
 
 def perform(plan,part,score,feel,strength):
     """One right-hand clock. A string cannot ring through the next fret."""
+    from . import performance
     cfg=plan["guitar"]
-    rng=random.Random(cfg["seed"] ^ {"chords":0x701,"melody":0x902,"counter":0x307}[part])
+    touch_at=performance.expression(plan, part, cfg["seed"] ^ {"chords":0x701,"melody":0x902,"counter":0x307}[part])
     unit=plan["bpm"]/15
     delta,gate,_=feel
     sw=drums.swing_for(plan)
     chords=part=="chords"
+    local_pick = chords and (plan.get("design") or {}).get("comp_phrasing") == 1 and plan.get("density") != "original"
     expressive=cfg.get("version")==3
     balanced=expressive or cfg.get("version")==2
     steady=rap.steady(plan)
@@ -245,6 +247,7 @@ def perform(plan,part,score,feel,strength):
     solo_start=None
     take=[]
     for t,d,m,v,*_ in sorted(score,key=lambda n:n[0]):
+        rng=touch_at(t)
         down=round(t)
         solo=int(t//16) in playing
         if solo and solo_start is None:
@@ -271,7 +274,10 @@ def perform(plan,part,score,feel,strength):
         if chords:
             if sec<.19 and (down%4 or plan.get("rap")):
                 mode="mute"
-            if prev and abs(t-prev[0])>.8 and abs(last-m)>5 and rng.random()<.13:
+            # A skipped upstroke must not advance the next bar's random
+            # stream or put a new pick noise on its opening thumb stroke.
+            crossing = local_pick and prev and int(prev[0]//16) != int(t//16)
+            if prev and not crossing and abs(t-prev[0])>.8 and abs(last-m)>5 and rng.random()<.13:
                 noise="gtr_mute" if mode=="mute" else "gtr_pickrest"
                 if mode=="mute" and not electric and down%16>=10:
                     noise="gtr_brush"

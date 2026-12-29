@@ -229,7 +229,7 @@ def _finger_roll(bar, seed, low, alternate, notes):
     return sorted(hits)
 
 
-def _pick(bar, style, seed, low, alternate, notes):
+def _pick(bar, style, seed, low, alternate, notes, *, fast_swing=False):
     """Alternating bass under a ringing finger line, with occasional pinches."""
     sparse = style in _TRAP + _RAP
     full = bar.role in ("Loop", "Loop A", "Loop B", "Hook")
@@ -260,6 +260,10 @@ def _pick(bar, style, seed, low, alternate, notes):
     treble = [m for m in notes if m != low] or notes
     for t, index in line:
         pitch = treble[max(index, -len(treble))]
+        if fast_swing and t % 2 and any(step == t+1 and pitch in group for step, _, _, group in hits):
+            # At fast tempos a late finger and the next thumb strike can be
+            # less than 40 ms apart. Leave that string free for the thumb.
+            pitch = min((m for m in treble if m != pitch), key=lambda m: abs(m-pitch), default=pitch)
         if any(t == step and pitch in sounded for step, _, _, sounded in hits):
             continue
         # A finger and thumb can strike together, without sweeping the strings
@@ -497,7 +501,7 @@ def _play(hits, shape, plan, bar, acoustic=False):
     return out
 
 
-def accompany(plan, bar, degree, keys, previous=None):
+def accompany(plan, bar, degree, keys, previous=None, *, gesture=None):
     """Return local (step, duration, MIDI, velocity) notes and the next grip."""
     scale = T.scale_notes(plan["root"], plan["scale"])
     keys = [m for m in keys if m % 12 in scale]
@@ -537,11 +541,18 @@ def accompany(plan, bar, degree, keys, previous=None):
     if bar.role == "Outro" and bar.last:
         hits = [(0, 13., 76, notes)] if mode == "strum" else [
             (i * 2, 13. - i * 2, 79 - i * 3, [m]) for i, m in enumerate(notes)]
+    elif (country and acoustic and plan["guitar"]["mode"] == "auto"
+          and (plan.get("playing") or {}).get("country") == "trap"
+          and bar.role in ("Verse", "Hook", "Loop", "Loop A", "Loop B")):
+        from . import country_trap
+        hits = country_trap.guitar(plan, bar, seed, low, alternate, notes)
     elif mode == "pick" and rolling:
         hits = (_finger_roll(bar, seed, low, alternate, notes) if acoustic
                 else _rolling_pick(bar,seed,low,notes))
     elif mode == "pick":
-        hits = _pick(bar, style, seed, low, alternate, notes)
+        fast_swing = ((plan.get("playing") or {}).get("country") == "trap"
+                      and (1-plan["swing"])*15/plan["bpm"] < .075)
+        hits = _pick(bar, style, seed, low, alternate, notes, fast_swing=fast_swing)
     else:
         country_pattern = (plan.get("playing") or {}).get("country")
         if country and acoustic and country_pattern == "shuffle":
@@ -554,6 +565,9 @@ def accompany(plan, bar, degree, keys, previous=None):
             hits = _country_strum(bar,seed,low,alternate,notes)
         else:
             hits = _strum(bar, style, seed, low, alternate, notes, train)
+    if gesture:
+        from . import hook_comp
+        hits = hook_comp.guitar_hits(plan, bar, hits, mode, gesture)
     from . import balance
     sketch = plan.get("sketch") or {}
     if ((sketch.get("rebuild") or balance.active(plan) and sketch.get("follow")) and plan["guitar"]["mode"]=="auto"

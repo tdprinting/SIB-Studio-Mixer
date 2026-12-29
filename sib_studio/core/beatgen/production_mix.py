@@ -5,7 +5,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from . import balance, beat_switch, flow, studio_depth
+from . import balance, beat_switch, country_trap, flow, interplay, studio_depth
 
 
 def supported(plan):
@@ -45,12 +45,12 @@ def room_kit(plan):
 def studio_kit(plan):
     """The same close microphones must feed the raw take and its fader meter."""
     if (not active(plan) or not studio_depth.active(plan)
-            or plan["style"] == "country" or plan.get("palette") != "session"):
+            or plan["style"] == "country" and not country_trap.active(plan) or plan.get("palette") != "session"):
         return None
     from . import session, songcraft, texture
     if (texture.active(plan) and plan["sounds"]["drums"].removeprefix("kit:") in session.KITS
             and session.installed()):
-        return songcraft.profile(plan)
+        return "float" if country_trap.active(plan) else songcraft.profile(plan)
 
 
 def kit_presence(plan):
@@ -59,11 +59,11 @@ def kit_presence(plan):
             or plan.get("palette") != "session" or not studio_depth.active(plan)):
         return
     kit = plan["sounds"]["drums"]
-    if plan["style"] == "country":
+    if plan["style"] == "country" and not country_trap.active(plan):
         if (kit in ("kit:country", "kit:roadhouse")
                 and (plan.get("playing") or {}).get("country") == "highway"):
             return "highway"
-    elif plan["style"] == "melodic_trap" and studio_kit(plan) in ("float", "swing", "late"):
+    elif (plan["style"] == "melodic_trap" or country_trap.active(plan)) and studio_kit(plan) in ("float", "swing", "late"):
         return {"kit:melodic_trap": "velvet", "kit:dryroom": "dry",
                 "kit:softroom": "soft"}.get(kit)
     elif plan["style"] == "rnb" and kit == "kit:rnb" and studio_kit(plan):
@@ -126,7 +126,8 @@ def kick_attack(plan, audio, hits, sr):
         return
     brightness = np.einsum("ij,ij->i", attack, attack)[selected]/energies[selected]
     ratio = float(np.sqrt(np.median(brightness)))
-    target = {"trap": .088, "melodic_trap": .073, "rnb": .165 if room else .054}.get(plan["style"])
+    target = {"trap": .088, "melodic_trap": .073, "rnb": .165 if room else .054}.get(
+        "melodic_trap" if country_trap.active(plan) else plan["style"])
     if not target or ratio < 1.e-5 or ratio >= target:
         return
     peak = .24 if room else .16
@@ -187,10 +188,10 @@ def strike_gain(plan, voice, audio, sr, strokes, gain):
 def _cell(plan):
     """Hear the syncopation in the tune. Keep it when the verse changes harmony."""
     seed = plan["rhythm"]["seed"]
-    melody = [n for n in plan["melody"] if n[0] < 32 and 2 <= n[0] % 16 <= 7]
+    melody = [n for n in interplay.kick_accents(plan) if n[0] < 32 and 2 <= n[0] % 16 <= 7]
     candidates = [n for n in melody if round(n[0]) % 4]
     if candidates:
-        t = max(candidates, key=lambda n: n[3])[0]
+        t = max(candidates, key=lambda n: n[2])[0]
         return round(t % 16)
     if beat_switch.supported(plan):
         return plan["rhythm"]["cell"][0]
@@ -200,10 +201,10 @@ def _cell(plan):
 def _answer(plan, slot, late):
     """Follow a played accent in this bar or echo it half a bar later."""
     lo, hi = (9, 14) if late else (2, 7)
-    notes = [n for n in plan["melody"] if n[0]//16 == slot % plan["loop_bars"]
+    notes = [n for n in interplay.kick_accents(plan) if n[0]//16 == slot % plan["loop_bars"]
              and lo <= round(n[0] % 16) <= hi]
     if notes:
-        return round(max(notes, key=lambda n: (n[3], n[1]))[0] % 16)
+        return round(max(notes, key=lambda n: (n[2], n[1]))[0] % 16)
     return min(hi, _cell(plan) + (8 if late else 0))
 
 
@@ -390,8 +391,10 @@ def bass_gate(plan, bar, j, start, gap):
 def hands(plan, bar, hits):
     """Let the hats and backbeat share the clock instead of doubling each other."""
     mode = _drummer(plan)
+    half_time = False
     if not mode and beat_switch.phrased(plan):
-        mode = "push" if beat_switch.double_time(plan, bar) else "late"
+        half_time = not beat_switch.double_time(plan, bar)
+        mode = "late" if half_time else "push"
     if not mode or not hits:
         return hits
     seed = plan["rhythm"]["seed"]
@@ -403,6 +406,10 @@ def hands(plan, bar, hits):
     side = (bar.i + bar.visit + seed//13) % 2
     phase = (seed//19 + bar.phrase + bar.visit) % 3
     back = {round(t) for t,v,w in hits if v in balance.BACK and w >= 62}
+    # On returning to half time the side stick on three can be softer than
+    # a snare ghost. Keep that downstroke and lift the hat above it.
+    if half_time and any(abs(t-8) < .16 and v in balance.BACK for t,v,_ in hits):
+        back.add(8)
     kicks = {round(t) for t,v,w in hits if v == "kick"}
     cuts = [n for n in hits if n[1] in ("hat", "openhat")]
     if not cuts:
@@ -454,7 +461,8 @@ def hands(plan, bar, hits):
             # a weaker step. This also selects a different recorded strike.
             weight = 1.025 if step == accent else .88 if step >= 12 else .925
             w = min(127, max(1, round(w*(1.+(weight-1.)*min(1., 4*plan["humanize"])))))
-        elif v in balance.BACK and w < 62 and (spare or verse or side):
+        elif (v in balance.BACK and w < 62 and (spare or verse or side)
+              and not (half_time and abs(t-8) < .16)):
             continue
         elif v in ("perc", "shaker", "accents") and (verse or spare) and step in pulse | back:
             continue
@@ -486,55 +494,103 @@ def _reference(audio, sr):
     return float(np.percentile(powers[powers > .01*powers.max()], 80))
 
 
+def _chord_sample(player):
+    """Keep the played voicing and its rhythm on both sides of a switch vamp."""
+    from .drums import apply_swing
+    plan, written, played, swing, _ = player
+    if not written:
+        return ()
+    start = int(written[0][0]//16)
+    # Verse two can change harmony at half the usual speed. Include a
+    # two-bar answer from the next four, even in a sixteen-bar verse.
+    bars = (0, 1, 4, 5) if written[-1][0] >= (start+5)*16 else (0, 1, 2, 3)
+    step = 15./plan["bpm"]
+    sample = []
+    for row, (t, d, pitch, velocity) in zip(written, played):
+        bar = int(row[0]//16)-start
+        if bar in bars:
+            # A bow can start a little before the written downbeat.
+            at = apply_swing(t, swing)-16*(start+bar-bars.index(bar))
+            sample.append((.075+at*step, d*step, pitch, velocity))
+    return tuple(sample)
+
+
 @lru_cache(maxsize=64)
-def _player_level(sound, sample, expressive, natural, align, sr):
+def _player_level(sound, sample, expressive, natural, align, sr, *, chords=False, section=False):
     """Cache only the meter reading, never a recording or a complete plan."""
     from . import sounds
-    audio = sounds.render_notes(sound, sample, 1., len(sample)*.8, sr,
-                                expressive=expressive, natural=natural, align=align)
+    duration = max(t+d for t,d,*_ in sample)+.09 if chords else len(sample)*.8
+    audio = sounds.render_notes(sound, sample, 1., duration, sr,
+                                expressive=expressive, natural=natural, align=align, section=section)
+    if chords:
+        # Match the sound reaching the fader. A very wide piano or a pad
+        # with a strong left hand can lose energy on the Chords bus.
+        from .. import dsp
+        audio = dsp.stereo_width(dsp.highpass(audio, sr, 142, order=4), 1.35)
+        studio_depth.focus(audio, "chords")
     return _reference(audio, sr)
 
 
-def trade_levels(players, sr):
+def trade_levels(players, sr, part="melody"):
     """Use the same fader balance for a solo excerpt and a complete exchange.
 
-    A four-bar verse can feature only the answering player. Take an even
-    sample of each part's velocity range from the whole performed score,
-    keeping the actual articulations and metering at most twelve attacks.
+    A four-bar verse can feature only the answering player. Sample each
+    lead's velocity range across twelve attacks. Compare keyboard patches
+    on the same four bars so a softer second verse stays softer.
     """
-    from . import recorded_tone, session
+    from . import performance, recorded_tone, session
+    chords = part == "chords"
+    shared = _chord_sample(players[1]) if chords else None
     levels = []
     for player, _, notes, _, expressive in players:
-        sound = player["sounds"]["melody"]
+        sound = player["sounds"][part]
         if not notes or not sound.startswith(("live:", "synth:")):
             return None
         if sound.startswith("live:") and not session.installed():
             return None
-        played = sorted(notes, key=lambda n: n[3])
-        count = min(12, len(played))
-        sample = []
-        for i in range(count):
-            _, length, *rest = played[int((i+.5)*len(played)/count)]
-            sample.append((i*.8, min(.64, length*15/player["bpm"]), *rest))
+        if chords:
+            if not shared:
+                return None
+            sample = shared
+        else:
+            played = sorted(notes, key=lambda n: n[3])
+            count = min(12, len(played))
+            sample = []
+            for i in range(count):
+                _, length, *rest = played[int((i+.5)*len(played)/count)]
+                sample.append((i*.8, min(.64, length*15/player["bpm"]), *rest))
         natural = expressive and (player.get("design") or {}).get("performance") == 2
         levels.append(_player_level(sound, tuple(sample), expressive, natural,
-                                    recorded_tone.enabled(player, "melody"), min(24000, sr)))
+                                    recorded_tone.alignment(player, part), min(24000, sr),
+                                    chords=chords, section=chords and performance.section(player, part)))
     return levels
 
 
-def trade(lead, guest, sr, levels=None):
+def trade(lead, guest, sr, levels=None, *, relative=.92):
     """Share a fader, matching the two players once across the entire take."""
     main, reply = levels or (_reference(lead, sr), _reference(guest, sr))
-    gain = np.clip(.92*np.sqrt(main/reply), .15, 6.) if main and reply else 1.
+    gain = np.clip(relative*np.sqrt(main/reply), .15, 6.) if main and reply else 1.
     for i in range(0, len(lead), 131072):
         lead[i:i+131072] += guest[i:i+131072]*np.float32(gain)
     return lead
 
 
-def _ride(audio, changes, width):
+def _ride(audio, changes, width, *, sides=False):
     """Apply a gain ride with smooth joins. Never scale the same tail twice."""
     if not changes:
         return
+
+    def apply(segment, gain):
+        if not sides:
+            segment *= gain
+        elif isinstance(gain, np.ndarray) or gain != 1.:
+            for i in range(0, len(segment), 131072):
+                left, right = segment[i:i+131072].T
+                amount = gain[i:i+len(left), 0] if isinstance(gain, np.ndarray) else gain
+                change = (left-right)*(.5*(1.-amount))
+                left -= change
+                right += change
+
     cursor = 0
     current = changes[0][1]
     for i, (edge, target) in enumerate(changes[1:], 2):
@@ -542,13 +598,109 @@ def _ride(audio, changes, width):
         reach = min(width, edge-cursor, (following-edge)//2)
         if reach < 1 or target == current:
             continue
-        audio[cursor:edge-reach] *= current
+        apply(audio[cursor:edge-reach], current)
         pos = np.linspace(0, np.pi, 2*reach, dtype=np.float32)
         curve = current + (target-current)*.5*(1.-np.cos(pos))
-        audio[edge-reach:edge+reach] *= curve[:, None]
+        apply(audio[edge-reach:edge+reach], curve[:, None])
         current = target
         cursor = edge+reach
-    audio[cursor:] *= current
+    apply(audio[cursor:], current)
+
+
+def _section_width(audio, part, sections, step):
+    """Keep exposed players present in mono after a sound or arrangement change.
+
+    A very centered second keyboard can mask a wide first one in the full-song
+    meter. Check once per section after the other players' ducking, tapering
+    only excess side level. The direct mono signal stays at its written level.
+    """
+    changes = []
+    offset = 0
+    for role, bars, _, parts in sections:
+        start = round(offset*step)
+        offset += 16*bars
+        end = min(len(audio), round(offset*step))
+        if start >= end:
+            break
+        gain = 1.
+        if part in parts or part == "melody" and "melody_soft" in parts:
+            mid, side = studio_depth.stereo_energy(audio[start:end])
+            limit = .68 if part == "melody" else .74 if not {"bass", "drums"}.intersection(parts) else .84
+            if side > limit**2*mid and mid > (end-start)*1.e-10:
+                gain = max(.5, limit*float(np.sqrt(mid/side)))
+        changes.append((start, gain))
+    if any(gain < 1. for _, gain in changes):
+        _ride(audio, changes, round(step*2), sides=True)
+
+
+def _verse_player(plan, score):
+    """The verse tune can live on the instrument or the lead vocal layer."""
+    from . import refrain, songcraft, voices
+    if not score or not (songcraft.active(plan, "verse_theme") or songcraft.active(plan, "verse_lead")):
+        return None, ()
+    if voices.active(plan):
+        return "counter", refrain.audible(plan, score.get("counter", ()))
+    return "melody", score.get("melody", ())
+
+
+def bridge_lead(plan):
+    """A written instrumental break hands the tune to the reply player."""
+    from . import songcraft
+    design = plan.get("design") or {}
+    if design.get("section_balance") != 1 or design.get("bridge_balance") != 1:
+        return False
+    if plan.get("_audition"):
+        return bool(plan["_audition"].get("bridge_lead"))
+    return songcraft.active(plan, "bridge_theme")
+
+
+def _bridge_lift(audio, section, notes, first, last, start, end, reach, trim):
+    """Raise a featured line toward the melody fader, leaving its attacks intact."""
+    # Ignore a pickup, an isolated answer, or just the previous room tail.
+    if sum(first <= t < last for t, *_ in notes) < max(4, (last-first)//16) or not len(section):
+        return 0.
+    sounding = section[section > max(1.e-8, float(section.max())*.01)]
+    if len(sounding) < max(4, .12*len(section)):
+        return 0.
+    level = 10*np.log10(float(np.percentile(sounding, 80))) + trim
+    if level >= -25.8:
+        return 0.
+    # Include both sides of the crossfade in the peak allowance. A loud
+    # answer in a distant chorus shouldn't hold a soft harp down here.
+    window = audio[max(0, start-reach):end+reach]
+    peak = max(float(np.max(window)), -float(np.min(window)), 1.e-6)
+    headroom = 20*np.log10(.42/peak) - trim
+    return max(0., min(-25.8-level, 7.5, headroom))
+
+
+def tone(plan, part):
+    """Which faders need a tonal adjustment on this take, before user gains."""
+    if ((plan.get("design") or {}).get("tone_balance") != 1 or not active(plan)
+            or part in plan.get("edited_parts", ()) or not studio_depth.active(plan)):
+        return
+    if part == "bass":
+        if (studio_depth.sub_profile(plan) and plan["treatment"].get("enabled")
+                and plan["design"].get("sub_voice")):
+            return "sub"
+        return
+    sound = plan["sounds"].get(part)
+    # The two players trading a fader can have very different spectra.
+    # Don't brighten a reply tucked under a singer or a future vocal.
+    if part == "melody" and plan.get("vocal_hook"):
+        return
+    if part in ("melody", "counter") and sound == "live:harmonica" and plan["style"] == "country":
+        return "reed"
+    if part != "melody" or plan["design"].get("open_hook"):
+        return
+    if sound in ("live:stage73", "live:felt", "live:vibes", "live:glass", "synth:tapekeys", "synth:prism"):
+        return "soft"
+    if sound in ("live:grand", "live:banjo"):
+        return "pluck"
+
+
+def _mono_power(audio, block):
+    samples = audio[:len(audio)//block*block, 0].reshape(-1, block)
+    return np.einsum("ij,ij->i", samples, samples)/block
 
 
 def _sub_trim(audio, block, trim, sparse):
@@ -558,8 +710,7 @@ def _sub_trim(audio, block, trim, sparse):
     the same active-block percentile as the fader ride, measured in mono
     before the user fader. Nothing here can turn up a quiet instrument.
     """
-    samples = audio[:len(audio)//block*block, 0].reshape(-1, block)
-    power = np.einsum("ij,ij->i", samples, samples)/block
+    power = _mono_power(audio, block)
     active = power[power > max(1.e-9, float(power.max())*.01)]
     if not len(active):
         return 0.
@@ -568,7 +719,59 @@ def _sub_trim(audio, block, trim, sparse):
     return float(np.clip(limit-body, -1.5, 0.))
 
 
-def ride(audio, sr, plan, part, sections, sps):
+def _sub_correction(samples, sr, ramp):
+    """Ease the crossover in after a rest, keeping the dry attack on its beat."""
+    delta = studio_depth.center_bass(samples, sr)-samples
+    # The backward filter can anticipate a hard 808 by several milliseconds.
+    # Look for sustained silence, including the tiny tails of the bus filters.
+    # A single zero crossing inside a held note must not reset the crossover.
+    silent = np.abs(samples) < 1.e-7
+    edges = np.flatnonzero(np.diff(silent, prepend=False, append=False)).reshape(-1, 2)
+    for a, b in edges[edges[:, 1]-edges[:, 0] >= max(2, round(.001*sr))]:
+        delta[a:b] = 0.
+        before = delta[max(0, a-len(ramp)):a][::-1]
+        after = delta[b:b+len(ramp)]
+        before *= ramp[:len(before)]
+        after *= ramp[:len(after)]
+    return delta
+
+
+def _deep_balance(audio, sr, block, weighted, trim, crossover):
+    """Relieve sustained sub pressure without turning down the upper pitch cue.
+
+    Compare exactly the same sounding 200 ms windows on both meters. A high
+    808 or a short octave pickup needs no correction. One setting for the
+    take preserves the accents, slides, kick ducking and section dynamics.
+    """
+    power = _mono_power(audio, block)
+    if not len(power):
+        return
+    sounding = power > max(1.e-9, .01*float(power.max()))
+    if np.count_nonzero(sounding) < 3:
+        return
+    p = power[sounding]
+    gap = 10*np.log10(float(p.sum()) / max(1.e-10, float(weighted[sounding].sum())))
+    level = 10*np.log10(float(np.percentile(p, 80))) + trim
+    reduction = min(2.25 if crossover else 1.85, level + (22. if crossover else 21.65),
+                    1.15*(gap - (1.85 if crossover else 2.25)))
+    if reduction < .08:
+        return
+    # Bass is dual mono. Read the untouched right channel for the overlap
+    # on both sides of every block. A phase-aligned crossover keeps the
+    # note in time with the kick and leaves its upper harmonics in place.
+    left, right = audio.T
+    amount = np.float32(1.-10**(-reduction/20.))
+    pad = round(.05*sr)
+    ramp = (.5-.5*np.cos(np.linspace(0., np.pi, max(2, round(.003*sr))))).astype(np.float32)
+    for start in range(0, len(audio), 131072):
+        end = min(len(audio), start+131072)
+        lo = max(0, start-pad)
+        correction = _sub_correction(right[lo:end+pad], sr, ramp)
+        left[start:end] += amount*correction[start-lo:end-lo]
+    right[:] = left
+
+
+def ride(audio, sr, plan, part, sections, sps, *, score=None):
     """Balance active tones after effects and ducking, before the user's faders.
 
     One reference for the performance preserves soft sections. Only the
@@ -577,6 +780,15 @@ def ride(audio, sr, plan, part, sections, sps):
     """
     if not active(plan) or part not in ("drums", "bass", "chords", "melody", "counter"):
         return
+    depth = studio_depth.active(plan) and part not in plan.get("edited_parts", ())
+    player, line = None, ()
+    featured = ()
+    if (depth and plan["design"].get("section_balance") == 1 and part in ("chords", "melody", "counter")
+            and any(role in ("Verse", "Hook", "Bridge", "Intro", "Outro") for role, *_ in sections)):
+        _section_width(audio, part, sections, sr*sps)
+        player, line = _verse_player(plan, score)
+        if part == "counter" and score and bridge_lead(plan):
+            featured = score.get("counter", ())
     energy, block = _levels(audio, sr)
     if not len(energy) or energy.max() < 1.e-7:
         return
@@ -585,13 +797,12 @@ def ride(audio, sr, plan, part, sections, sps):
     def measure(a):
         return 10*np.log10(max(1.e-10, float(np.percentile(a, 80))))
     reference = measure(energy[energy > threshold])
-    country = plan["style"] == "country"
+    country = plan["style"] == "country" and not country_trap.rhythm_bus(plan, part)
     voice = part == "counter" and plan["sounds"].get("counter") == "live:voxair"
     targets = {"drums": -21.45, "bass": -21.55, "chords": -25.45,
                "melody": -23.55, "counter": -23.5 if voice else -26.7}
     if country:
         targets.update(drums=-23.3, bass=-23.5, chords=-25.7, melody=-24.5)
-    depth = studio_depth.active(plan) and part not in plan.get("edited_parts", ())
     if depth and country and not voice:
         targets.update(melody=-23.9, counter=-25.85)
     if depth and part == "bass" and studio_depth.sub_profile(plan):
@@ -624,7 +835,10 @@ def ride(audio, sr, plan, part, sections, sps):
         from . import sub_bass
         if sub_bass.voice(plan) == "round":
             trim += _sub_trim(audio, block, trim, feel == "float" or plan["style"] == "rnb")
+        if tone(plan, part) == "sub":
+            _deep_balance(audio, sr, block, energy, trim, country_trap.active(plan))
     changes = []
+    reach = round(sr*sps*3)
     offset = 0
     for role, length, _, parts in sections:
         start = round(offset*16*sps*sr)
@@ -644,6 +858,20 @@ def ride(audio, sr, plan, part, sections, sps):
                 # verse when the top line drops out, with a softer rhythm bed.
                 verse = role == "Verse"
                 bias = {"drums": -1., "bass": -.55, "chords": .6}.get(part, 0.) if verse else 0.
+                if (verse and line and part in ("chords", player)
+                        and "chords" in parts and {"drums", "bass"}.intersection(parts)):
+                    # With a complete tune the verse needs less harmonic support
+                    # than an open rap pocket. Keep the solo and short fills up.
+                    first, last = (offset-length)*16, offset*16
+                    played = sum(min(d, last-t) for t,d,*_ in line if first <= t < last)
+                    weight = min(1., max(0., (played/(last-first)-.12)/.23))
+                    bias -= weight*(1.48 if part == "chords" else .85)
                 delta = bias + float(np.clip(.46*drift, -1.3, 1.6))
-        changes.append((start, 10**(min(trim+delta, limit)/20)))
-    _ride(audio, changes, round(sr*sps*3))
+        gain = min(trim+delta, limit)
+        if role == "Bridge" and featured:
+            from . import bridge_theme
+            if bridge_theme.featured(role, length, parts):
+                gain += _bridge_lift(audio, energy[round(start/block):round(end/block)], featured,
+                                     (offset-length)*16, offset*16, start, end, reach, gain)
+        changes.append((start, 10**(gain/20)))
+    _ride(audio, changes, reach)

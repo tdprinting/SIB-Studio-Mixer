@@ -68,8 +68,11 @@ def test_midi_guest_gets_its_own_channel_bends_and_swell(monkeypatch, tmp_path):
     assert count == len(E.arrange(p)[0]["melody"])
 
 
-def test_preview_renders_each_musician_at_the_written_offsets(monkeypatch):
-    p = E.make_plan(IDEA, seed=6093)
+@pytest.mark.parametrize("seed,anticipated", [(6093,False), (6094,True)])
+def test_preview_renders_each_musician_at_the_written_offsets(monkeypatch, seed, anticipated):
+    # With per-bar expression the first bow lands just after the bar in
+    # 6093 and anticipates the downbeat in 6094. Exercise both clocks.
+    p = E.make_plan(IDEA, seed=seed)
     start, section = compare.passages(p)["Hook"]
     heard, origins = {}, {}
     original = E.S.render_notes
@@ -87,5 +90,5 @@ def test_preview_renders_each_musician_at_the_written_offsets(monkeypatch):
         assert heard[sid] == [(t-start, *rest) for n, (t, *rest) in zip(score,played)
                               if start <= n[0] < start+64]
         assert heard[sid]
-    assert any(notes[0][0] < 0 for notes in heard.values())
+    assert any(notes[0][0] < 0 for notes in heard.values()) == anticipated
     assert np.isfinite(raw["melody"]).all() and np.std(raw["melody"]) > .001

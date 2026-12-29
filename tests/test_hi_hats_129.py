@@ -22,6 +22,94 @@ def band(score):
     return dict(score, drums=[h for h in score["drums"] if h[1] not in ("hat", "openhat", "pedal")])
 
 
+@pytest.mark.parametrize("words,mode", [
+    ("laid-back hats", "behind"), ("hi-hats slightly behind the beat", "behind"),
+    ("hats ahead of the beat", "ahead"), ("early high hats", "ahead"),
+    ("quantized hi hats", "tight"), ("hats on the grid", "tight"),
+])
+def test_offbeat_instructions_never_redirect_the_band(words, mode):
+    a, b = [E.make_plan("psychedelic trap instrumental"+suffix, seed=235, flow="auto")
+            for suffix in ("", " with "+words)]
+    assert hi_hats.timing(a) == "auto" and hi_hats.timing(b) == mode
+    assert E.suggested_length("soulful R&B with "+words) == "loop"
+    for key in ("style", "direction", "length", "rap", "bpm", "energy", "progression", "sounds", "effect"):
+        assert b.get(key) == a.get(key)
+    assert E.arrange(hi_hats.change_timing(a, mode)) == E.arrange(b)
+    assert not hi_hats.timing_request("no "+words)
+
+
+def test_groove_repeats_its_offbeat_phrase_and_preserves_anchors_and_split_rolls():
+    p = take(humanize=.6)
+    bar = arrangement.Bar("Hook", 0, 0, 8, False, False, 1., 16)
+    kit = [(0, "hat", 80), (2, "hat", 64), (4, "hat", 60), (6, "hat", 64),
+           (8, "kick", 108), (10, "hat", 64), (12, "snare", 98), (14, "hat", 64)]
+    def phrase(i):
+        return hi_hats.offbeats(p, "auto", arrangement.Bar("Hook", 0, i, 8, False, False, 1., 16), kit)
+    a, b = phrase(0), phrase(1)
+    assert a == phrase(2) and b == phrase(3)
+    assert a[::2] == b[::2] == kit[::2]
+    assert {round(t) for t,_,v in a if v>64 and t%4} != {round(t) for t,_,v in b if v>64 and t%4}
+    assert hi_hats.offbeats(dict(p,humanize=0), "auto", bar, kit) == kit
+    kit = [(0, "hat", 75), (2, "hat", 71), (2+2/3, "snare", 50), (2+4/3, "snare", 61),
+           (6, "hat", 70), (6.5, "hat", 60), (7, "hat", 55), (7.5, "hat", 65),
+           (10, "openhat", 72), (14, "hat", 51), (14.5, "pedal", 53)]
+    for choice in hi_hats.TIMINGS:
+        assert hi_hats.offbeats(p, choice, bar, kit) == kit
+
+
+@pytest.mark.parametrize("idea", ["Drake type rap beat", "Travis Scott type beat", "slow R&B instrumental",
+                                  "country trap instrumental", "hard trap beat switch"])
+def test_auto_hat_timing_survives_storage_and_changes_only_single_offbeats(idea):
+    p = E.make_plan(idea, seed=4358, length="auto_song", flow="auto", humanize=.55, swing=.27)
+    old = hi_hats.change_timing(p, "written")
+    assert "hat_timing" not in old["design"] and hi_hats.timing(old) == "written"
+    played = E.arrange(p)[0]
+    unmarked = E.arrange(old)[0]
+    assert E.arrange(E.deserialize_plan(E.serializable_plan(p)))[0] == played
+    assert E.score_changes(played, unmarked) == {"drums"}
+    assert E.arrange(dict(p, humanize=0)) == E.arrange(dict(old, humanize=0))
+    assert len(played["drums"]) == len(unmarked["drums"])
+    for mode in hi_hats.TIMINGS:
+        q = hi_hats.change_timing(p, mode)
+        score = E.arrange(q)[0]
+        assert band(score) == band(unmarked)
+        def unchanged(ev):
+            return [h for h in ev["drums"] if h[1] != "hat" or round(h[0])%4 != 2 or abs(h[0]-round(h[0])) > .1]
+        assert unchanged(score) == unchanged(unmarked)
+        assert hi_hats.roll_pitches(score["drums"], drums.swing_for(q), "down") == hi_hats.roll_pitches(
+            unmarked["drums"], drums.swing_for(old), "down")
+        assert [drums._slot(t,k) for t,k,_ in cymbals(score)] == [
+            drums._slot(t,k) for t,k,_ in cymbals(unmarked)]
+    for disabled in (dict(p, density="original"), dict(p, reference={"bpm": 91}),
+                     dict(p, edited_parts=["drums"]), dict(p, instrument_clip={"bars": 4}),
+                     dict(p, sounds=dict(p["sounds"], drums="kit:ref")), hi_hats.change(p,"off")):
+        assert hi_hats.timing(disabled) == "written"
+        with pytest.raises(ValueError):
+            hi_hats.change_timing(disabled, "ahead")
+
+
+@pytest.mark.parametrize("mode,sign", [("tight",0), ("behind",1), ("ahead",-1)])
+def test_explicit_hat_feel_at_max_swing_keeps_every_grid_cell_and_the_edited_performance(mode, sign):
+    p = hi_hats.change_timing(hi_hats.change(take(humanize=1., bpm=219, swing=.45), "sixteenths"), mode)
+    q = hi_hats.change_timing(p, "written")
+    original = E.pattern_for_editing(q)
+    heard = E.pattern_for_editing(p)
+    assert heard["drum_grid_bars"] == original["drum_grid_bars"]
+    played = cymbals(E.arrange(p)[0])
+    off = [t-round(t) for t,k,_ in played if k == "hat" and round(t)%4 == 2]
+    assert off and all(np.sign(d) == sign for d in off)
+    swung = [t for t,k,v in drums.swing_hits(played, drums.swing_for(p))]
+    assert min(b-a for a,b in pairwise(swung))*15/p["bpm"] >= .030
+    grid = heard["drum_grid_bars"]
+    grid[1]["perc"][1].update(on=True, div=3, vel=102)
+    written = E.apply_drum_grid_bars(p, grid)
+    assert not hi_hats.can_time(written)
+    assert cymbals(E.arrange(written)[0]) == played
+    with patch("random.randrange", return_value=13477):
+        for part in ("drums", "melody"):
+            assert hi_hats.timing(E.reroll(p, part)) == mode
+
+
 @pytest.mark.parametrize("text,mode", [
     ("light hats", "sparse"), ("spaced-out hi hats", "sparse"),
     ("8th-note high-hats", "eighths"), ("steady hats", "eighths"),

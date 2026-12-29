@@ -43,7 +43,8 @@ def test_the_two_atmospheric_flows_have_distinct_instrumental_pickups():
 
 @pytest.mark.parametrize("seed", [2358, 2372, 2375, 2395, 2401, 2426, 2459, 2465, 2474])
 def test_country_chorus_keeps_the_opening_and_moves_off_a_third_repeated_pitch(seed):
-    p = E.make_plan("country music", seed=seed, flow="auto", length="auto_song")
+    # The repeated pitches in these fixtures come from the classic changes.
+    p = E.make_plan("country music", seed=seed, flow="auto", length="auto_song", progression="country_classic")
     old = dict(p, design=dict(p["design"], country_cadence=0))
     before, now = (E.arrange(q)[0] for q in (old, p))
     start = 0
@@ -76,7 +77,11 @@ def test_slow_final_chorus_quotes_the_pickup_before_the_country_fill(seed, bar):
         return [n for n in E.arrange(q)[0][part] if n[0]//16 == bar]
     assert not notes(old, "melody")
     (t, d, _, _), = notes(p, "melody")
-    assert t%16 == 6 and d >= 3 and t+d+1 < notes(p, "counter")[0][0]
+    # A harmony can join the pickup itself. The original country fill must
+    # still begin after the lead releases and survive the harmony unchanged.
+    fill = notes(dict(p, design=dict(p["design"], hook_harmony=0)), "counter")
+    assert t%16 == 6 and d >= 3 and t+d+1 < fill[0][0]
+    assert notes(p, "counter")[-len(fill):] == fill
     assert not notes(dict(p, take="Space"), "melody")
 
 

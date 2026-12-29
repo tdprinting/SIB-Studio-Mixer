@@ -71,7 +71,9 @@ _NO_SINGER = re.compile(
 
 
 def no_cuts(text):
-    return bool(_NO_CUTS.search(text or ""))
+    from . import prompt
+    return bool(_NO_CUTS.search(text or "") or
+                re.search(r"chop|stutter", text or "", re.I) and prompt.declined_layer(text, "cuts"))
 
 
 def omit_choir(text):
@@ -82,8 +84,8 @@ def omit_choir(text):
 
 
 def request(text):
-    from . import sends, tape_chops
-    text = _NO_CUTS.sub("", sends.player_text(text).lower())
+    from . import prompt, sends, tape_chops
+    text = _NO_CUTS.sub("", prompt.singer_text(sends.player_text(text).lower()))
     text = tape_chops.WORDING.sub("", text)
     text = re.sub(r"\bsinging glass\b", "glass", text)
     if backing(text) and not re.search(r"\b(?:with|add|include|and) (?:a |some )?(?:sung|vocal|hummed|wordless|choir)\b", text):
@@ -91,11 +93,12 @@ def request(text):
     singer = r"(?:girls?|wom[ae]n|female) singing"
     duet = r"(?:duet|two (?:female )?singers?|call[ -](?:and|&)[ -]response(?: (?:vocals?|singing))?)"
     if _NO_SINGER.search(text) or re.search(
-            r"\b(?:no|without|skip|avoid) (?:a |any |vocal )*(?:"+duet+"|"+singer+r")\b",text):
+            r"\b(?:no|without|skip|avoid) (?:a |any |vocal |wordless )*(?:"+duet+"|"+singer+r")\b",text):
         return None
     if re.search(r"\b"+duet+r"\b", text):
         return "duet"
-    if re.search(r"\b(?:sung (?:verses?|hook|chorus|refrain)|vocal refrain|singing (?:the )?verses?)\b", text):
+    if re.search(rf"\b(?:sung (?:verses?|hook|chorus|refrain)|vocal refrain|{prompt.WORDLESS_HOOK}|"
+                 r"singing (?:the )?verses?)\b", text):
         return "refrain"
     vocal = re.search(r"\b(?:vocals?|singing|sung|singer|melisma)\b", text)
     chops = vocal and re.search(r"\b(?:chops?|chopped|vocal sample)\b", text)
@@ -224,7 +227,8 @@ def write(plan):
         vary = True
     if singing.modern(plan) and mode in (*singing.MELODIC, "chop"):
         line = singing.write(plan, vary=vary)
-        if mode in singing.MELODIC and (plan.get("design") or {}).get("modal_turns") == 1:
+        design = plan.get("design") or {}
+        if mode in singing.MELODIC and (design.get("modal_turns") == 1 or design.get("vocal_pickups") == 1):
             line = songcraft.modal_pickups(plan, line)
         return line
     rng = random.Random(plan["seed"] ^ 0x2AB9)
@@ -278,7 +282,19 @@ def write(plan):
                     line = [(first, 3, b), (last, 5, a)]
                 else:
                     link = phrases.nearest((a+b)/2, set(scale)-{a%12, b%12} or target, 60, 72)
-                    line = [(cadence, 3, b), (cadence+4, 1.85, link), (cadence+6, 3.5, a), (12, 2.6, a)]
+                    hold = 1.85
+                    if (plan["design"].get("line_spacing") == 1 and plan["style"] == "rnb"
+                            and not plan.get("fixed_harmony") and link % 12 not in target
+                            and "chords" not in plan.get("edited_parts", ())):
+                        # On a slow minor chord a passing flat ninth can
+                        # otherwise last a full third of a second. Keep
+                        # the attacks of the answer and its landing.
+                        degree = plan["progression"][i % len(plan["progression"])]
+                        root = theory.degree_pitch(plan["root"], plan["scale"], degree)
+                        if (link-root) % 12 == 1:
+                            from . import drums
+                            hold = songcraft._passing_length(cadence+4, drums.swing_for(plan), plan["bpm"])
+                    line = [(cadence, 3, b), (cadence+4, hold, link), (cadence+6, 3.5, a), (12, 2.6, a)]
         else:
             line = ([(8,5,a)], [(2,3,b),(6,5,a)], [(8,5,a)],
                     [(0,3,b),(4,1.85,link),(6,4,a),(12,2.6,a)])[pos]

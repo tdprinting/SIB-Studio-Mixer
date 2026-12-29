@@ -10,10 +10,17 @@ import numpy as np
 # only one resampling pass. Other files (including replacement banks) default
 # to the tuning of their own sample zone.
 _CENTS = {
+    "glass/0.flac": 7,
     "players/flute_long/2.flac": 24,
     "players/flute_short/10.flac": 10,
     "solo/7.flac": -20, "solo/10.flac": 15, "solo/14.flac": -18, "solo/20.flac": -8,
-    "players/strings_short/17.flac": -11,
+    "players/strings_short/2.flac": 8, "players/strings_short/3.flac": 7,
+    "players/strings_short/4.flac": 20, "players/strings_short/5.flac": 21,
+    "players/strings_short/6.flac": 8, "players/strings_short/11.flac": 11,
+    "players/strings_short/12.flac": -9, "players/strings_short/15.flac": 8,
+    "players/strings_short/16.flac": -7,
+    "players/strings_short/17.flac": -11, "players/strings_short/18.flac": 6,
+    "players/strings_short/19.flac": 10,
     "banjo/3.flac": -27, "banjo/15.flac": 9, "banjo/20.flac": 12,
     "banjo/37.flac": 8, "banjo/45.flac": 14,
     "harp/2.flac": 11, "players/harp/2.flac": 8, "players/harp/3.flac": 11,
@@ -35,14 +42,26 @@ def enabled(plan, part):
             and part not in plan.get("edited_parts", ()) and studio_depth.active(plan))
 
 
+def alignment(plan, part, sound=None):
+    """Select the saved sampler preparation, also for an alternate player."""
+    if sound is not None:
+        plan = dict(plan, sounds=dict(plan["sounds"], **{part: sound}))
+    if not enabled(plan, part):
+        return 0
+    if ((plan.get("design") or {}).get("recorded_attack") == 1
+            and plan["sounds"][part] in ("live:glass", "live:ocarina")):
+        return 2
+    return 1
+
+
 def shift(file, semitones):
     cents = _CENTS.get(file)
     return semitones + cents/100. if cents else semitones
 
 
-def prepare(wave, sr, name):
+def prepare(wave, sr, name, *, group=None, align_attack=False):
     """Measure the source once per zone, independent of played velocity and gate."""
-    if name not in _FRONT:
+    if name not in _FRONT and not (align_attack and name == "ocarina"):
         return 0, 1., 1.
     block = max(1, round(.01*sr))
     frames = min(95, len(wave)//block)
@@ -50,9 +69,32 @@ def prepare(wave, sr, name):
         return 0, 1., 1.
     x = wave[:frames*block].reshape(frames, -1)
     level = np.sqrt(np.einsum("ij,ij->i", x, x)/x.shape[1])
+    if group == "strings_short":
+        # The release can occupy most of a short stroke. Measure the bow
+        # itself so a zone with a long recorded tail doesn't jump in level.
+        pressure = float(np.percentile(level[:36], 90))
+        if pressure < .0001:
+            return 0, 1., 1.
+        attack = int(np.argmax(level > pressure*.34))
+        trim = min(max(0, attack-4), 14)
+        gain = float(np.clip((.145/pressure)**.82, .40, 1.35))
+        return trim*block, gain, 1.
     body = float(np.percentile(level, 77))
     if body < .0001:
         return 0, 1., 1.
+    if align_attack and name in ("glass", "ocarina"):
+        # The high ocarina has a quiet breath before the pitch. A glass
+        # swells and recedes several times during a note. Time the pickup
+        # from its first sustained rise, preserving the later undulations.
+        pressure = np.convolve(level, [.5, .5], mode="valid")
+        rise = int(np.argmax(pressure > body*.55))
+        if name == "ocarina":
+            return min(10, max(0, rise-3))*block, 1., 1.
+        trim = min(13, max(0, rise-2))
+        front = float(np.percentile(level[trim:trim+14], 75))
+        gain = float(np.clip((.115/body)**.51, .72, 1.58))
+        support = float(np.clip((body/max(front, .001))**.55, 1., 1.32))
+        return trim*block, gain, support
     # A few soft strings take more than a quarter-second to speak. Trim
     # quiet pre-roll only, retaining the attack even on very short answers.
     if name == "solo":
@@ -60,9 +102,14 @@ def prepare(wave, sr, name):
         # 150 ms. Require bow pressure over four windows before trimming.
         sustained = np.convolve(level, [.25]*4, mode="valid")
         attack = int(np.argmax(sustained > body*.38))+1
+    elif group == "strings_soft":
+        # Keep the bow noise but wait for sustained pressure. Some takes
+        # include a quiet initial scrape and a very slow crescendo.
+        attack = int(np.argmax(np.convolve(level, [.25]*4, mode="valid") > body*.46))+1
     else:
         attack = int(np.argmax(level > body*.34))
-    trim = min(max(0, attack-round(_FRONT[name]/10)), 32 if name == "solo" else 27)
+    front_blocks = 4 if group == "strings_soft" else round(_FRONT[name]/10)
+    trim = min(max(0, attack-front_blocks), 32 if name == "solo" or group == "strings_soft" else 27)
     front = float(np.percentile(level[trim:trim+16], 75))
     support = float(np.clip((body/max(front, .001))**.66, 1., 2.25))
     # Do not turn a section's soft bow into a forte attack. The range is

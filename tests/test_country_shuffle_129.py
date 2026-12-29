@@ -160,7 +160,7 @@ def test_the_rendered_shuffle_matches_the_kit_in_the_arranged_verse():
 
 def test_long_swung_duet_pickup_leaves_the_root_clear_but_short_turns_stay():
     text = "Texas shuffle, pedal steel and a duet"
-    p = E.make_plan(text, seed=4313, swing=.45, humanize=.41, length="auto_song")
+    p = E.make_plan(text, seed=4313, swing=.45, humanize=.41, length="auto_song", progression="country_classic")
 
     def replies(q, bar):
         sung = E.arrange(q)[0]["counter"]
@@ -172,7 +172,7 @@ def test_long_swung_duet_pickup_leaves_the_root_clear_but_short_turns_stay():
     straight = replies(dict(p, swing=0), 17)
     assert [m for _,_,m,_ in straight] == [62,59,61]
     assert [(t,d,v) for t,d,_,v in straight] == [(t,d,v) for t,d,_,v in line]
-    turn = E.make_plan(text, seed=4312, swing=.45, humanize=0, length="auto_song")
+    turn = E.make_plan(text, seed=4312, swing=.45, humanize=0, length="auto_song", progression="country_classic")
     assert [m for _,_,m,_ in replies(turn, 50)] == [67,69,71,69,67]
 
 

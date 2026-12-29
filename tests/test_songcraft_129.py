@@ -227,6 +227,16 @@ def test_after_hours_accompaniment_releases_without_rewriting_the_grip():
     assert all(a[1]<=b[1] and a[3]<=b[3] for a,b in zip(part,original))
     for edit in ("melody","chords","counter"):
         locked = dict(p,edited_parts=[edit])
+        # Test the guitarist's damping with the same changes. A melody
+        # edit keeps the pre-hook the musician was playing against.
+        if edit != "chords":
+            assert E.song_chords(locked) == E.song_chords(p)
+        dry = songcraft.change(locked, "hook_dynamics", False)
+        assert E.arrange(locked)[0]["chords"] == E.arrange(dry)[0]["chords"]
+        # Isolate the damper from the automatic turnaround and right hand.
+        for option in ("pre_hook_changes", "hook_comp"):
+            if songcraft.available(locked, option):
+                locked = songcraft.change(locked, option, False)
         assert E.arrange(locked)[0]["chords"] == E.arrange(bypass(locked))[0]["chords"]
     for title in ("Red eye","Low beams"):
         p = song(title, 4316, root=10, scale="minor")

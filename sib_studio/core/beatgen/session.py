@@ -119,6 +119,8 @@ KITS = {
 def kit_choices(style, feel):
     """Complement the requested pocket without changing the written pattern."""
     if style == "country":
+        if feel == "trap":
+            return ("melodic_trap", "dryroom", "wideclap")
         if feel == "radio":
             return ("roadhouse", "country")
         return ("country", "roadhouse") if feel == "highway" else (style,)
@@ -535,7 +537,7 @@ def _felt(phrase, sr, note, velocity):
     return body
 
 
-def play(name, events, sr, frames, expressive=False, natural=False, *, align=False, section=False, first=0):
+def play(name, events, sr, frames, expressive=False, natural=False, *, align=False, section=False, first=0, skip=()):
     """Events before `first` select the same sample variations as the full song."""
     if name == "pedalsteel":
         from . import pedal_steel
@@ -579,6 +581,11 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             continue
         group = (_articulation(name, note, velocity, duration, index)
                  if expressive or name in ("twang", "voxair") else name)
+        if (align and expressive and name == "strings" and duration < .30 and group == name
+                and index.get("strings_short") and note < min(index["strings_short"])):
+            # The low end of the section has a slow swell. Use the same
+            # pitched short bow as the notes above it for quick answers.
+            group = "strings_short"
         root = min(index[group], key=lambda k: (abs(k - note), k))
         if expressive and name in ("grand", "piano"):
             # Alternate a close recorded key on repeated hammer strokes.
@@ -591,7 +598,7 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             counts[strike] = counts.get(strike, 0) + 1
         threshold = {"fmkeys": 108, "solo": 99, "clavi": 99, "stage73": 96, "twang": 88}.get(name, 86)
         file = _stroke(group, root, not felt and velocity >= threshold, counts, index)
-        if i < first:
+        if i < first or i in skip:
             continue
         shift = int(np.clip(note - root, -48, 48))
         if align:
@@ -600,7 +607,7 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
         if align:
             key = (file, shift)
             if key not in preparation:
-                preparation[key] = recorded_tone.prepare(wave, sr, name)
+                preparation[key] = recorded_tone.prepare(wave, sr, name, group=group, align_attack=align == 2)
             trim, gain, support = preparation[key]
             wave = wave[trim:]
         gate = max(1, int(duration * sr))
@@ -625,7 +632,10 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             phrase = voices.inflect(wave, length, sr, events, i)
         phrase = phrase * (min(127., velocity) / 115.) ** 1.28
         if align:
-            recorded_tone.shape(phrase, sr, trim, gain, support)
+            # One glass zone starts on a ringing cycle, right at the
+            # beginning of the file. Fade that onset in even without trim.
+            fade_in = trim or (align == 2 and name == "glass")
+            recorded_tone.shape(phrase, sr, fade_in, gain, support)
         if felt:
             phrase = _felt(phrase, sr, note, velocity)
         elif bowed or resonant:

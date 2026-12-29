@@ -89,42 +89,88 @@ def passages(plan):
     choices = {}
     offset = 0
     best = -1
-    verses = 0
-    first_hook = last_hook = None
-    for name, bars, level, parts in engine.sections(plan):
-        if name == "Verse":
-            verses += 1
+    verses = hooks = lifts = 0
+    sections = engine.sections(plan)
+    hook_count = sum(name == "Hook" for name, *_ in sections)
+    rests = engine.arrangement.kit_rests(plan, sections)
+    for name, bars, level, parts in sections:
+        # A short pickup or a silent section still takes its own visit number.
+        verses += name == "Verse"
+        hooks += name == "Hook"
+        lifts += name == "Pre-Hook"
         if bars >= 4 and parts:
             section = (name, 4, level, parts)
             if name == "Hook":
-                last_hook = offset, section
-                if first_hook is None:
-                    first_hook = last_hook
+                # The editor still targets the fullest hook. A breakdown or
+                # teaser can also be compared by its position in the song.
+                if hook_count > 1:
+                    label = "Opening hook" if hooks == 1 else "Final hook" if hooks == hook_count else f"Hook {hooks}"
+                    choices[label] = offset, section
+                    if bars >= 8:
+                        choices[label+" ending"] = offset+16*(bars-4), section
                 rank = 4*("melody" in parts) + 2*("counter" in parts) + (bars >= 8)
+                design = plan.get("design") or {}
+                if (design.get("section_parts") or design.get("section_lengths")) and not plan.get("custom_sections"):
+                    # Keep the editor and auditions on a full-length hook.
+                    # Prefer the complete band over a requested breakdown.
+                    # A counted four-bar chorus can be the only full band
+                    # performance. Don't open a long, drumless breakdown in
+                    # its place. An uncounted teaser still defers to eight bars.
+                    if design.get("section_lengths"):
+                        rank += 8*(bars >= 8) + 16*len(parts) + 8*("drums" in parts)
+                    else:
+                        rank += 64*(bars >= 8) + 8*len(parts)
+                    if rests and "drums" in parts:
+                        # Prefer an unrestricted hook for the shared drum grid.
+                        muted = rests[offset//16]
+                        rank -= 4*("kick" in muted) + min(3, len(muted))
                 if rank > best:
                     best = rank
                     choices["Hook"] = offset, section
                     choices.pop("Hook ending", None)
                     if bars >= 8:
                         choices["Hook ending"] = offset+16*(bars-4), section
-            elif name in ("Verse", "Loop", "Loop A", "Loop B", "Bridge"):
-                choices.setdefault(name, (offset, section))
-                if (name == "Verse" and verses == 2 and plan.get("direction") == "switch"
-                        and "drums" in parts and "drums" not in plan.get("edited_parts", ())):
-                    choices["Beat switch"] = offset, section
+            elif name in ("Intro", "Loop", "Loop A", "Loop B", "Bridge", "Pre-Hook", "Outro"):
+                label = f"Pre-Hook {lifts}" if name == "Pre-Hook" and lifts > 1 else name
+                choices.setdefault(label, (offset, section))
+                if name in ("Intro", "Bridge", "Pre-Hook", "Outro") and bars >= 8:
+                    choices.setdefault(label+" ending", (offset+16*(bars-4), section))
+            elif name == "Verse" and verses <= 3:
+                label = "Verse" if verses == 1 else f"Verse {verses}"
+                switched = (verses == 2 and plan.get("direction") == "switch"
+                            and "drums" in parts and "drums" not in plan.get("edited_parts", ()))
+                choices["Beat switch" if switched else label] = offset, section
+                # Compare the reply as well as the opening line. Eight-bar
+                # verses already end on that reply, so offer it only once.
+                middle = bars >= 12 or switched and bars >= 8 and engine.beat_switch.span(plan)
+                if middle:
+                    choices[label+" · bars 5–8"] = offset+64, section
+                if bars >= 12 or bars == 8 and not middle:
+                    choices[label+" ending"] = offset+16*(bars-4), section
         offset += 16*bars
-    if last_hook and last_hook != choices["Hook"]:
-        choices["Final hook"] = last_hook
-    if first_hook and first_hook != choices["Hook"]:
-        choices["Opening hook"] = first_hook
     return choices
 
 
 def shared(plans):
     choices = [passages(p) for p in plans]
-    return [k for k in ("Hook", "Hook ending", "Verse", "Beat switch", "Bridge", "Opening hook", "Final hook",
-                       "Loop", "Loop B", "Loop A")
-            if choices and all(k in options for options in choices)]
+    result = []
+    heard = set()
+    for label in ("Hook", "Hook ending", "Verse", "Verse · bars 5–8", "Verse ending",
+                  "Beat switch", "Verse 2", "Verse 2 · bars 5–8", "Verse 2 ending",
+                  "Verse 3", "Verse 3 · bars 5–8", "Verse 3 ending", "Bridge", "Bridge ending",
+                  "Intro", "Intro ending", "Opening hook", "Opening hook ending",
+                  "Pre-Hook", "Pre-Hook ending", "Pre-Hook 2", "Pre-Hook 2 ending",
+                  "Pre-Hook 3", "Pre-Hook 3 ending", "Hook 2", "Hook 2 ending",
+                  "Hook 3", "Hook 3 ending", "Final hook", "Final hook ending",
+                  "Outro", "Outro ending", "Loop", "Loop B", "Loop A"):
+        if choices and all(label in options for options in choices):
+            # A final hook can be the main hook in one take but a different
+            # passage in another. Only remove a duplicate across the whole set.
+            starts = tuple(options[label][0] for options in choices)
+            if starts not in heard:
+                result.append(label)
+                heard.add(starts)
+    return result
 
 
 def chart(plan, passage):
@@ -143,6 +189,16 @@ def excerpt_plan(plan, region):
             leads_to_hook = (start+section[1]*16 == end and i+1 < len(sections)
                              and sections[i+1][0] == "Hook")
             clock = dict(start=start, local=(start-cursor)//16, section=i, next_hook=leads_to_hook)
+            if leads_to_hook:
+                clock["drop_steps"] = engine.studio_depth.breaks(plan, sections)[i]
+            if (section[0] in ("Intro", "Bridge", "Outro")
+                    and (plan.get("design") or {}).get("smooth_sweeps") == 1
+                    and plan.get("length") not in ("loop", "loop8")):
+                clock.update(sweep_bars=bars, after=sections[i+1][0] if i+1 < len(sections) else None)
+            # A four-bar bridge excerpt has no hook of its own to establish
+            # the handover. Carry that decision from the full arrangement.
+            if section[0] == "Bridge" and engine.production_mix.bridge_lead(plan):
+                clock["bridge_lead"] = True
             return dict(plan, length="loop", custom_sections=[section], _audition=clock)
         cursor = end
     raise ValueError("Choose a passage inside one section.")
@@ -151,9 +207,9 @@ def excerpt_plan(plan, region):
 def render(plans, passage, sr, *, samples=None, mutes=None, progress=None, cancel=None):
     """Play the same four bars from each take, without changing the saved faders.
 
-    Use the full performance's sample choices and section timing. The room
-    starts fresh and the loop omits song transitions. A reference kit uses
-    its import rate.
+    Use the full performance's sample choices, section timing and filter
+    movement. The room starts fresh and the loop omits neighboring sections'
+    risers. A reference kit uses its import rate.
     """
     if len(plans) < 2 or len({p["bpm"] for p in plans}) != 1 or passage not in shared(plans):
         raise ValueError("Choose takes with the same tempo and a shared four-bar section.")

@@ -41,6 +41,33 @@ def test_melodic_rap_establishes_a_full_groove_and_honors_explicit_genres(words)
     assert E.make_plan("classic boom bap with melodic rap", seed=4316)["style"] == "boombap"
 
 
+@pytest.mark.parametrize("words", (
+    "dark and spacious rap beat", "ambient hip hop", "dark, slow rap instrumental",
+    "wavy rap beat", "spacious trap", "a modern hip-hop instrumental",
+))
+def test_description_of_the_rap_groove_stays_with_the_genre(words):
+    p = E.make_plan(words, seed=731)
+    assert p["style"] == "melodic_trap" and p["length"] == "auto_song"
+    assert flow.mode(p) == "float" and 120 <= p["bpm"] <= 136 and p["sounds"]["bass"] == "synth:808"
+    custom = E.make_plan(words+", 94 bpm, no 808, 4 bar loop", seed=731, flow="swing")
+    assert custom["bpm"] == 94 and custom["length"] == "loop" and flow.mode(custom) == "swing"
+    assert custom["sounds"]["bass"] != "synth:808"
+
+
+def test_a_named_genre_wins_over_a_rap_description_and_instrumental_can_come_first():
+    for name, style in (("UK drill", "drill"), ("boom bap", "boombap"), ("R&B", "rnb"),
+                        ("country", "country"), ("West Coast", "westcoast")):
+        assert E.parse_idea(name+" with a dark rap verse")["style"] == style
+        assert E.parse_idea(name+" with atmospheric rap")["style"] == style
+    for genre in ("trap", "rap", "hip-hop", "boom bap", "melodic trap", "808"):
+        for prefix in ("instrumental ", "a beat for "):
+            p = E.make_plan(prefix+genre, seed=742)
+            assert p["length"] == "auto_song" and E.songcraft.active(p)
+            assert E.suggested_length(prefix+genre+" 8-bar loop") == "loop8"
+    assert E.suggested_length("trap with piano") == "loop"
+    assert E.suggested_length("soulful R&B with hats behind the beat") == "loop"
+
+
 def test_alternative_atmospheric_references_and_explicit_rnb_tempo_and_feel():
     words = "a beat Drake or Travis Scott would use"
     plans = [E.make_plan(words, seed=i) for i in range(16)]
@@ -53,9 +80,25 @@ def test_alternative_atmospheric_references_and_explicit_rnb_tempo_and_feel():
         q = E.make_plan(words+", R&B instrumental at 83 bpm", seed=i)
         assert q["style"] == "rnb" and q["direction"] == "night" and q["bpm"] == 83
         assert E.make_plan(words+", beat switch", seed=i)["direction"] == "switch"
+        for genre in ("rap", "hip-hop"):
+            q = E.make_plan(words+", "+genre+" instrumental", seed=i)
+            assert q["style"] == "melodic_trap" and q["direction"] == p["direction"]
+            assert q["bpm"] >= 120 and flow.mode(q) in ("float", "late")
+        rnb = E.make_plan("Travis Scott type R&B song", seed=i)
+        assert rnb["direction"] == "night" and rnb["style"] == "rnb"
+        assert rnb["design"]["night_pocket"] == 1 and rnb["design"]["structure"]
     assert E.suggested_length("smooth R&B instrumental") == "auto_song"
     assert E.suggested_length("smooth R&B instrumental, 8-bar loop") == "loop8"
     assert E.suggested_length("soulful R&B") == "loop"
+
+
+@pytest.mark.parametrize("seed", (3, 8))
+def test_mixed_reference_shortlist_keeps_one_time_and_key_per_session(seed):
+    takes = producer.shortlist(idea="Drake or Travis Scott type rap beat", seed=seed)
+    shared = {tuple(p[k] for k in ("style", "direction", "bpm", "root", "scale")) for p in takes}
+    assert len(shared) == 1 and len(takes) == 3
+    assert takes[0]["style"] == "melodic_trap" and takes[0]["bpm"] >= 120
+    assert all(E.songcraft.active(p) and flow.mode(p) for p in takes)
 
 
 @pytest.mark.parametrize("idea,style,direction,voice,glide", [

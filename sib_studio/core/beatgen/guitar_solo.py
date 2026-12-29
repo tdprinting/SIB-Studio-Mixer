@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import random
 
-from . import drums, theory
+from . import drums, phrases, theory
 
 
 def enabled(plan):
@@ -143,4 +143,7 @@ def write(plan, bar, target, hook, previous, player):
         elif position == 2:
             velocity += 3
         result.append((t, d, key, velocity+rng.randint(-4, 4)))
+    if (style == "picked" and plan["design"].get("country_harmony") == 1
+            and "chords" not in plan.get("edited_parts", ())):
+        result = phrases.resolve_neighbor(result, target, sw, plan["bpm"], guitar=True)
     return result

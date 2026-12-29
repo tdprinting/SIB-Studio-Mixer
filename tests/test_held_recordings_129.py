@@ -54,3 +54,23 @@ def test_long_country_bow_or_breath_still_stops_on_the_next_attack(name):
     y = session.play(name,notes,sr,sr*6,expressive=True,natural=True,align=True)
     assert np.std(y[4*sr:round(4.4*sr)]) > .008
     assert not y[5*sr:].any()
+
+
+@pytest.mark.parametrize("name,midi", [("solo", 76), ("harmonica", 60)])
+@pytest.mark.parametrize("sr", [12000, 44100])
+def test_country_release_can_run_past_the_end_of_the_recording(name, midi, sr):
+    file = session._stroke(name, midi, False, {}, session._players())
+    wave = session._wave(file, recorded_tone.shift(file, 0), sr)
+    trim = recorded_tone.prepare(wave, sr, name)[0]
+    length = len(wave)-trim
+    # The sample lasts 90 ms past note-off, short of a full bow or draw
+    # release but long enough that we shouldn't loop the recorded tail.
+    touch = guitar.Touch(-1, "bow" if name == "solo" else "draw", -.22, .06, .055, 4.8, expressive=True)
+    onset = sr//4
+    notes = [(onset/sr, midi, 70, length/sr-.09, touch)]
+    def play(frames):
+        return session.play(name, notes, sr, frames, expressive=True, natural=True, align=True)
+    y = play(onset+length+sr)
+    assert np.isfinite(y).all() and np.std(y[onset:onset+sr]) > .01
+    assert not y[:onset].any() and not y[onset+length-1:].any()
+    np.testing.assert_array_equal(y[:onset+length], play(onset+length))

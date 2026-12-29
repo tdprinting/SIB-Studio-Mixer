@@ -13,14 +13,50 @@ FEELS = {"laid back": (12., 1.04, .91), "flowing": (3., 1.10, .96),
          "driving": (-5., .90, .86)}
 _STREAM = {"chords": 91, "melody": 152, "counter": 209, "bass": 288}
 _RINGING = ("live:harp", "live:dantranh", "live:kalimba", "live:vibes")
+_MALLETS = ("live:vibes", "live:harp", "live:marimba", "live:balafon", "live:pizz", "live:kalimba", "live:dantranh")
 _KEYS = ("live:grand", "live:felt", "live:piano", "live:fmkeys", "live:clavi", "live:organ", "live:stage73")
+
+
+def needs_next_pitch(plan, part):
+    """These players damp a repeated pitch even with a whole phrase of rest."""
+    sound = plan["sounds"][part]
+    return plan.get("humanize", .2) > 0 and (
+        sound in _MALLETS or part == "bass" and sound.startswith("live:"))
+
+
+def expression(plan, part, seed):
+    """Keep a player's touch local when a phrase gains or loses attacks.
+
+    Fingers and breaths still connect across bar lines. The timing, dynamics
+    and vibrato draws of a later phrase don't depend on how many notes the
+    player took in a previous section. Older takes use one continuous stream.
+    """
+    rng = random.Random(seed)
+    marker = "comp_phrasing" if part == "chords" else "bar_expression"
+    if (part not in ("melody", "counter", "chords") or (plan.get("design") or {}).get(marker) != 1
+            or part in plan.get("edited_parts", ()) or plan.get("density") == "original"):
+        return lambda _: rng
+    last = 0
+
+    def at(step):
+        nonlocal last
+        bar = int(step//16)
+        if bar != last:
+            rng.seed(seed ^ (bar*0x9E3779B1))
+            last = bar
+        return rng
+
+    return at
 
 
 def section(plan, part):
     """In a chord slot, each note needs its own player even on a wind patch."""
     from . import session, studio_depth
     sound = plan["sounds"].get(part, "")
-    return (part == "chords" and sound.startswith("live:") and sound[5:] in session.SOLOISTS
+    # The French horn bank already accepts a section. Give each horn its
+    # own gate as well, without changing its eligibility for chord duty.
+    horns = sound == "live:horn" and (plan.get("design") or {}).get("harmony_performance") == 1
+    return (part == "chords" and sound.startswith("live:") and (horns or sound[5:] in session.SOLOISTS)
             and part not in plan.get("edited_parts", ()) and studio_depth.active(plan))
 
 
@@ -69,9 +105,41 @@ def _divide(plan, score):
     return main, guest
 
 
+def chord_players(plan, score):
+    """Switch patches under one pair of hands, preserving rolls, ties and timing.
+
+    A bow or the top of a rolled chord can sound before the bar line. Assign
+    the whole grip by its written bar. Return the full first take and the
+    index range to skip so its alternate samples resume in the same order.
+    """
+    from . import beat_switch
+    played, swing, expressive = _single(plan, "chords", score)
+    main = (plan, score, played, swing, expressive)
+    window = beat_switch.key_window(plan)
+    if not window:
+        return main, None, ()
+    sid, start, stop = window
+    written = [n for n in score if start <= n[0] < stop]
+    if not written:
+        return main, None, ()
+    first = sum(n[0] < start for n in score)
+    last = first+len(written)
+    player = dict(plan, sounds=dict(plan["sounds"], chords=sid))
+    touched = sid.startswith("live:") and plan.get("humanize", .2) > 0
+    other = (player, written, played[first:last], swing, touched)
+    return main, other, range(first, last)
+
+
 def players(plan, part, score):
     """Return each player's plan, written notes, performance, swing and expression."""
     from . import songcraft, studio_depth
+    if part == "chords":
+        main, other, skip = chord_players(plan, score)
+        if other is None:
+            return [main]
+        _, written, heard, swing, expressive = main
+        return [(plan, written[:skip.start]+written[skip.stop:], heard[:skip.start]+heard[skip.stop:],
+                 swing, expressive), other]
     if part != "melody" or not songcraft.active(plan, "trade_leads"):
         return [(plan, score, *_single(plan, part, score))]
     lead, guest = _divide(plan, score)
@@ -97,6 +165,9 @@ def players(plan, part, score):
 
 def perform(plan, part, score):
     """Return notes, remaining swing, and whether to use the expanded articulations."""
+    if part == "chords":
+        # A keyboard patch change never changes the player's clock.
+        return _single(plan, part, score)
     tracks = players(plan, part, score)
     if len(tracks) == 1:
         return tracks[0][2:]
@@ -104,14 +175,28 @@ def perform(plan, part, score):
     return notes, 0., any(row[4] for row in tracks)
 
 
+def held_lead(plan, line, swing):
+    """Project a line ending through the longest available pedal or mallet release."""
+    sound = plan["sounds"]["melody"]
+    if sound not in _RINGING + _KEYS or plan["design"].get("performance") != 2:
+        return ()
+    # Keep the score independent of Feel, even when the player changes to
+    # Flowing. The hand will always release before the next melodic attack.
+    stretch = (1.06*1.25 if sound in _RINGING else 1.12) * FEELS["flowing"][1]
+    ratio = 1 + math.sqrt(plan["humanize"])*(stretch-1)
+    starts = [apply_swing(n[0], swing) for n in line] + [16.]
+    return [(starts[i], min(starts[i+1], starts[i]+d*ratio), m) for i, (_,d,m,_) in enumerate(line)]
+
+
 def ringing_line(plan, part, score):
     """Account for a mallet, finger or sustain pedal when spacing other parts."""
     from . import guitar
     sound = plan["sounds"].get(part)
+    design = plan.get("design") or {}
     sustained = ((sound in ("live:strings", "live:cello", "live:solo") or guitar.active(plan, part))
-                 and plan["design"].get("harmony_performance") == 1)
+                 and design.get("harmony_performance") == 1)
     if (not score or (not sustained and sound not in _RINGING + _KEYS) or not plan.get("humanize", .2)
-            or plan["design"].get("performance") != 2 or part in plan.get("edited_parts", ())):
+            or design.get("performance") != 2 or part in plan.get("edited_parts", ())):
         return score
     # The player lifts the damper on a phrase ending, sometimes extending
     # across the next chord attack. Project just that extension back onto
@@ -119,7 +204,13 @@ def ringing_line(plan, part, score):
     # Project the original player's sustain. A later Feel change is an
     # interpretation of this written score, and must not rewrite its gates.
     player = dict(plan, player_feel=None) if plan.get("player_feel") else plan
-    played, swing, _ = _single(player, part, score)
+    # The next chord change can cap a sustained bow at the bar line.
+    # Project the full bow here: otherwise the cap hides how far the
+    # player would stretch a shorter gate underneath a late pickup.
+    if part == "chords" and sustained and sound in ("live:strings", "live:cello", "live:solo"):
+        played, swing, _ = _interpret(player, part, score)
+    else:
+        played, swing, _ = _single(player, part, score)
     sw = swing_for(plan)
     out = []
     # The pianist can reverse the order of a broken grip. Match the
@@ -142,13 +233,34 @@ def _releases(plan, part, score, notes, swing, *, form=None):
     """
     from .engine import sections
     from . import studio_depth
-    limits = studio_depth.windows(plan, sections(plan) if form is None else form, part)
+    form = sections(plan) if form is None else form
+    limits = studio_depth.windows(plan, form, part)
     # Timing is allowed to cross a bar line. A bowed chord can start more
     # than a quarter step early. Match by attack order, as in region playback.
     bars = sorted(int(row[0]//16) for row in score)
     result = list(notes)
     following = {}
     ms = plan["bpm"]/15000.
+    breaths = set()
+    if part == "melody" and plan.get("vocal_hook"):
+        from . import pre_hook
+        solos = getattr(score, "solos", ())
+        for bar in pre_hook.handovers(plan, form):
+            if bar not in solos and bar+1 not in solos:
+                # A bowed fill may run past its written release and into
+                # the next syllable. Leave the attacks and pitches in place.
+                floor, stop = limits[bar]
+                limits[bar] = floor, min(stop, (bar+1)*16-6*ms)
+                breaths.add(bar)
+    if part == "counter" and (plan.get("design") or {}).get("reply_register") == 1:
+        # Leave the same six milliseconds for the handover whether the
+        # bridge starts on beat one or answers a couple of steps later.
+        pos = 0
+        for role, size, _, parts in form:
+            if pos and role == "Bridge" and "counter" in parts:
+                floor, stop = limits[pos-1]
+                limits[pos-1] = floor, min(stop, pos*16-6*ms)
+            pos += size
     # A flowing gate can add several sixteenths to a held chord. Release
     # moving voices at the change, while a common tone can keep ringing.
     changes = {}
@@ -178,6 +290,10 @@ def _releases(plan, part, score, notes, swing, *, form=None):
             # On extremely swung sixteenths shorten the rest before
             # shortening an already brief passing tone.
             gap = max(ms, min(6*ms, following[voice]-onset-50*ms))
+            if bar in breaths and bars[i+1] != bar and abs(key-result[i+1][2]) > 7:
+                # Leave a larger breath when the next answer changes
+                # register. A short pickup still needs time to sound.
+                gap = max(gap, min(185*ms, following[voice]-onset-85*ms))
             stop = min(stop, following[voice]-gap)
         if 0 < stop-onset < d:
             d = stop-onset
@@ -210,7 +326,7 @@ def _interpret(plan, part, score):
         return guitarist.perform(plan,part,score,FEELS[feel],strength)
     ms = plan["bpm"] / 15000.
     delay, gate, offbeat = FEELS[feel]
-    rng = random.Random(plan.get("arrangement_seed", plan["seed"]) ^ _STREAM[part])
+    touch_at = expression(plan, part, plan.get("arrangement_seed", plan["seed"]) ^ _STREAM[part])
     name = name[5:]
     natural = (plan.get("design") or {}).get("performance") == 2
     guitar = name in ("clean", "guitar", "stickgtr", "nylon", "jazzgtr", "steelgtr", "banjo", "twang")
@@ -225,6 +341,7 @@ def _interpret(plan, part, score):
     take = []
     for i, group in enumerate(groups):
         first = group[0][0]
+        rng = touch_at(first)
         beat = round(first)
         phase = (first % 32.) / 32.
         # Two-bar phrase: grow into the answer, then relax at the cadence.
@@ -281,7 +398,7 @@ def _interpret(plan, part, score):
             elif name in ("strings", "cello", "solo"):
                 offset += strength * rng.uniform(-7, 7)
                 hold *= 1.06
-            elif name in ("vibes", "harp", "marimba", "balafon", "pizz", "kalimba", "dantranh"):
+            elif plan["sounds"][part] in _MALLETS:
                 touch *= .92 if repeated else 1.04
                 offset += strength * rng.uniform(-5, 6)
             if natural and not bass and (piano or bowed or plucked):
@@ -305,6 +422,12 @@ def _interpret(plan, part, score):
                     offset -= min(22., 5.+duration*1.6)*strength
             t = max(0., timing + offset * ms)
             length = duration * (1. + strength * (hold - 1.))
+            if (plucked and part != "chords" and length < 50*ms
+                    and (plan.get("design") or {}).get("harmony_performance") == 1):
+                # Keep the body of a mallet strike when a fast, repeated
+                # note is shortened by both the writer and the player.
+                # The following restrike and arranged rests still take priority.
+                length = min(50*ms, max(length, duration*1.12))
             if bass and plan.get("rhythm"):
                 length = min(length, duration)
             if guitar and len(group) > 1:

@@ -308,6 +308,47 @@ def develop(notes, chords, bars, root, scale, style, seed, kicks):
     return out
 
 
+def resolve_neighbor(line, chord, swing, bpm, *, guitar=False, root=None):
+    """Play a short upper neighbor, then hold its resolution to the original release.
+
+    A picked solo can hammer on and pull off on the same string. A keyboard
+    or lead can also descend into the landing. Keep the first two attacks
+    of the call intact and choose the next subdivision on the swung clock.
+    """
+    # When the bass explicitly anchors the destination, even a two-note
+    # pickup has a clear resolution. The general case needs a whole turn.
+    first = 1 if root is None or guitar else 0
+    if len(line) < first+2:
+        return line
+    result = list(line)
+    for i in range(first, len(result)-1):
+        t, d, m, v = result[i]
+        u, w, n, level = result[i+1]
+        if (n != m-1 or n % 12 not in chord or m % 12 in chord or root is not None and n % 12 != root
+                or guitar and result[i-1][2] != n or u-t-d > .6):
+            continue
+        start = apply_swing(t, swing)
+        landing = apply_swing(u, swing)
+        # A legato player's finger holds right up to the next attack, even
+        # when the written gate leaves a little air between the two notes.
+        if (landing-start)*15/bpm < .235:
+            continue
+        # A swung sixteenth on a slow ballad can itself last 300 ms.
+        # Allow a dotted thirty-second or a grace note in that pocket.
+        for step in (2, 1, .75, .5):
+            dest = t+step
+            arrival = apply_swing(dest, swing)
+            if dest >= u or not .075 <= (arrival-start)*15/bpm <= .20:
+                continue
+            gate = min(dest, arrival)-start-.08
+            if gate < max(.4, .055*bpm/15):
+                continue
+            result[i] = (t, round(gate, 4), m, v)
+            result[i+1] = (dest, round(w+landing-arrival, 4), n, level)
+            break
+    return result
+
+
 def swing_releases(notes, swing):
     """A delayed pickup still has to release before the next straight attack."""
     if not swing:

@@ -191,7 +191,8 @@ def test_older_open_hooks_keep_the_first_half_and_late_reply():
 def test_tracking_mix_before_mastering_is_a_single_headroom_trim_on_the_performance(length, monkeypatch):
     sr = 12000
     p = E.make_plan("psychedelic trap beat for my vocals", seed=519, bpm=146.3, length=length,
-                    part_gains={"melody":.77, "fx":1.14}, environment="rain")
+                    part_gains={"melody":.77, "fx":1.14}, environment="rain",
+                    transitions={"hook_drop_beats":.5})
     if length == "auto_song":
         p["custom_sections"] = [["Verse", 2, .7, E.PARTS], ["Hook", 4, 1., E.PARTS]]
     p["mixer"] = {"muted":["counter"], "solo":[]}

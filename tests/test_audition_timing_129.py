@@ -77,6 +77,30 @@ def test_singer_reuses_the_earlier_vowel_for_a_chop_even_if_the_lead_is_muted():
         np.testing.assert_allclose(clip[:n], full[n:2*n], atol=2.e-6)
 
 
+@pytest.mark.parametrize("text,seed,label,parts", [
+    ("Travis Scott hard trap beat switch", 4733, "Final hook ending", ("melody",)),
+    ("space trap beat switch with a guitar solo and a flute", 4735, "Hook ending", ("chords",)),
+    ("atmospheric rap with vocal chops and an 8-bar pre-hook", 5550, "Pre-Hook ending", ("melody","counter")),
+    ("hard trap beat switch with sung answers and a 4-bar pre-hook", 5553, "Pre-Hook", ("melody","counter")),
+])
+def test_auditions_keep_the_closing_figure_and_the_vocal_responses(text, seed, label, parts):
+    p = E.make_plan(text, seed=seed, length="auto_song", flow="auto", humanize=.74, swing=.37)
+    region = compare.passages(p)[label]
+    start = region[0]
+    sr = 12000
+    whole, score = E.render_raw(p, sr, parts=parts)
+    clip, excerpt = E.render_raw(p, sr, parts=parts, region=region)
+    assert not E.score_changes(excerpt, E.arrangement.excerpt(score, [(start,64)]))
+    # Exclude only the previous region's release and the incoming hook attack.
+    offset = round(start*15/p["bpm"]*sr)
+    end = round(64*15/p["bpm"]*sr)-sr//8
+    for part in parts:
+        heard = clip[part][sr:end]
+        reference = whole[part][offset+sr:offset+end]
+        assert np.std(heard) > 1.e-4
+        np.testing.assert_allclose(heard, reference, atol=2.e-5, rtol=0)
+
+
 @pytest.mark.parametrize("mode", ["gate", "tape", "tremolo", "rotate", *motion.CHORD_WINDOWS])
 def test_odd_bar_excerpt_follows_the_song_and_section_phase(mode):
     p = E.make_plan("full hazy trap instrumental with chopped drift pad", bpm=120, seed=4318)

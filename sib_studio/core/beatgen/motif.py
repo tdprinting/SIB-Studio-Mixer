@@ -4,20 +4,20 @@ from __future__ import annotations
 from . import beat_switch, drums, singing, songcraft
 
 
-def _cell(score, first, sung, size=2):
+def _cell(score, first, sung, size=2, *, min_gate=1.25, min_distance=1.8):
     """Find the first pitched gesture. Skip grace notes and harmony doubles."""
     player = score["counter" if sung else "melody"]
     roles = getattr(player, "roles", {})
     start = 16*first
     call = None
     for t, d, m, v in player:
-        if t < start or d < 1.25 or roles.get((t, m), "lead") != "lead":
+        if t < start or d < min_gate or roles.get((t, m), "lead") != "lead":
             continue
         if t >= start+16*min(size, 2):
             break
         if call is None:
             call = (t-start, m, v)
-        elif t-start-call[0] >= 1.8 and m != call[1]:
+        elif t-start-call[0] >= min_distance and m != call[1]:
             # A long held note can be quoted with a shorter breath. Keep
             # the player on the original subdivision, including late entries.
             gap = round(t-start-call[0])
@@ -161,7 +161,7 @@ def verse(plan, bar, chord, line):
             held = max(1.7 if profile == "push" else 2.35, min(4.6, held))
         velocity += 3 if j+1 == len(steps) else -3
         out.append((t, round(held, 4), pitches[j], min(127, max(1, velocity))))
-    return songcraft._release(out, bar.cut, drums.swing_for(plan))
+    return songcraft._release(out, bar.cut, drums.swing_for(plan), plan["bpm"])
 
 
 def arrange(plan, score, chart):
@@ -256,5 +256,5 @@ def arrange(plan, score, chart):
         a, b = pitches
         hold = gap-.18 if country or steel else min(gap-.24, 4.4)
         notes = [(start, hold, a, round(v*gain)), (start+gap, end-start-gap, b, round(w*gain))]
-        melody[i] = songcraft._release(notes, end, swing)
+        melody[i] = songcraft._release(notes, end, swing, plan["bpm"])
     line[:] = [(i*16+t,d,m,v) for i,group in enumerate(melody) for t,d,m,v in group]

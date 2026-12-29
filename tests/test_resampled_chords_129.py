@@ -114,3 +114,37 @@ def test_half_speed_rejects_sub_bass_and_upsampling_images():
     low, high = (abs(np.fft.rfft(copy(hz))) for hz in (80, 1040))
     assert low[20] < high[260]*.04
     assert high[sr//4-260] < high[260]*.001
+
+
+@pytest.mark.parametrize("sound", ["synth:halo", "live:nylon", "live:grand", "synth:drift"])
+@pytest.mark.parametrize("mode", resampled_chords.MODES)
+def test_a_late_swell_uses_the_same_release_as_the_full_chord_recording(sound, mode):
+    from sib_studio.core.beatgen import compare
+    rate = 12000
+    form = [["Verse", 3, .7, E.PARTS], ["Hook", 8, 1., E.PARTS],
+            ["Bridge", 4, .55, ["bass", "drums"]]]
+    p = E.make_plan("after hours instrumental", seed=4319, bpm=77., length="auto_song",
+                    sounds={"chords":sound}, custom_sections=form, swing=.13,
+                    transitions={"hook_drop_beats":0.})
+    p = motion.change(p,mode)
+    p["effect"].update(phase=7,depth=1.)
+    whole, events = E.render_raw(p, rate, parts=["chords"])
+    x = whole["chords"]
+    full = motion.process(x, rate, p, "chords", score=events)-x
+    step = 15./p["bpm"]
+    for role in ("Hook", "Hook ending", "Bridge"):
+        region = compare.passages(p)[role]
+        clip, ev = E.render_raw(p,rate,parts=["chords"],region=region)
+        y = clip["chords"]
+        assert y.shape == (int((64*step+2.5)*rate),2)
+        if role == "Bridge":
+            assert not ev["chords"] and not y.any()
+            continue
+        assert min(t for t,*_ in ev["chords"]) >= 0
+        view = compare.excerpt_plan(p,region)
+        copy = motion.process(y, rate, view, "chords", score=ev)-y
+        start = round(region[0]*step*rate)
+        n = round(16*step*rate)
+        assert np.std(copy[:n]) > .0005
+        np.testing.assert_allclose(y[:n],x[start:start+n],atol=2.e-6)
+        np.testing.assert_allclose(copy[:n], full[start:start+n], atol=2.e-6)

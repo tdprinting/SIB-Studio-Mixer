@@ -8,6 +8,19 @@ import re
 from . import phrases, theory as T
 
 
+CHANGES = {"country_turn": "Country · Band turnarounds", "country_classic": "Country · Classic changes"}
+
+
+def changes_request(text):
+    """Distinguish a writing choice from a request for a particular chord."""
+    words = " ".join((text or "").lower().replace("-", " ").split())
+    if re.search(r"\b(?:(?:classic|traditional) (?:country )?(?:chord )?changes|"
+                 r"(?:no|without|skip|avoid) (?:country |band )?turnarounds?)\b", words):
+        return "country_classic"
+    if re.search(r"\b(?:country |band |eight bar |four bar )turnarounds?\b", words):
+        return "country_turn"
+
+
 def shuffle_request(text):
     """Swing the eighths of a two-step when the writer names that feel."""
     text = (text or "").lower().replace("-", " ")
@@ -113,10 +126,168 @@ def harmony(plan, bar):
     return None
 
 
-def chorus(prog, scale, seed, idea="", *, radio=False):
+def _long_hold(phrase):
+    """Count across the downbeat too: the last bar may ring into the pickup."""
+    cycle = phrase + phrase[:2]
+    return any(a == b == c for a, b, c in zip(cycle, cycle[1:], cycle[2:]))
+
+
+MODAL_GRIPS = {
+    "phrygian": (1, 3, (5, 6)),
+    "dorian": (3, 6, (1, 4)),
+    "harmonic minor": (4, 3, (5,)),
+}
+
+
+def modal_changes(scale, seed, band, bars):
+    """Let the alternating bass keep a perfect fifth in a modal country song."""
+    # An open drone and two changes define the mode on a train beat.
+    # The slower band can answer with two additional grips.
+    color, away, extra = MODAL_GRIPS[scale]
+    other = (away,) if band == "train" else (away, *extra)
+    rng = random.Random(seed ^ 0xEA51)
+    if band == "trap":
+        # Give the sub two whole bars to answer the acoustic pickup.
+        start = rng.choice((0, color, away))
+        move = color if start != color else 0
+        third = rng.choice([x for x in (0, color, *other) if x not in (start, move)])
+        call = (start, start, move, move)
+        answer = (start, start, third, move)
+    else:
+        heads = ((0, 0), (0, away), (0, color), (away, 0), (color, 0))
+        if band in ("brushes", "shuffle"):
+            heads += tuple((n, color) for n in other)
+        opening = rng.choice(heads)
+        turns = ((color, 0), (0, color), (away, color), (color, away),
+                 *((n, 0) for n in other), *((0, n) for n in other))
+        call = rng.choice([opening+turn for turn in turns if color in opening+turn
+                           and turn != opening and not _long_hold(opening+turn)])
+        endings = [call[:2]+turn for turn in turns
+                   if turn != call[:2] and turn != call[2:] and not _long_hold(call+call[:2]+turn)]
+        answer = rng.choice(endings)
+    return list(call if bars == 4 else call+answer)
+
+
+def hook_changes(scale, seed, band, bars):
+    """Write a two-bar call, a departure and a related return for the band.
+
+    The numbers are zero-based scale degrees. All four bars can loop; on
+    longer takes the second half recalls the call with a new cadence.
+    """
+    rng = random.Random(seed ^ 0xBC43)
+    minor = scale == "minor"
+    if band == "trap":
+        # Leave the guitar on a pedal long enough for the half-time kick
+        # to answer it. Move the bass first, then turn back to the hook.
+        home = rng.choice((0, 0, 5, 3))
+        away = rng.choice([x for x in (0, 3, 5, 6 if minor else 4) if x != home])
+        back = 6 if minor else 4
+        via = rng.choice([x for x in (0, 2, 3, 5) if x not in (home, away)])
+        call = (home, home)
+        move = rng.choice(((away, away), (away, back if away != back else via), (via, away)))
+        answer = (home, via) if move[0] == move[1] else call
+        close = (via if answer[-1] != via else away, back if home != back else 0)
+    elif minor and band == "train":
+        # A modal roll can stay on the fifth string over i, iv and bVII.
+        call = rng.choice(((0, 0), (0, 3), (0, 6), (3, 0), (6, 0)))
+        move = rng.choice(((6, 0), (3, 6), (3, 0), (0, 6)))
+        answer = (3, 0) if call[0] == 0 else (0, 3)
+        close = (6, 0)
+    elif minor and band == "shuffle":
+        call = rng.choice(((0, 0), (0, 3), (3, 3), (0, 5), (3, 0)))
+        move = rng.choice(((3, 6), (5, 4), (6, 0), (3, 4)))
+        answer = rng.choice(((0, 3), (5, 3), (3, 6)))
+        close = (4, 0) if answer[-1] != 6 else (5, 4)
+    elif minor and band == "brushes":
+        call = rng.choice(((0, 2), (0, 5), (5, 3), (2, 6), (3, 5)))
+        move = rng.choice(((5, 6), (3, 0), (3, 4), (6, 5)))
+        answer = (call[0], 5 if call[0] != 5 else 3)
+        close = rng.choice(((4, 0), (6, 0), (3, 6)))
+    elif minor:
+        call = rng.choice(((0, 0), (0, 3), (5, 2), (0, 2), (5, 6), (3, 0)))
+        move = rng.choice(((5, 6), (3, 4), (6, 5), (6, 0), (2, 6)))
+        answer = (5, 2) if call[0] == 0 else (0, 3)
+        close = rng.choice(((3, 0), (5, 6), (4, 0)))
+    elif band == "shuffle":
+        # Rhythm changes, a quick change to IV, or an answering ii–V.
+        call = rng.choice(((0, 5), (0, 3), (0, 0), (3, 3), (0, 0)))
+        move = rng.choice(((1, 4), (0, 4), (3, 4), (3, 0)))
+        answer = rng.choice(((0, 5), (3, 0), (0, 0)))
+        close = (4, 0) if answer == (3, 0) else (1, 4)
+    elif band == "train":
+        # Keep the roll on I, IV and V. The banjo thumb can stay on
+        # the same open string through the shorter changes.
+        call = rng.choice(((0, 0), (0, 3), (3, 3), (0, 4)))
+        move = rng.choice(((0, 4), (3, 0), (4, 0), (3, 4)))
+        answer = (3, 0) if call[0] == 0 else (0, 0)
+        close = (4, 0)
+    elif band == "brushes":
+        # A common tone over I–iii or vi–IV leaves room for the steel
+        # guitar to sustain. A plagal answer can soften the return home.
+        call = rng.choice(((0, 2), (5, 3), (0, 5), (0, 0), (3, 0), (5, 4)))
+        move = rng.choice(((3, 0), (1, 4), (3, 4), (5, 3)))
+        answer = (call[0], 5 if call[1] != 5 and call[0] != 5 else 3)
+        close = rng.choice(((3, 0), (1, 4), (4, 0)))
+    else:
+        # Keep the first two bars recognizable over a different bass
+        # resolution, with room for the answering electric or fiddle.
+        call = rng.choice(((0, 4), (5, 3), (0, 3), (3, 0), (0, 5)))
+        move = rng.choice(((5, 3), (3, 4), (0, 4), (1, 3), (4, 0)))
+        answer = call if band in ("highway", "radio") else (3, 0)
+        close = rng.choice(((3, 0), (4, 0), (3, 4)))
+    # Check the two ways the same call can be heard: repeated as a short
+    # loop, or answered by the other players in bars five through eight.
+    back = 6 if minor else 4
+    cadences = ((3, back), (0, back), (back, 0), (3, 0))
+    if band == "trap":
+        cadences += ((5, back),)
+    elif band != "train":
+        cadences += ((5, back), (4, 0)) if minor else ((1, 4), (5, 3))
+    first = call + move
+    if call == move or _long_hold(first):
+        first = call + rng.choice([pair for pair in cadences
+                                  if pair != call and not _long_hold(call + pair)])
+    if bars == 4:
+        return list(first)
+    last = answer + close
+    if first == last or _long_hold(first + last) or (band == "trap" and close[0] == close[1]):
+        # Keep the return of the opening pedal in a crossover. Over a
+        # quick roll, moving to IV early gives the banjo a new low note.
+        returns = (answer, call) if band == "trap" else (answer, (3, 0), (0, 3))
+        for pickup in returns:
+            options = [pickup + pair for pair in cadences
+                       if first != pickup + pair and not _long_hold(first + pickup + pair)]
+            if options:
+                last = rng.choice(options)
+                break
+    return list(first + last)
+
+
+def shuffle_colors(progression, original, blocked, *, minor=False):
+    """Give the tonic a sixth and let a seventh lead into the next root."""
+    result = list(original)
+    sevenths = ((0, 3), (3, 6), (4, 0)) if minor else ((1, 4), (4, 0))
+    for i, degree in enumerate(progression):
+        following = progression[(i+1) % len(progression)]
+        if not minor and degree == 0 and (following in (0, 5) or i == len(result)-1) and "6th" not in blocked:
+            result[i] = "6th"
+        elif (degree, following) in sevenths and "7th" not in blocked:
+            result[i] = "7th"
+    return result
+
+
+def chorus(prog, scale, seed, idea="", *, radio=False, band=None, bars=8, turnaround=False):
     """Answer the first four bars with a related progression and a turnaround."""
     if scale not in ("major", "minor"):
-        return prog
+        return modal_changes(scale, seed, band, bars) if band else prog
+    if band:
+        # Keep some familiar four-chord songs in the pool alongside the
+        # band's own turnarounds. A quick train beat stays on I/IV/V.
+        if turnaround or band == "train" or random.Random(seed ^ 0x42A1).random() < (
+                .75 if band in ("trap", "shuffle") else .55):
+            return hook_changes(scale, seed, band, bars)
+        if bars == 4:
+            return prog
     rng = random.Random(seed ^ 0x63E8)
     # A ballad can open away from home and build up to the tonic. Keep
     # the quicker train rhythm close to I/IV/V so the banjo can keep rolling.
@@ -213,6 +384,9 @@ def _verse_cell(plan, bar, mode, sung):
         calls = ((2, 6, 8), (4, 6, 10), (2, 4, 8), (0, 6, 10), (2, 6, 10),
                  (4, 8), (0, 4, 6, 10), (4, 6, 8), (2, 8, 10))
         replies = ((0, 4), (2, 6), (0, 4, 6), (2, 4, 6), (0, 6), (0, 2, 6))
+    elif mode == "trap":
+        calls = ((0, 3, 6), (2, 5, 10), (0, 6, 9), (3, 6, 11), (0, 4, 7, 10), (2, 6, 10))
+        replies = ((0, 6), (3, 6), (0, 3, 9), (2, 6), (0, 5, 10))
     elif mode == "shuffle":
         calls = ((0, 2, 4, 10), (2, 4, 6, 8), (0, 4, 6, 10), (0, 2, 6, 8, 10),
                  (2, 6, 8, 10), (0, 2, 4, 8), (2, 4, 8, 10), (0, 2, 6, 8))
@@ -277,7 +451,7 @@ def verse(plan, bar, chord, previous=None, *, sung=False):
                            False, None, ())
         if roll:
             limit = min(bar.cut, 10 if i % 2 or bar.last else 14)
-            return songcraft._release(roll, limit, drums.swing_for(plan))
+            return songcraft._release(roll, limit, drums.swing_for(plan), plan["bpm"])
     if slow:
         cells = ((2, 6, 8), (0, 4), (2, 6, 8), (0, 3, 5))
         duration = 5.6
@@ -304,6 +478,10 @@ def verse(plan, bar, chord, previous=None, *, sung=False):
         if sung and i == 0 and not bar.i:
             times = (4, 6, 8)
     end = min(bar.cut, 10 if i % 2 or bar.last else 14)
+    if mode == "trap" and not sung and times and times[-1] == end-1:
+        # A swung pickup into the rest still needs time for the pick and
+        # the note. Borrow a fraction of the rest, never the chorus stop.
+        end = min(bar.cut, max(end, drums.apply_swing(end-1, drums.swing_for(plan)) + .07*plan["bpm"]/15))
     times = [t for t in times if t < end-.8]
     if not times:
         return []
@@ -339,7 +517,7 @@ def verse(plan, bar, chord, previous=None, *, sung=False):
         notes.append((t, round(hold, 4), key, vel))
     if sung:
         return notes
-    return songcraft._release(notes, end, drums.swing_for(plan))
+    return songcraft._release(notes, end, drums.swing_for(plan), plan["bpm"])
 
 
 def refrain(plan, bar, notes):
@@ -373,7 +551,13 @@ def refrain(plan, bar, notes):
 def _theme_rhythm(mode, seed):
     """Place the pick against the drum part and leave a space for a second player."""
     pick = random.Random(seed ^ 0xC01B).choice
-    if mode == "shuffle":
+    if mode == "trap":
+        # The fiddle can anticipate the clap or enter in its wake. Give the
+        # following bar a shorter answer, leaving the bass pickup exposed.
+        head = pick(((0, 3, 6), (0, 6), (2, 5, 7), (0, 4, 7), (3, 6), (2, 6)))
+        call = head + pick(((10, 13), (11,), (10,), (9, 12), (11, 14)))
+        answer = pick(((0, 3, 6), (0, 6), (2, 5, 9), (3, 7), (0, 4, 10), (2, 6)))
+    elif mode == "shuffle":
         # The short note of a pair leans into the next backbeat. Echo the
         # gesture on a different beat, leaving space for the steel or keys.
         first = pick(((0, 2, 4), (2, 4), (0, 2, 6), (0, 4, 6), (2, 4, 6), (2, 6)))
@@ -559,7 +743,10 @@ def theme(plan):
                 length = min(stop-t-.08, 7.8)
             v=(91 if not j else 82 if t%4==0 else 70)+rng.randrange(-4,5)
             out.append((start+t,round(length,3),pitch,v))
-    from . import drums
+    from . import drums, songcraft
+    if plan["design"].get("modal_turns") == 1 and not plan.get("fixed_harmony"):
+        out = [note for i, chord in enumerate(harmony)
+               for note in songcraft._modal_fill([n for n in out if n[0]//16 == i], chord, plan["bpm"])]
     return phrases.swing_releases(out, drums.swing_for(plan)) or plan["melody"]
 
 
@@ -857,6 +1044,20 @@ def connect_bass(plan, notes, chord, dest):
     root = T.degree_pitch(plan["root"], plan["scale"], dest) % 12
     goal = phrases.nearest(36, {root}, 29, 48)
     pitches = [n[2] for n in notes]
+    # The right hand hasn't resolved a suspended fourth yet. A long
+    # major third on beat three would sound a semitone below it. Keep
+    # the low player's pulse and use the other stable string instead.
+    if (plan["design"].get("harmony_performance") == 1
+            and (pitches[0]+5) % 12 in chord and (pitches[0]+4) % 12 not in chord
+            and (pitches[0]+7) % 12 in chord):
+        for j, (t, d, m, v, g) in enumerate(notes):
+            if t not in (6, 8) or (m-pitches[0]) % 12 != 4:
+                continue
+            tones = {pitches[0] % 12, (pitches[0]+7) % 12}
+            following = pitches[j+1] if j+1 < len(pitches) else goal
+            choices = [n for n in range(28, 49) if n % 12 in tones and n != pitches[j-1]]
+            pitches[j] = min(choices, key=lambda n: (n == following, abs(n-pitches[j-1])+abs(n-following), abs(n-m)))
+            notes = [*notes[:j], (t, d, pitches[j], v, g), *notes[j+1:]]
     if (len(notes) == 3 and notes[1][0] == 6 and notes[2][0] == 8 and turns(plan)
             and enabled(plan) == "highway" and pitches[1]-pitches[0] == 4):
         # On the push into three, leave the diatonic fourth available to
@@ -876,12 +1077,21 @@ def connect_bass(plan, notes, chord, dest):
                 notes = [notes[0], (t, d, pitches[1], v, g), notes[2]]
     # An arranged rest can take the second eighth note off a two-note walk.
     walk = notes[-1][0] in (12, 14) and pitches[-1] % 12 != pitches[0] % 12
+    modal = walk and plan["design"].get("modal_turns") == 1 and not plan.get("fixed_harmony")
+
+    def stroke(t, d, key, v, g):
+        # The strummer can still be holding a low string from beat
+        # three. Touch the passing fret lightly on either side of it.
+        if modal and t >= 12 and ((key+1) % 12 in chord or (key-1) % 12 in chord and key >= 41):
+            d = min(d, round(.145*plan["bpm"]/15, 4))
+        return t, d, key, v, g
+
     steps = [abs(a-b) for a,b in pairwise([*pitches, goal])]
     stuck = any(a[2] == b[2] and b[0]-a[0] <= 4 for a,b in pairwise(notes))
     clean = (0 < steps[-1] <= 2 and all(0 < d <= 4 for d in steps[1:])
              and all((n+1) % 12 not in chord for n in pitches[2:]))
     if max(steps) <= 12 and (clean if walk else not stuck):
-        return notes
+        return [stroke(*n) for n in notes] if modal else notes
     scale = T.scale_notes(plan["root"], plan["scale"])
     choices = []
     for t, _, m, *_ in notes[1:]:
@@ -920,12 +1130,19 @@ def connect_bass(plan, notes, chord, dest):
         if walk:
             penalty += 14*((path[-1]+1) % 12 in chord)
             penalty += sum(.9*max(0, d-3) for d in distances[1:-1])
+            # The guitar can ring its lowest root again on beat three.
+            # Keep an added ninth on the high strings while the bass
+            # starts its walk from a third or fifth. Short steps on beat
+            # four can still pass through the ninth.
+            if turns(plan) and pitches[0] >= 38 and notes[1][0] == 8 and (pitches[0]+2) % 12 in chord:
+                penalty += 4.*(abs(pitches[0]-path[0]) == 2)
+                penalty += 1.2*sum(max(0, d-4) for d in distances[1:-1])
             # Once the line is moving, prefer a direct walk to a zigzag.
             penalty += .91*sum((b-a)*(c-b) < 0 for a,b,c in zip(motion, motion[1:], motion[2:]))
         return penalty
 
     line = min(product(*choices), key=cost)
-    return [notes[0]] + [(t, d, key, v, g) for (t, d, _, v, g), key in zip(notes[1:], line)]
+    return [notes[0], *(stroke(t, d, key, v, g) for (t, d, _, v, g), key in zip(notes[1:], line))]
 
 
 def low(plan,bar,kit,degree,dest,cut,shift):

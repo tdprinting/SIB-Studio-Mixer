@@ -4,6 +4,7 @@ from __future__ import annotations
 import random
 from . import theory as T, genres, rap_drums, interplay, balance, after_hours, beat_switch, sub_bass
 from .drums import apply_swing, swing_for
+from . import country_trap
 
 # Accent pairs, in sixteenths. The first is the main cell, the second its reply.
 CELLS = {
@@ -415,7 +416,8 @@ def _low(plan, bar, bass, kit, degree, dest, cut, fill, rng):
     r = plan["rhythm"]
     mode = r["bass"]
     sub = r["sub"]
-    style = plan["style"]
+    crossover = country_trap.active(plan)
+    style = "melodic_trap" if crossover else plan["style"]
     kicks = [(s,v) for s,voice,v in kit if voice=="kick"]
     if not kicks:
         return []
@@ -424,7 +426,7 @@ def _low(plan, bar, bass, kit, degree, dest, cut, fill, rng):
     start = _pitch(plan,degree,29)
     source = {round(t,3):(m,v,g) for t,d,m,v,g in bass}
     # Retain intentional register shifts from the octave control.
-    modern = ((plan.get("design") or {}).get("version") == 2 and interplay.supported(plan)
+    modern = (crossover or (plan.get("design") or {}).get("version") == 2 and interplay.supported(plan)
               or interplay.active(plan, "turns"))
     transpose = _transpose(plan, bar, bass, modern) if bass else 0
     keep = []
@@ -521,9 +523,11 @@ def _low(plan, bar, bass, kit, degree, dest, cut, fill, rng):
         if route == "night" and g is None:
             gate, limit = after_hours.release(plan, bar, t, gap, gate, limit)
         length = gap if g else gap*gate
-        if not sub and after_hours.active(plan):
+        if not sub and (after_hours.active(plan) or crossover and mode == "auto"):
             # Even a clipped pickup needs time for the finger and the first
             # two cycles to speak. Allow for the player's staccato release.
+            if crossover and gap-.035 < .060*plan["bpm"]/15 and t:
+                continue
             length = max(length, .060*plan["bpm"]/15)
         length = min(gap-.035, length, limit)
         velocity = vol*.85 + (9 if i==0 else 4) + rng.uniform(-6,6)*plan.get("humanize",.2)
@@ -570,7 +574,7 @@ def play(plan, bar, hits, bass, degree, dest, drums_on, bass_on, next_role):
         low = [(0,min(bar.cut,10),root,87,None)]
         if bar.i%2 and bar.cut>=13:
             low.append((11,1.55,_pitch(plan,dest-1,root+5),70,None))
-        if (plan.get("design") or {}).get("version") == 2 and interplay.supported(plan):
+        if (plan.get("design") or {}).get("version") == 2 and (interplay.supported(plan) or country_trap.active(plan)):
             shift = _transpose(plan, bar, bass, True)
             low = [(t, d, T.in_register(m+shift), v, g) for t, d, m, v, g in low]
         return [],low
@@ -583,7 +587,10 @@ def play(plan, bar, hits, bass, degree, dest, drums_on, bass_on, next_role):
     if plan.get("direction")=="pressure" and bar.role=="Verse" and bar.i%4==3:
         cut = min(cut,12)
     switch = beat_switch.double_time(plan, bar)
-    if (plan.get("playing") or {}).get("country"):
+    crossover = country_trap.active(plan)
+    if crossover:
+        kit, start = country_trap.kit(plan, bar, cut, rng), cut
+    elif (plan.get("playing") or {}).get("country"):
         from . import country
         kit, start = country.kit(plan,bar,cut,rng), cut
     elif plan.get("playing") and plan["style"]=="country":
@@ -601,7 +608,7 @@ def play(plan, bar, hits, bass, degree, dest, drums_on, bass_on, next_role):
     if "bass" in edits:
         return kit,list(bass) if bass_on else []
     bass_rng = random.Random(r.get("bass_seed",r["seed"]) ^ (salt+bar.i+bar.visit*117+493))
-    if (bass_on and bass and (plan.get("playing") or {}).get("country")
+    if (bass_on and bass and not crossover and (plan.get("playing") or {}).get("country")
             and r["bass"]=="auto" and not r["sub"]):
         low=country.low(plan,bar,kit,degree,dest,cut,_transpose(plan,bar,bass,True))
         # Support the walk into the new chord with quiet kick strokes.

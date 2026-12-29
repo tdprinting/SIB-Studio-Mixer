@@ -34,12 +34,17 @@ def layer(role):
     return "harmony" if role in ("low", "high") else role
 
 
+def muted_layers(plan):
+    """Only apply switches the current singer and arrangement actually support."""
+    muted = (plan.get("vocal_hook") or {}).get("muted")
+    return set(muted).intersection(available(plan)) if muted else set()
+
+
 def audible(plan, notes):
     """Written notes heard on the vocal bus, excluding muted layers."""
-    muted = (plan.get("vocal_hook") or {}).get("muted")
+    muted = muted_layers(plan)
     if not muted:
         return notes
-    muted = set(muted).intersection(available(plan))
     roles = getattr(notes, "roles", {})
     return [n for n in notes if layer(roles.get((n[0], n[2]), "lead")) not in muted]
 

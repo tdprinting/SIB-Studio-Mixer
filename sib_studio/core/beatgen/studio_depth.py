@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 from scipy import signal
 
-from . import drums, sends, songcraft
+from . import country_trap, drums, sends, songcraft
 
 
 def active(plan):
@@ -12,9 +12,12 @@ def active(plan):
 
 
 def sub_profile(plan):
-    if (active(plan) and plan.get("style") != "country" and plan["sounds"]["bass"] == "synth:808"
+    if (active(plan) and plan["sounds"]["bass"] == "synth:808"
             and "bass" not in plan.get("edited_parts", ()) and plan.get("treatment")):
-        return songcraft.profile(plan)
+        if country_trap.active(plan):
+            return "float"
+        if plan.get("style") != "country":
+            return songcraft.profile(plan)
 
 
 def glide_window(duration):
@@ -30,27 +33,56 @@ def _band(x, sr, low, high):
     return signal.sosfilt(sos, x, axis=0)
 
 
-def drop_steps(plan):
-    return max(0, round((plan.get("transitions") or {}).get("hook_drop_beats", .5)*4))
+def break_contrast(plan):
+    """Leave room for a longer stop on the final return, in tempo with the take."""
+    if (plan.get("length") != "auto_song" or plan.get("custom_sections") or not active(plan)
+            or plan.get("density") == "original"
+            or plan["style"] == "country" and not country_trap.active(plan)):
+        return {}
+    # Casting a smaller band or resting a drum on one visit must not
+    # change the timing of the rest of the take.
+    # At slower tempos a full beat can be nearly a second. Let the drummer
+    # play through the early changes and reserve a short breath for the end.
+    choice = plan["design"]["motif"] % 4
+    if choice == 0:
+        return {}
+    if plan["bpm"] < 112 or choice == 1:
+        return dict(hook_drop_beats=0., final_hook_drop_beats=.5)
+    return dict(hook_drop_beats=.5 if choice == 2 else 0., final_hook_drop_beats=1.)
+
+
+def drop_steps(plan, *, final=False):
+    settings = plan.get("transitions") or {}
+    beats = settings.get("hook_drop_beats", .5)
+    if final:
+        beats = settings.get("final_hook_drop_beats", beats)
+    return max(0, round(beats*4))
+
+
+def breaks(plan, sections):
+    """Rest at the end of each section, in sixteenths on the song clock."""
+    hooks = [i for i, row in enumerate(sections) if row[0] == "Hook"]
+    result = [0]*len(sections)
+    for i in hooks:
+        if i and sections[i-1][0] in ("Verse", "Bridge", "Pre-Hook"):
+            drop = drop_steps(plan, final=len(hooks) > 1 and i == hooks[-1])
+            result[i-1] = min(drop, sections[i-1][1]*16)
+    audition = plan.get("_audition", {})
+    if sections and audition.get("next_hook"):
+        role, bars, *_ = sections[-1]
+        if audition.get("role", role) in ("Verse", "Bridge", "Pre-Hook"):
+            result[-1] = min(audition.get("drop_steps", drop_steps(plan)), bars*16)
+    return result
 
 
 def hook_rests(plan, sections):
     """Written stops in sixteenths, including a verse audition ending at the hook."""
-    drop = drop_steps(plan)
-    if not drop:
-        return
     offset = 0
-    audition = plan.get("_audition", {})
-    for i, (role, bars, _, _) in enumerate(sections):
+    gaps = breaks(plan, sections)
+    for i, (_, bars, _, _) in enumerate(sections):
         offset += bars*16
-        last = i+1 == len(sections)
-        if last and audition:
-            # A comparison is mastered as a four-bar loop, with the actual
-            # passage name retained so a teaser hook never gets a verse stop.
-            role = audition.get("role", role)
-        hook = audition.get("next_hook") if last else sections[i+1][0] == "Hook"
-        if hook and role in ("Verse", "Bridge", "Pre-Hook"):
-            yield offset-min(drop, bars*16), offset, last
+        if gaps[i]:
+            yield offset-gaps[i], offset, i+1 == len(sections)
 
 
 def close_tails(audio, sr, rests, step):
@@ -193,13 +225,13 @@ def _swell(audio, sr, plan, sections, step):
     key = songcraft.profile(plan)
     pos = 0
     previous = None
-    for role, bars, _, parts in sections:
+    gaps = breaks(plan, sections)
+    for i, (role, bars, _, parts) in enumerate(sections):
         start = round(pos*step)
         pos += 16*bars
         if (role in ("Hook", "Loop B") and previous and "chords" in parts
                 and "chords" in previous[2] and previous[0] != "Hook" and start < len(audio)):
-            gap = (drop_steps(plan) if role == "Hook" and previous[0] in ("Verse", "Pre-Hook", "Bridge") else 0)
-            end = start-round(max(0, gap)*step)
+            end = start-round(gaps[i-1]*step)
             beats = {"float": 6., "push": 2., "swing": 3., "late": 7.}[key]
             n = min(round(step*beats), end-previous[1],
                     round(bars*16*step), len(audio)-start)
@@ -238,6 +270,17 @@ def center_bass(side, sr):
     return signal.sosfilt(sos, out[::-1])[::-1]
 
 
+def stereo_energy(audio):
+    """Summed mid and side energy on the same scale, using bounded scratch space."""
+    mid = side = 0.
+    for i in range(0, len(audio), 131072):
+        left, right = audio[i:i+131072].T
+        m, s = left+right, left-right
+        mid += float(np.dot(m, m))
+        side += float(np.dot(s, s))
+    return mid, side
+
+
 def focus(audio, part):
     """Limit excess stereo spread on a printed instrument, keeping the mono sum.
 
@@ -247,12 +290,7 @@ def focus(audio, part):
     """
     # RMS of Side relative to Mid. Keep a soloist nearer center stage.
     limit = {"melody": .62, "counter": .85, "chords": .82}[part]
-    mid = side = 0.
-    for i in range(0, len(audio), 131072):
-        left, right = audio[i:i+131072].T
-        m, s = left+right, left-right
-        mid += float(np.dot(m, m))
-        side += float(np.dot(s, s))
+    mid, side = stereo_energy(audio)
     if side <= limit**2*mid or mid < 1.e-12:
         return
     # Never discard a near-opposite-polarity recording altogether.

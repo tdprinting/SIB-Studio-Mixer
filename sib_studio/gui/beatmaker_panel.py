@@ -37,6 +37,7 @@ IDEAS = [
     "back porch country instrumental with acoustic guitar, harmonica and upright bass",
     "country rock backing beat with twang guitar, piano and electric bass",
     "modern country radio instrumental with clean guitar and pedal steel",
+    "country rap beat with banjo, steel-string guitar, deep sliding 808 and triplet hats",
     "honky-tonk country shuffle with fiddle, steel-string guitar, piano and upright bass",
     "country ballad instrumental with pedal steel, fingerpicked acoustic guitar and piano",
     "country song with a singer, fiddle, acoustic guitar and pedal steel",
@@ -194,6 +195,7 @@ class DrumStepSequencer(QFrame):
         self.cur_bar: int = 0
         self.performed = ()
         self.prefix = None
+        self.rests = set()
         self.grid_bars: list[dict[str, list[dict]]] = D.events_to_grid_bars([], bars=4)
         self.setObjectName("glassCard")
         lay = QVBoxLayout(self)
@@ -265,7 +267,7 @@ class DrumStepSequencer(QFrame):
 
         self.buttons: dict[str, list[StepCellButton]] = {}
         self._voice_labels = []
-        voice_names = {
+        voice_names = self.voice_names = {
             "kick": "Kick", "snare": "Snare", "clap": "Clap",
             "hat": "Hi-Hat", "openhat": "Open Hat", "rim": "Rim", "perc": "Perc",
         }
@@ -312,6 +314,13 @@ class DrumStepSequencer(QFrame):
 
     def _label_apply(self, checked):
         self.apply_btn.setText("Apply to hooks" if checked else "Apply pattern")
+        for i, (voice, buttons) in enumerate(self.buttons.items()):
+            enabled = not checked or voice not in self.rests
+            for label in self._voice_labels[i]:
+                label.setEnabled(enabled)
+                label.setToolTip("" if enabled else "This drum rests in the hook.")
+            for button in buttons:
+                button.setEnabled(enabled)
 
     def _show_bars(self, count):
         self.title.setText(f"<b>{count}-bar pattern</b>")
@@ -365,13 +374,21 @@ class DrumStepSequencer(QFrame):
             self.grid_bars[b] = {v: [dict(c) for c in src[v]] for v in D.VOICES}
         self._load_bar_into_ui(self.cur_bar)
 
-    def load_events(self, events, grid_bars=None, *, hooks_only=False, prefix=None):
+    def load_events(self, events, grid_bars=None, *, hooks_only=False, prefix=None, kit=None):
         self.performed = tuple(events)
         self.prefix = prefix
+        self.rests, players = kit or (set(), {})
+        for i, (row, name) in enumerate(self.voice_names.items()):
+            label = {"shaker": "Shaker", "snap": "Snap"}.get(players.get(row), name)
+            for item in self._voice_labels[i]:
+                item.setText(label)
+            for s, button in enumerate(self.buttons[row]):
+                button.setAccessibleName(f"{label} step {s+1}")
         count = 8 if grid_bars and len(grid_bars) == 8 else 4
         self._show_bars(count)
         self.hooks_only.setVisible(hooks_only)
         self.hooks_only.setChecked(hooks_only)
+        self._label_apply(hooks_only)
         if grid_bars:
             self.grid_bars = [
                 {v: [dict(c) for c in grid_bars[b % len(grid_bars)][v]] for v in D.VOICES}
@@ -611,8 +628,8 @@ class BeatMakerPanel(QScrollArea):
         self.length = QComboBox()
         self.length.addItem("Auto · from idea", None)
         self.length.setAccessibleName("Beat length and arrangement")
-        self.length.setToolTip("Auto arranges country, atmospheric rap or trap, and instrument clips as songs. "
-                               "Type ‘full song’, ‘4 bar loop’ or ‘8 bar loop’ to choose the length.")
+        self.length.setToolTip("Auto arranges country, rap, trap and R&B beats as songs. "
+                               "Try ‘three 16-bar verses, 8-bar hooks, 4-bar bridge’ or request a ‘4 bar loop’ or ‘8 bar loop’.")
         for key, (label, _spec) in E.SONG_FORMS.items():
             self.length.addItem(label, key)
         self.pocket = QCheckBox("Vocal space")
@@ -667,8 +684,12 @@ class BeatMakerPanel(QScrollArea):
 
         self.prog_combo = QComboBox()
         self.prog_combo.setToolTip("With Auto, type a chart into the idea, for example "
-                                   "“chords: Am7 | Fmaj7 | Cadd9 | Gsus4”. Use 1, 2, 4 or 8 bars in one key.")
+                                   "“chords: Am7 | Fmaj7 | Cadd9 | Gsus4”. Use 1, 2, 4 or 8 bars in one key.\n"
+                                   "Country: Band turnarounds follows the drummer’s feel. Classic changes "
+                                   "uses the earlier country progressions. Both leave the bridge editable.")
         for k, (lbl, _deg) in T.NAMED_PROGRESSIONS.items():
+            self.prog_combo.addItem(lbl, k)
+        for k, lbl in E.country.CHANGES.items():
             self.prog_combo.addItem(lbl, k)
         self.rhythm_combo = QComboBox()
         for k, lbl in T.CHORD_RHYTHMS.items():
@@ -941,9 +962,17 @@ class BeatMakerPanel(QScrollArea):
         self.songcraft_actions = {}
         tips = {
             "hook_dynamics": "Introduce the hook early, vary the replies and bring the theme back at the close. Rap verses quote the hook in short gaps. Country verses get their own chord movement.",
+            "hook_harmony": "Counter joins a held note on the last instrumental hook. Uses thirds or sixths, or one open fourth or fifth over suspended chords. Keeps earlier hooks, replies and solos intact. Leave room for a vocal hook pauses the harmony.",
+            "hook_comp": "Keep the first two bars as the hook returns. Vary later guitar pinches, upstrokes, string entrances or keyboard answers while keeping the chords.",
             "open_hook": "Keep the opening cue and short answers so you can sing or rap. Turn off to hear the full guide melody again.",
             "studio_depth": "Double acoustic guitars and shape fiddle, harmonica and pedal steel phrases. Rap and trap use timed echoes, wider hooks and a more defined 808.",
             "verse_lead": "Carry the tune through country verses with sung or instrumental phrases and space for fills. Turn off for a backing beat.",
+            "verse_theme": "Develop the hook’s opening interval in the gaps between verse fills. Turn off to make room for a vocalist.",
+            "pre_hook_changes": "Choose a different chord approach for each return to the hook. Longer builds start with slower changes. Turn off for the repeating four-bar progression.",
+            "pre_hook_theme": "Borrow the next hook’s pickup, lift the melody and hold a note before the band comes in. Keeps breaks and written parts intact.",
+            "vocal_lift": "Hint at the sung hook, then play short answers between vocal lines. Keeps the singer, harmonies, solos and country fills intact.",
+            "bridge_theme": "Let Counter pick up the hook’s rhythm in the bridge, play an answer and lead back into the band. Keeps guitar solos and sung parts intact.",
+            "outro_theme": "Use the hook’s timing to resolve the last instrumental phrase over the closing chord. Turn off for a single note on beat one.",
             "trade_leads": "Share the Melody fader with the original Counter player while the singer takes Counter. MIDI gives each player a separate track.",
         }
         for key, label in E.songcraft.OPTIONS.items():
@@ -966,6 +995,12 @@ class BeatMakerPanel(QScrollArea):
         self.low_808.setCheckable(True)
         self.low_808.setToolTip("Play the high D, D♯ and E roots one octave lower. The piano roll and MIDI follow.")
         self.low_808.triggered.connect(lambda enabled: self.set_sub(lower=enabled))
+        self.sub_harmonics = self.sub_menu.addAction("Low-note harmonics")
+        self.sub_harmonics.setCheckable(True)
+        self.sub_harmonics.triggered.connect(lambda enabled: self.set_sub(presence=enabled))
+        self.melodic_808 = self.sub_menu.addAction("Melodic pickups")
+        self.melodic_808.setCheckable(True)
+        self.melodic_808.triggered.connect(lambda enabled: self.set_sub(pickups=enabled))
         self.hat_menu = voicings.addMenu("Hi-hats")
         self.hat_menu.setToolTipsVisible(True)
         self.hat_actions = {}
@@ -976,6 +1011,15 @@ class BeatMakerPanel(QScrollArea):
             action.triggered.connect(lambda _, mode=key: self.set_hats(mode))
             self.hat_actions[key] = action
         self.hat_menu.addSeparator()
+        self.hat_timing_menu = self.hat_menu.addMenu("Offbeat feel")
+        self.hat_timing_menu.setToolTipsVisible(True)
+        self.hat_timing_actions = {}
+        for key, (name, tip) in E.hi_hats.TIMINGS.items():
+            action = self.hat_timing_menu.addAction(name)
+            action.setCheckable(True)
+            action.setToolTip(tip)
+            action.triggered.connect(lambda _, mode=key: self.set_hat_timing(mode))
+            self.hat_timing_actions[key] = action
         self.roll_pitch_menu = self.hat_menu.addMenu("Roll pitch")
         self.roll_pitch_menu.setToolTipsVisible(True)
         self.roll_pitch_actions = {}
@@ -994,6 +1038,25 @@ class BeatMakerPanel(QScrollArea):
             action.setToolTip(tip)
             action.triggered.connect(lambda _, mode=key: self.set_backbeat(mode))
             self.backbeat_actions[key] = action
+        self.switch_menu = voicings.addMenu("Beat switch")
+        self.switch_menu.menuAction().setToolTip(
+            "Change how long the second verse plays in double time. Keep the same BPM, key and section lengths.")
+        self.switch_actions = {}
+        for bars, label in E.beat_switch.SPANS.items():
+            action = self.switch_menu.addAction(label)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _=False, length=bars: self.set_switch_span(length))
+            self.switch_actions[bars] = action
+        self.switch_keys_menu = self.switch_menu.addMenu("Chord sound")
+        self.switch_keys_menu.setToolTipsVisible(True)
+        self.switch_keys_actions = {}
+        for sid, label in [(None, "Keep original sound"), *E.beat_switch.KEYS.items()]:
+            action = self.switch_keys_menu.addAction(label)
+            action.setCheckable(True)
+            action.setToolTip("Play the second verse switch on this sound. The original part returns afterward."
+                              if sid else "Play the entire take with the Chords instrument.")
+            action.triggered.connect(lambda _=False, sound=sid: self.set_switch_keys(sound))
+            self.switch_keys_actions[sid] = action
         self.band_menu = voicings.addMenu("Backing band")
         self.band_menu.setToolTipsVisible(True)
         self.band_actions = {}
@@ -1008,6 +1071,9 @@ class BeatMakerPanel(QScrollArea):
             action.setToolTip(hints[key])
             action.triggered.connect(lambda checked, option=key: self.set_band(option, checked))
             self.band_actions[key] = action
+        self.follow_kicks = self.band_menu.addAction("Fit kick and bass to new melody", self.follow_melody)
+        self.follow_kicks.setToolTip(
+            "Use the new melody's accents for kick and bass replies. Keep the kit, groove and hand-edited cells.")
         self.band_menu.addSeparator()
         self.band_on = self.band_menu.addAction("Turn all on", lambda: self.set_band("all", True))
         self.band_off = self.band_menu.addAction("Turn all off", lambda: self.set_band("all", False))
@@ -1086,6 +1152,13 @@ class BeatMakerPanel(QScrollArea):
             action.setCheckable(True)
             action.triggered.connect(lambda _=False, length=bars: self.set_intro(length))
             self.intro_actions[bars] = action
+        self.verse_menu = self.structure_menu.addMenu("Verses")
+        self.verse_actions = {}
+        for count, label in E.arrangement.VERSE_COUNTS.items():
+            action = self.verse_menu.addAction(label)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _=False, n=count: self.set_verses(n))
+            self.verse_actions[count] = action
         self.intro_divider = self.structure_menu.addSeparator()
         self.structure_actions = {}
         for key,(label,_) in E.arrangement.STRUCTURES.items():
@@ -1375,22 +1448,29 @@ class BeatMakerPanel(QScrollArea):
         arr_lay = QVBoxLayout(self.arr_box)
         arr_lay.setContentsMargins(8, 8, 8, 8)
         arr_lay.setSpacing(5)
-        tr_cfg_row = QHBoxLayout()
-        tr_cfg_row.addWidget(QLabel("Pre-Hook Drop:"))
+        tr_cfg_row = QGridLayout()
         self.drop_combo = QComboBox()
-        self.drop_combo.addItem("Off", 0.0)
-        self.drop_combo.addItem("Half-beat silence (classic)", 0.5)
-        self.drop_combo.addItem("Full 1-beat silence", 1.0)
-        self.drop_combo.addItem("2-beat dramatic drop", 2.0)
+        self.final_drop_combo = QComboBox()
+        self.final_drop_combo.addItem("Same as earlier hooks", None)
+        for i, (label, combo) in enumerate((("Before hooks", self.drop_combo),
+                                             ("Final return", self.final_drop_combo))):
+            combo.setAccessibleName(label + " · Break length")
+            combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            for beats, text in ((0., "Play through"), (.5, "Half-beat pause"), (1., "1-beat pause"),
+                                (1.5, "1½-beat pause"), (2., "2-beat pause")):
+                combo.addItem(text, beats)
+            tr_cfg_row.addWidget(QLabel(label), i, 0)
+            tr_cfg_row.addWidget(combo, i, 1)
+        tr_cfg_row.setColumnStretch(1, 1)
         self.drop_combo.setCurrentIndex(1)
+        self.drop_combo.setToolTip("Pause the band at the end of a verse, pre-hook or bridge leading to a hook.")
+        self.final_drop_combo.setToolTip("Set a separate pause before the last hook when the hook repeats.")
         self.tape_stop_chk = QCheckBox("Tape stop at bridge exit")
         self.intro_sweep_chk = QCheckBox("Filtered Intro open-up")
         self.intro_sweep_chk.setChecked(True)
         apply_arr = QPushButton("Apply arrangement")
         apply_arr.setObjectName("primary")
         apply_arr.clicked.connect(self._apply_arrangement_edits)
-        self.drop_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        tr_cfg_row.addWidget(self.drop_combo, 1)
         arr_lay.addLayout(tr_cfg_row)
         arr_lay.addWidget(self.tape_stop_chk)
         arr_lay.addWidget(self.intro_sweep_chk)
@@ -1870,22 +1950,36 @@ class BeatMakerPanel(QScrollArea):
         if not self.plan:
             return
         trans = self.plan.get("transitions") or {}
-        d_idx = self.drop_combo.findData(float(trans.get("hook_drop_beats", 0.5)))
-        if d_idx >= 0:
-            self.drop_combo.setCurrentIndex(d_idx)
+        for combo, value in ((self.drop_combo, trans.get("hook_drop_beats", .5)),
+                             (self.final_drop_combo, trans.get("final_hook_drop_beats"))):
+            if value is None:
+                combo.setCurrentIndex(0)
+            else:
+                idx = combo.findData(float(value))
+                if idx < 0:
+                    combo.addItem(f"{value:g}-beat pause", float(value))
+                    idx = combo.count()-1
+                combo.setCurrentIndex(idx)
+        form = E.sections(self.plan)
+        hooks = [i for i, row in enumerate(form) if row[0] == "Hook"]
+        self.final_drop_combo.setEnabled(len(hooks) > 1 and form[hooks[-1]-1][0] in ("Verse", "Bridge", "Pre-Hook"))
         self.tape_stop_chk.setText("Tape stop at bridge exit" if self.plan.get("direction")=="switch"
                                    else "Tape stop from bridge to hook")
         self.tape_stop_chk.setChecked(bool(trans.get("bridge_tape_stop", False)))
         self.intro_sweep_chk.setChecked(bool(trans.get("intro_sweep", True)))
 
-        for name, bars, energy, parts in E.sections(self.plan):
+        labels = E.section_markers(self.plan)
+        for index, (name, bars, energy, parts) in enumerate(form):
             rw = QWidget()
             rl = QGridLayout(rw)
             rl.setContentsMargins(2, 1, 2, 1)
             rl.setSpacing(6)
-            nl = QLabel(f"<b>{name}</b>")
+            label = labels[index][1]
+            nl = QLabel(f"<b>{label}</b>")
             nl.setFixedWidth(74)
             bc = QComboBox()
+            bc.setAccessibleName(f"{label} · Bars")
+            bc.setToolTip("Change the length of this section. Use the Intro menu for automatic openings.")
             for nb in (2, 4, 8, 12, 16):
                 bc.addItem(f"{nb} bars", nb)
             bi = bc.findData(int(bars))
@@ -2168,36 +2262,72 @@ class BeatMakerPanel(QScrollArea):
         self._run_partial_update("Changing the intro…", None,
                                  lambda p: producer.set_intro(p, bars), None)
 
+    def set_verses(self, count):
+        if not self.plan or self._busy_now or not producer.can_set_intro(self.plan):
+            return
+        current = self.plan["design"].get("verse_count", 2)
+        for key, action in self.verse_actions.items():
+            action.setChecked(key == current)
+        if count == current:
+            return
+        self.stop(reset_pos=True)
+        self.loop_btn.setChecked(False)
+        self._run_partial_update("Changing the number of verses…", None,
+                                 lambda p: producer.set_verses(p, count), None)
+
     def _sync_structure(self, plan):
+        def duration_label(action, label, variant):
+            try:
+                bars = sum(s[1] for s in E.sections(variant))
+            except ValueError:
+                # A first verse with only bass and a bass-free last verse
+                # cannot share one visit. Leave the original take playable.
+                action.setEnabled(False)
+                action.setText(label+"  ·  conflicting parts")
+                return
+            seconds = round(240*bars/plan["bpm"])
+            action.setEnabled(True)
+            action.setText(f"{label}  ·  {seconds//60}:{seconds%60:02d}")
+
         looping = plan["length"] in ("loop","loop8")
         current = (plan.get("design") or {}).get("structure")
         automatic = (plan["length"]=="auto_song" and current in self.structure_actions
                      and not plan.get("custom_sections") and not plan.get("reference"))
         opening = producer.can_set_intro(plan)
         self.expand_btn.setVisible(looping or automatic or opening)
-        self.expand_btn.setMenu(self.structure_menu if automatic else self.intro_menu if opening else self.build_menu)
-        self.expand_btn.setText("Structure" if automatic else "Intro" if opening else "Build song")
+        self.expand_btn.setMenu(self.structure_menu if automatic or opening else self.build_menu)
+        self.expand_btn.setText("Structure" if automatic or opening else "Build song")
         self.intro_menu.menuAction().setVisible(opening)
-        self.intro_divider.setVisible(opening)
+        self.verse_menu.menuAction().setVisible(opening)
+        self.intro_divider.setVisible(opening and automatic)
+        for action in self.structure_actions.values():
+            action.setVisible(automatic)
         if opening:
             current_intro = plan["design"].get("intro_length")
-            default = E.arrangement.auto_form(plan)[0][1]
+            arranged = E.sections(producer.set_intro(plan, None))
+            default = arranged[0][1] if arranged and arranged[0][0] == "Intro" else 0
             for bars, action in self.intro_actions.items():
                 action.setChecked(bars == current_intro)
                 duration = (default if bars is None else bars)*240/plan["bpm"]
                 label = E.arrangement.INTRO_LENGTHS[bars]
                 action.setText(f"{label}  ·  {duration:.1f} s" if duration else label)
+            count = plan["design"].get("verse_count", 2)
+            for n, action in self.verse_actions.items():
+                action.setChecked(n == count)
+                variant = producer.set_verses(plan, n)
+                label = E.arrangement.VERSE_COUNTS[n]
+                if n == 1 and E.beat_switch.available(plan):
+                    label += "  ·  switch paused"
+                duration_label(action, label, variant)
         if automatic:
             for key,action in self.structure_actions.items():
                 action.setChecked(key==current)
                 label = E.arrangement.STRUCTURES[key][0]
                 variant = producer.restructure(plan,key)
-                bars = sum(n for _,n,*_ in E.sections(variant))
-                seconds = round(240*bars/plan["bpm"])
-                action.setText(f"{label}  ·  {seconds//60}:{seconds%60:02d}")
+                duration_label(action, label, variant)
             self.expand_btn.setToolTip("Change the structure and keep the same instruments, notes and mix.")
         elif opening:
-            self.expand_btn.setToolTip("Shorten, extend or skip the intro without replacing the beat.")
+            self.expand_btn.setToolTip("Change the intro or number of verses. A third verse returns to the original groove.")
         else:
             self.expand_btn.setToolTip("Arrange this take with verses, a returning hook and a new ending.")
 
@@ -2364,6 +2494,13 @@ class BeatMakerPanel(QScrollArea):
             self.hat_menu.setTitle("Hi-hats · " + E.hi_hats.STYLES[mode][0])
             for key, action in self.hat_actions.items():
                 action.setChecked(key == mode)
+            timing = E.hi_hats.timing(plan)
+            self.hat_timing_menu.setEnabled(E.hi_hats.can_time(plan))
+            self.hat_timing_menu.setTitle("Offbeat feel · " + E.hi_hats.TIMINGS[timing][0])
+            self.hat_timing_menu.menuAction().setToolTip(
+                "Move single closed hats between beats. Downbeats, open hats and rolls keep their timing.")
+            for key, action in self.hat_timing_actions.items():
+                action.setChecked(key == timing)
             pitch = E.hi_hats.tuning(plan)
             self.roll_pitch_menu.setEnabled(E.hi_hats.can_tune(plan))
             self.roll_pitch_menu.setTitle("Roll pitch · " + E.hi_hats.PITCHES[pitch][0])
@@ -2378,6 +2515,34 @@ class BeatMakerPanel(QScrollArea):
             self.backbeat_menu.setTitle("Backbeat · " + E.backbeat.STYLES[mode][0])
             for key, action in self.backbeat_actions.items():
                 action.setChecked(key == mode)
+        single = plan.get("length") == "auto_song" and (plan.get("design") or {}).get("verse_count") == 1
+        self.switch_menu.menuAction().setVisible(E.beat_switch.available(plan) and not single)
+        if self.switch_menu.menuAction().isVisible():
+            selected = E.beat_switch.span(plan)
+            verses = [bars for role, bars, *_ in E.sections(plan) if role == "Verse"]
+            available = verses[1] if len(verses) > 1 else 0
+            current = E.beat_switch.SPANS[selected]
+            if isinstance(selected, int) and available and selected > available:
+                current = f"{available} of {selected} bars"
+            self.switch_menu.setTitle("Beat switch · " + current)
+            for key, action in self.switch_actions.items():
+                action.setChecked(key == selected)
+                duration = available if key == "verse" else key
+                label = E.beat_switch.SPANS[key]
+                if duration and available:
+                    if duration > available:
+                        duration = available
+                        label += f"  ·  {available} in this verse"
+                    label += f"  ·  {duration*240/plan['bpm']:.1f} s"
+                action.setText(label)
+            choices = E.beat_switch.key_choices(plan)
+            self.switch_keys_menu.menuAction().setVisible(bool(choices))
+            window = E.beat_switch.key_window(plan)
+            sid = window[0] if window else None
+            self.switch_keys_menu.setTitle("Chord sound · " + E.beat_switch.KEYS.get(sid, "Original"))
+            for key, action in self.switch_keys_actions.items():
+                action.setVisible(key is None or key in choices)
+                action.setChecked(key == sid)
         has_sub = E.sub_bass.supported(plan)
         self.sub_menu.menuAction().setVisible(has_sub)
         if has_sub:
@@ -2391,6 +2556,18 @@ class BeatMakerPanel(QScrollArea):
                                   "Turn on Studio depth and Studio texture to hear these sounds.")
             self.low_808.setChecked(bool(E.sub_bass.low(plan)))
             self.low_808.setEnabled(plan.get("density") != "original" and "bass" not in plan.get("edited_parts", ()))
+            shape = patch in ("round", "punch")
+            self.sub_harmonics.setEnabled(shape)
+            self.sub_harmonics.setChecked(E.sub_bass.harmonics(plan))
+            self.sub_harmonics.setToolTip(
+                "Bring out the pitch of deep notes on small speakers. The added harmonics follow slides."
+                if shape else "Choose Round or Punch with Studio depth and Studio texture on.")
+            playable = E.sub_bass.can_phrase(plan)
+            self.melodic_808.setEnabled(playable)
+            self.melodic_808.setChecked(E.sub_bass.melodic(plan))
+            self.melodic_808.setToolTip(
+                "Lead into the next bass note on a repeated kick. Keeps the rests, slides and downbeats."
+                if playable else "Choose Auto bass with generated drums and an 808.")
         self.studio_balance.setVisible(E.production_mix.supported(plan))
         self.studio_balance.setEnabled(E.balance.active(plan))
         self.studio_balance.setChecked(E.production_mix.active(plan))
@@ -2402,6 +2579,7 @@ class BeatMakerPanel(QScrollArea):
                 action.setText("Trade melody with " + S.label(plan["vocal_hook"]["sound"]))
             action.setVisible(available)
             action.setEnabled(available and plan.get("density") != "original" and
+                              (key != "hook_harmony" or not E.songcraft.active(plan, "open_hook")) and
                               (key != "verse_lead" or any(s[0] == "Verse" for s in E.sections(plan))))
             action.setChecked(E.songcraft.active(plan, key))
         self.revoice_btn.setVisible(supported or S.session.installed())
@@ -2412,7 +2590,13 @@ class BeatMakerPanel(QScrollArea):
         available = [a for a in self.band_actions.values() if a.isEnabled()]
         self.band_on.setEnabled(any(not a.isChecked() for a in available))
         self.band_off.setEnabled(any(a.isChecked() for a in available))
-        self.band_menu.setEnabled(bool(available))
+        self.follow_kicks.setVisible(E.can_follow_melody(plan))
+        self.band_menu.setEnabled(bool(available) or self.follow_kicks.isVisible())
+
+    def follow_melody(self):
+        if self.plan and not self._busy_now and E.can_follow_melody(self.plan):
+            self._run_partial_update("Fitting the groove to the melody…", "drums",
+                                     E.follow_melody, ["drums", "bass"])
 
     def set_hats(self, mode):
         self._sync_band(self.plan or {})
@@ -2421,6 +2605,14 @@ class BeatMakerPanel(QScrollArea):
             return
         self._run_partial_update("Playing the hi-hats…", "drums",
                                  lambda p: E.hi_hats.change(p, mode), ["drums"])
+
+    def set_hat_timing(self, mode):
+        self._sync_band(self.plan or {})
+        if (self._busy_now or not self.plan or not E.hi_hats.can_time(self.plan)
+                or E.hi_hats.timing(self.plan) == mode):
+            return
+        self._run_partial_update("Playing the hi-hat offbeats…", "drums",
+                                 lambda p: E.hi_hats.change_timing(p, mode), ["drums"])
 
     def set_roll_pitch(self, mode):
         self._sync_band(self.plan or {})
@@ -2438,14 +2630,30 @@ class BeatMakerPanel(QScrollArea):
         self._run_partial_update("Playing the backbeat…", "drums",
                                  lambda p: E.backbeat.change(p, mode), ["drums"])
 
-    def set_sub(self, *, tone=None, lower=None):
+    def set_switch_keys(self, sid):
+        if self._busy_now or not self.plan or not E.beat_switch.key_choices(self.plan):
+            return
+        if self.plan["design"].get("switch_keys") != sid:
+            self._run_partial_update("Changing the second verse chord sound…", "chords",
+                                     lambda p: E.beat_switch.change_keys(p, sid), ["chords"])
+
+    def set_switch_span(self, bars):
+        self._sync_band(self.plan or {})
+        if (self._busy_now or not self.plan or not E.beat_switch.available(self.plan)
+                or E.beat_switch.span(self.plan) == bars):
+            return
+        self._run_partial_update("Playing the second verse…", None,
+                                 lambda p: E.beat_switch.change(p, bars), [])
+
+    def set_sub(self, *, tone=None, lower=None, pickups=None, presence=None):
         self._sync_band(self.plan or {})
         if self._busy_now or not self.plan or not E.sub_bass.supported(self.plan):
             return
-        updated = E.sub_bass.change(self.plan, tone=tone, lower=lower)
+        settings = dict(tone=tone, lower=lower, pickups=pickups, presence=presence)
+        updated = E.sub_bass.change(self.plan, **settings)
         if updated["design"] != self.plan["design"]:
             self._run_partial_update("Playing the 808…", "bass",
-                                     lambda p: E.sub_bass.change(p, tone=tone, lower=lower), ["bass"])
+                                     lambda p: E.sub_bass.change(p, **settings), ["bass"])
 
     def set_songcraft(self, option, enabled):
         self._sync_band(self.plan or {})
@@ -2750,7 +2958,8 @@ class BeatMakerPanel(QScrollArea):
             box.setToolTip("Keeping your hand-edited rhythm" if edited else tip)
         pattern = E.pattern_for_editing(plan)
         self.sequencer.load_events(pattern["drum_events"], pattern.get("drum_grid_bars"),
-                                   hooks_only=E.can_edit_hooks(plan), prefix=pattern.get("_drum_prefix"))
+                                   hooks_only=E.can_edit_hooks(plan), prefix=pattern.get("_drum_prefix"),
+                                   kit=E.grid_kit(plan))
         self._fit_dock()
         self.pianoroll.load_plan(pattern)
         self._update_pos_badge(self._seek_s)
@@ -2847,23 +3056,33 @@ class BeatMakerPanel(QScrollArea):
     def _apply_arrangement_edits(self):
         if not self.plan:
             return
+        form = E.sections(self.plan)
         custom_secs = []
-        for name, en, bc, chks in self._sec_widgets:
+        for i, (name, en, bc, chks) in enumerate(self._sec_widgets):
             pts = [p for p, ck in chks.items() if ck.isChecked()]
-            if "melody" in pts and "melody_soft" in E.sections(self.plan)[len(custom_secs)][3]:
-                pts[pts.index("melody")] = "melody_soft"
+            if "melody" in pts and "melody_soft" in form[i][3]:
+                if "melody" not in form[i][3]:
+                    pts.remove("melody")
+                pts.append("melody_soft")
             custom_secs.append([name, int(bc.currentData()), float(en), pts])
-        trans = dict(
+        trans = dict(self.plan.get("transitions") or {},
             hook_drop_beats=float(self.drop_combo.currentData()),
             bridge_tape_stop=self.tape_stop_chk.isChecked(),
             intro_sweep=self.intro_sweep_chk.isChecked(),
         )
+        last = self.final_drop_combo.currentData()
+        if last is None:
+            trans.pop("final_hook_drop_beats", None)
+        else:
+            trans["final_hook_drop_beats"] = float(last)
+        # A transition-only edit leaves the form automatic. In particular,
+        # preserve local percussion directions and future intro changes.
+        changed = [(name, n, en, set(pts)) for name,n,en,pts in custom_secs] != form
 
         def _upd(pl):
-            p = dict(pl)
-            p["custom_sections"] = custom_secs
-            p["transitions"] = trans
-            return p
+            if changed:
+                pl = producer.fit_lengths(pl, custom_secs) or dict(pl, custom_sections=custom_secs)
+            return dict(pl, transitions=trans)
 
         self._run_partial_update("Re-arranging song sections & transitions…", None, _upd, list(E.PARTS))
 

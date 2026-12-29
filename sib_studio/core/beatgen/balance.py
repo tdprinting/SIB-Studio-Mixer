@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from .drums import apply_swing, swing_for
+from . import country_trap
 
 
 DENSITY = {"open": "Spacious", "balanced": "Balanced", "full": "Full", "original": "Original"}
@@ -120,7 +121,7 @@ def calibrate(audio, sr, plan, part):
         return
     if part == "counter" and (not (plan.get("sketch") or {}).get("follow") or plan.get("vocal_hook")):
         return
-    natural = plan["style"] == "country"
+    natural = plan["style"] == "country" and not country_trap.rhythm_bus(plan, part)
     target = {"drums": -20 if natural else -15.5, "bass": -21 if natural else -17,
               "chords": -26 if natural else -25, "melody": -26.5 if natural else -22.5,
               "counter": -29.5}[part]

@@ -445,6 +445,31 @@ def test_recording_alignment_follows_depth_and_manual_part_ownership():
         assert part in E.performance_changes(p, dict(p, edited_parts=[part]))
 
 
+def test_short_violin_answers_keep_both_bow_directions_in_balance():
+    sr = 24000
+    peaks = []
+    with session.read_banks():
+        for key in (42, 49, 51, 52, 55, 57, 59, 60, 62, 66, 69, 76, 83, 86):
+            notes = [(0., key, 76, .18, None), (.5, key, 76, .18, None)]
+            audio = session.play("strings", notes, sr, sr, expressive=True, natural=True, align=True)
+            a, b = np.split(audio, 2)
+            assert not np.array_equal(a, b)
+            for y in (a,b):
+                energy = np.mean(y.reshape(50, -1)**2, axis=1)
+                peaks.append(10*np.log10(energy.max()))
+                assert np.argmax(energy > .35*energy.max()) <= 14
+                if key in (59, 60):
+                    # Both alternates in this zone had a flat sustained bow.
+                    sample = y[round(sr*.02):round(sr*.27)].mean(axis=1)
+                    spectrum = abs(np.fft.rfft(sample*np.hanning(len(sample)), n=sr*4))
+                    cents = np.arange(-50, 51)
+                    hz = 440*2**((key-69)/12.)
+                    bins = 4*hz*2**(cents[:,None]/1200.) * np.arange(1,9)
+                    energy = np.interp(bins, np.arange(len(spectrum)), spectrum).sum(1)
+                    assert abs(cents[np.argmax(energy)]) < 9
+    assert np.ptp(peaks) < 5.
+
+
 def test_wind_chords_keep_independent_releases_and_midi_gates():
     p = rap()
     p = dict(p, sounds=dict(p["sounds"], chords="live:clarinet"))

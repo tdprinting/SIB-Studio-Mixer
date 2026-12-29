@@ -10,6 +10,19 @@ from scipy import signal
 
 VOICES = ["kick", "snare", "clap", "hat", "openhat", "rim", "perc"]
 EXTRA_VOICES = ("shaker", "crash", "logdrum", "snap", "cowbell", "htom","ltom","ride","pedal","cabasa","deadpluck")
+# These players share a row in the sequencer but keep their own samples.
+GRID_ROWS = {"shaker": "hat", "snap": "clap"}
+
+
+def grid_players(rests, play):
+    """Resolve shared sequencer rows for one visit to a section."""
+    players = {}
+    for other, row in GRID_ROWS.items():
+        if row in rests and play and other in play:
+            players[row] = other
+        elif other in rests and row not in rests:
+            players[row] = row
+    return players
 
 
 def _g(*steps, p=1.0, n=16):
@@ -138,8 +151,7 @@ STYLE_WORDS = {
                 "western swing", "texas shuffle"],
     "rage": ["rage", "hypertrap", "carti", "yeat", "ken carson", "opium", "supersaw"],
     "melodic_trap": ["melodic trap", "piano trap", "polo g", "lil durk", "rod wave", "lil baby", "pain beat",
-                     "atmospheric rap", "late night rap", "late-night rap", "psychedelic trap",
-                     "hazy trap", "atmospheric trap", "moody rap", "dark rap"],
+                      "psychedelic trap", "hazy trap", "atmospheric trap", "ambient trap", "spacious trap"],
     "detroit": ["detroit", "flint", "tee grizzley", "michigan", "rio da yung"],
     "pluggnb": ["pluggnb", "plugg", "cloud rap", "summrs", "autumn", "dreamy trap"],
     "latin_trap": ["latin trap", "reggaeton", "dembow", "bad bunny", "perreo", "latin"],
@@ -353,21 +365,22 @@ def events_to_grid(events, bar=0):
     grid = {v: [False] * 16 for v in VOICES}
     lo, hi = bar * 16, (bar + 1) * 16
     for st, v, _vel in events:
-        v_map = "hat" if v == "shaker" else v
+        v_map = GRID_ROWS.get(v, v)
         if v_map in grid and lo - 0.25 <= st < hi - 0.01:
             idx = int(round(st - lo)) % 16
             grid[v_map][idx] = True
     return grid
 
 
-def apply_grid_to_events(events, grid, bars=4):
+def apply_grid_to_events(events, grid, bars=4, *, players=None):
     """Replace quantized drum steps across `bars` with the user's 16-step sequencer grid (preserving fractional rolls)."""
     out = []
+    players = players or {}
     # Keep fractional hat/snare rolls from existing events if that voice is enabled at all
     for st, v, vel in events:
-        v_map = "hat" if v == "shaker" else v
+        v_map = GRID_ROWS.get(v, v)
         if abs(st - round(st)) > 0.08 and v_map in grid and any(grid[v_map]):
-            out.append((st, v, vel))
+            out.append((st, players.get(v_map, v), vel))
     kick_by_bar = []
     for b in range(bars):
         o = b * 16
@@ -386,7 +399,7 @@ def apply_grid_to_events(events, grid, bars=4):
                     vel = 94 if s % 4 == 0 else 72
                 else:
                     vel = 88
-                out.append((float(o + s), v, vel))
+                out.append((float(o + s), players.get(v, v), vel))
     out.sort(key=lambda e: e[0])
     return out, kick_by_bar
 
@@ -394,7 +407,7 @@ def apply_grid_to_events(events, grid, bars=4):
 def _slot(st, voice):
     """Cell shown for a performed stroke, including anticipated downbeats."""
     b, s = divmod(max(0, int(st + .08)), 16)
-    return b, "hat" if voice == "shaker" else voice, s
+    return b, GRID_ROWS.get(voice, voice), s
 
 
 def _grid_hits(events, bars):
@@ -427,19 +440,19 @@ def events_to_grid_bars(events, bars=4):
     return grid_bars
 
 
-def apply_grid_bars_to_events(grid_bars, style="trap", *, performed=(), original=()):
+def apply_grid_bars_to_events(grid_bars, style="trap", *, performed=(), original=(), players=None):
     """Expand a multi-bar rich sequencer model (with velocity + 1x/2x/3t/4x rolls) into drum events & kick_by_bar."""
     out = []
     kick_by_bar = []
     played = _grid_hits(performed, len(grid_bars))
     unedited = _grid_hits(original, len(grid_bars)) if original else {}
-    hat_voice = "shaker" if STYLES.get(style, {}).get("hats") == "shaker" else "hat"
+    voices = {"hat": "shaker"} if STYLES.get(style, {}).get("hats") == "shaker" else {}
+    voices.update(players or {})
     for b, bar_dict in enumerate(grid_bars):
         o = b * 16
         kicks = []
         for v in VOICES:
             cells = bar_dict.get(v) or []
-            emit_v = hat_voice if v == "hat" else v
             for s in range(min(16, len(cells))):
                 c = cells[s]
                 on = bool(c.get("on")) if isinstance(c, dict) else bool(c)
@@ -460,6 +473,11 @@ def apply_grid_bars_to_events(grid_bars, style="trap", *, performed=(), original
                     if div == min(4, len(old)) and (div != min(4, len(hits))
                             or c.get("vel") == max(w for _, _, w in old)):
                         hits = old
+                # A roll on an existing snap or shaker should still use that
+                # recording, even if the same row has claps or hats elsewhere.
+                emit_v = voices.get(v, v)
+                if hits and all(h == hits[0][1] for _, h, _ in hits):
+                    emit_v = hits[0][1]
                 if isinstance(c, dict) and div == min(4, len(hits)):
                     peak = max(w for _, _, w in hits)
                     if c.get("vel") == peak:
@@ -476,7 +494,7 @@ def apply_grid_bars_to_events(grid_bars, style="trap", *, performed=(), original
     return out, kick_by_bar
 
 
-def hook_changes(original, edited, bars, *, link_backbeat=False):
+def hook_changes(original, edited, bars, *, link_backbeat=False, previous=(), local_kit=False):
     """Keep only changed cells. Unwritten cells can still vary on returning hooks."""
     before, after = (_grid_hits(events, bars) for events in (original, edited))
     linked = ("snare", "clap", "rim") if link_backbeat else ()
@@ -496,8 +514,15 @@ def hook_changes(original, edited, bars, *, link_backbeat=False):
             # just the edited step, including the empty layer(s) and lag.
             steps = {s for voice in linked for s in row.get(voice, ())}
             for s in sorted(steps, key=int):
+                written = [v for v in linked if s in row.get(v, ())]
                 for voice in linked:
-                    row.setdefault(voice, {})[s] = after.get((b, voice, int(s)), [])
+                    hits = after.get((b, voice, int(s)), [])
+                    # A linked layer is part of the edited hand's sound. If a
+                    # different visit rests that hand, leave its substitute
+                    # alone, especially an isolated snap on the clap row.
+                    if local_kit and voice not in written:
+                        hits = {"with": written, "hits": hits}
+                    row.setdefault(voice, {})[s] = hits
         if "kick" in row and any(not isinstance(value, int) for value in row["kick"].values()):
             # Replacing the kick rhythm programs that bar on every hook.
             # The drummer's variations may otherwise add an unwanted kick
@@ -507,12 +532,35 @@ def hook_changes(original, edited, bars, *, link_backbeat=False):
         for voice in row:
             if voice not in linked and not any((b, voice, s) in after for s in range(16)):
                 row[voice] = {}
+        if row and b < len(previous):
+            # Writing a new pattern onto an explicitly cleared row must not
+            # bring the returning drummer's old fills back into its gaps.
+            # Restoring the original row hands it back to the player.
+            for voice, prior in previous[b].items():
+                if voice in row and row[voice] and (not prior or len(prior) == 16):
+                    row[voice] = {str(s): after.get((b, voice, s), []) for s in range(16)}
         if row and not any((b, voice, s) in after for voice in VOICES for s in range(16)):
             changes[b] = {voice: {} for voice in VOICES}
     return changes
 
 
-def edit_hooks(events, chart, changes):
+def _hand_layers(row, silent):
+    """Resolve companion layers without turning a skipped edit into a cleared row."""
+    result = {}
+    for voice, slots in row.items():
+        if not slots or voice not in ("snare", "clap", "rim"):
+            result[voice] = slots
+            continue
+        for step, value in slots.items():
+            if isinstance(value, dict):
+                if all(hand in silent for hand in value["with"]):
+                    continue
+                value = value["hits"]
+            result.setdefault(voice, {})[step] = value
+    return result
+
+
+def edit_hooks(events, chart, changes, *, rests=(), players=None):
     """Apply sparse edits after fills, respecting section masks and rests."""
     edits = {}
     for i, (bar, _, parts) in enumerate(chart):
@@ -520,7 +568,8 @@ def edit_hooks(events, chart, changes):
             continue
         row = changes[bar.i % len(changes)]
         if row:
-            edits[i] = row
+            silent = rests[i].difference((players or {}).get(i, ())) if rests else ()
+            edits[i] = _hand_layers(row, silent)
     peaks = {}
     for t, v, vel in events:
         key = _slot(t, v)
@@ -542,7 +591,7 @@ def edit_hooks(events, chart, changes):
                     result.extend((16*b+t, v, vel) for t, v, vel in hits)
     # Clear hats/perc also clears accompanying tom and pedal fills. A blank
     # bar stays silent, including crash cymbals for a returning hook.
-    sounding = {_slot(t, v)[0] for t, v, _ in result if v in VOICES or v == "shaker"}
+    sounding = {_slot(t, v)[0] for t, v, _ in result if v in VOICES or v in GRID_ROWS}
     tops = {_slot(t, v)[0] for t, v, _ in result if v in ("hat", "shaker", "openhat", "rim", "perc")}
     rests = edits.keys() - sounding
     played_tops = {_slot(t, v)[0] for t, v, _ in events if v in ("hat", "shaker", "openhat", "rim", "perc")}
@@ -550,7 +599,7 @@ def edit_hooks(events, chart, changes):
     kept = []
     for t, v, vel in result:
         b = _slot(t, v)[0]
-        if b in rests or b in cleared and v in EXTRA_VOICES and v != "crash":
+        if b in rests or b in cleared and v in EXTRA_VOICES and v not in ("crash", "snap"):
             continue
         # An anticipated downbeat belongs to the next bar. After an explicit
         # bar of silence let it enter exactly on one, preserving its accent.

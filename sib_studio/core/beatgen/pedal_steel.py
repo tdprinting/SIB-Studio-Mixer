@@ -1,8 +1,6 @@
 """Pedal-steel-style phrasing performed with the bank's electric guitar recordings."""
 from __future__ import annotations
 
-import random
-
 import numpy as np
 
 from . import drums, guitar, studio_depth, theory
@@ -10,6 +8,7 @@ from . import drums, guitar, studio_depth, theory
 
 def perform(plan, part, score, feel, strength):
     """Pick, then bring the note up with the volume pedal as the bar settles."""
+    from . import performance
     swing = drums.swing_for(plan)
     if (part not in ("melody", "counter") or not studio_depth.active(plan)
             or part in plan.get("edited_parts", ()) or not plan.get("guitar")):
@@ -17,10 +16,11 @@ def perform(plan, part, score, feel, strength):
     config = plan["guitar"]
     step = 15./plan["bpm"]
     scale = set(theory.scale_notes(plan["root"], plan["scale"]))
-    rng = random.Random(config["seed"] ^ (0x6F77 if part == "melody" else 0x189A))
+    touch_at = performance.expression(plan, part, config["seed"] ^ (0x6F77 if part == "melody" else 0x189A))
     take = []
     last_slide = -16.
     for t, d, m, v, *_ in sorted(score, key=lambda n: n[0]):
+        rng = touch_at(t)
         # Pick a little ahead of the intended swell. A generated passage is
         # monophonic; the row of ordinary MIDI notes stays editable.
         drift = (feel[0]*.44 + rng.uniform(-6., 9.))*strength*.001

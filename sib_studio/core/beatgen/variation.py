@@ -101,7 +101,9 @@ def remembers_comparison(p):
     from . import songcraft
     if p.get("custom_sections"):
         return False
-    return (songcraft.active(p, "open_hook") or bool((p.get("design") or {}).get("omit_parts"))
+    design = p.get("design") or {}
+    return (songcraft.active(p, "open_hook") or bool(design.get("omit_parts") or design.get("section_parts")
+                                                     or design.get("section_lengths") or design.get("omit_hits"))
             or bool(p.get("take") and p.get("length") not in ("loop", "loop8") and songcraft.active(p)))
 
 
@@ -134,10 +136,15 @@ def signature(p, *, played=None):
                     break
             if not phrase:
                 phrase = [(round(t), 0) for t, name, v in played["drums"] if name == "kick" and t < 64]
+            if not phrase:
+                phrase = [(round(t), 0) for t, _, _ in played["drums"] if t < 64]
     if not phrase:
         return {}
     design = p.get("design",{})
     omitted = design.get("omit_parts", ()) if comparison else ()
+    if comparison and design.get("section_parts"):
+        omitted = {part for part in ("chords", "melody", "counter", "bass", "drums")
+                   if not any(t < 64 for t, *_ in played[part])}
     kicks = [round(i*16+t) for i,row in enumerate(p["kick_by_bar"][:2]) for t in row]
     if comparison:
         kicks = [t for t, voice, _ in played["drums"] if voice == "kick" and t < 32]

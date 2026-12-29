@@ -159,6 +159,7 @@ def smooth_gain_db(target_db: np.ndarray, rate: float, attack_s: float, release_
 
 
 CTRL_BLOCK = 32
+_PRINT_FRAMES = CTRL_BLOCK * 4096
 
 
 def block_level_db(x_mono: np.ndarray, block: int = CTRL_BLOCK, mode: str = "peak") -> np.ndarray:
@@ -173,19 +174,30 @@ def block_level_db(x_mono: np.ndarray, block: int = CTRL_BLOCK, mode: str = "pea
     return lin_to_db(lv)
 
 
-def expand_ctrl(gain_db_ctrl: np.ndarray, n: int, block: int = CTRL_BLOCK) -> np.ndarray:
+def _control_chunks(gain_db_ctrl, n, block=CTRL_BLOCK):
+    """Interpolate on the global clock, including half blocks at either end."""
     centers = (np.arange(len(gain_db_ctrl)) + 0.5) * block
-    if render_dsp.active.get() and n > 262144:
+    for start in range(0, n, _PRINT_FRAMES):
+        end = min(n, start+_PRINT_FRAMES)
+        yield slice(start, end), np.interp(np.arange(start, end), centers, gain_db_ctrl).astype(np.float32)
+
+
+def expand_ctrl(gain_db_ctrl: np.ndarray, n: int, block: int = CTRL_BLOCK) -> np.ndarray:
+    if render_dsp.active.get() and n > _PRINT_FRAMES:
         result = np.empty(n, dtype=np.float32)
-        for start in range(0, n, 262144):
-            end = min(n, start+262144)
-            result[start:end] = np.interp(np.arange(start, end), centers, gain_db_ctrl)
+        for region, values in _control_chunks(gain_db_ctrl, n, block):
+            result[region] = values
         return result
+    centers = (np.arange(len(gain_db_ctrl)) + 0.5) * block
     return np.interp(np.arange(n), centers, gain_db_ctrl).astype(np.float32)
 
 
 def _detector(x, sidechain=None):
     sc = as2d(x if sidechain is None else sidechain)
+    if sc.shape[1] == 2:
+        return np.maximum(np.abs(sc[:, 0]), np.abs(sc[:, 1]))
+    if sc.shape[1] == 1:
+        return np.abs(sc[:, 0])
     return np.max(np.abs(sc), axis=1)
 
 
@@ -194,7 +206,15 @@ def compressor(x, sr, threshold_db=-18.0, ratio=4.0, attack_ms=10.0, release_ms=
                knee_db=6.0, makeup_db=0.0, auto_makeup=False, mix=1.0, sidechain=None,
                detector="peak", return_gr=False):
     x = as2d(x)
-    lv = block_level_db(_detector(x, sidechain), mode=detector)
+    printing = render_dsp.active.get() and len(x) > _PRINT_FRAMES
+    if printing:
+        # Bound the scratch space for long beats. Keep one continuous
+        # control-rate envelope, even with an external key.
+        key = x if sidechain is None else as2d(sidechain)
+        lv = np.concatenate([block_level_db(_detector(key[i:i+_PRINT_FRAMES]), mode=detector)
+                             for i in range(0, len(key), _PRINT_FRAMES)])
+    else:
+        lv = block_level_db(_detector(x, sidechain), mode=detector)
     over = lv - threshold_db
     gr = np.zeros_like(lv)
     k = max(knee_db, 0.0)
@@ -208,9 +228,15 @@ def compressor(x, sr, threshold_db=-18.0, ratio=4.0, attack_ms=10.0, release_ms=
     makeup = makeup_db
     if auto_makeup:
         makeup += -threshold_db * (1 - 1 / ratio) * 0.5
-    g = db_to_lin(expand_ctrl(gr, len(x)) + makeup)[:, None]
-    wet = x * g
-    out = (wet * mix + x * (1 - mix)).astype(np.float32)
+    if printing:
+        out = np.empty_like(x)
+        for region, reduction in _control_chunks(gr, len(x)):
+            wet = x[region] * db_to_lin(reduction+makeup)[:, None]
+            out[region] = wet if mix == 1. else wet * mix + x[region] * (1-mix)
+    else:
+        g = db_to_lin(expand_ctrl(gr, len(x)) + makeup)[:, None]
+        wet = x * g
+        out = (wet * mix + x * (1 - mix)).astype(np.float32)
     if return_gr:
         return out, gr
     return out
@@ -231,19 +257,41 @@ def gate_expander(x, sr, threshold_db=-45.0, ratio=4.0, range_db=-40.0, attack_m
     return (x * db_to_lin(expand_ctrl(gr, len(x)))[:, None]).astype(np.float32)
 
 
-def limiter(x, sr, ceiling_db=-1.0, release_ms=60.0, lookahead_ms=3.0, input_gain_db=0.0):
-    x = as2d(x) * db_to_lin(input_gain_db)
-    ceil = db_to_lin(ceiling_db)
-    peak = np.max(np.abs(x), axis=1)
-    need = np.minimum(1.0, ceil / np.maximum(peak, EPS))
-    la = max(1, int(lookahead_ms / 1000 * sr))
-    need = minimum_filter1d(need, size=2 * la + 1)
-    nb = int(np.ceil(len(need) / CTRL_BLOCK))
-    pad = nb * CTRL_BLOCK - len(need)
-    blk = np.pad(need, (0, pad), constant_values=1.0).reshape(nb, CTRL_BLOCK).min(axis=1)
+def _limit_curve(need, sr, release_ms):
+    full = len(need) // CTRL_BLOCK * CTRL_BLOCK
+    blk = need[:full].reshape(-1, CTRL_BLOCK).min(axis=1)
+    if full < len(need):
+        blk = np.append(blk, need[full:].min())
     gdb = lin_to_db(blk)
     gdb = smooth_gain_db(gdb, sr / CTRL_BLOCK, 0.0001, release_ms / 1000.0)
-    gdb = minimum_filter1d(gdb, size=3)
+    return minimum_filter1d(gdb, size=3)
+
+
+def limiter(x, sr, ceiling_db=-1.0, release_ms=60.0, lookahead_ms=3.0, input_gain_db=0.0):
+    x = as2d(x)
+    gain, ceil = db_to_lin(input_gain_db), db_to_lin(ceiling_db)
+    la = max(1, int(lookahead_ms / 1000 * sr))
+    if render_dsp.active.get() and len(x) > _PRINT_FRAMES:
+        # Look both ways at every join. Carry the per-frame ceiling through
+        # the release pass, without a full double-precision stereo copy.
+        need = np.empty(len(x), dtype=np.result_type(x, gain, ceil))
+        for start in range(0, len(x), _PRINT_FRAMES):
+            end = min(len(x), start+_PRINT_FRAMES)
+            first = max(0, start-la)
+            peak = _detector(x[first:end+la]) * gain
+            limit = np.minimum(1., ceil / np.maximum(peak, EPS))
+            need[start:end] = minimum_filter1d(limit, size=2*la+1)[start-first:end-first]
+        gdb = _limit_curve(need, sr, release_ms)
+        out = np.empty_like(x)
+        for region, reduction in _control_chunks(gdb, len(x)):
+            g = np.minimum(db_to_lin(reduction), need[region])
+            out[region] = np.clip(x[region] * gain * g[:, None], -ceil, ceil)
+        return out
+    x = x * gain
+    peak = np.max(np.abs(x), axis=1)
+    need = np.minimum(1.0, ceil / np.maximum(peak, EPS))
+    need = minimum_filter1d(need, size=2 * la + 1)
+    gdb = _limit_curve(need, sr, release_ms)
     g = db_to_lin(expand_ctrl(gdb, len(x)))
     g = np.minimum(g, need)  # guarantee the ceiling
     out = x * g[:, None]

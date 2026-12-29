@@ -717,6 +717,10 @@ def test_backing_menu_switches_only_the_requested_setting(monkeypatch, tmp_path)
             assert take.toolTip() and take.toolTip() == option.toolTip()
         spec = next(p for p in E.BEAT_PRESETS if p["name"].endswith("Cross town"))
         panel.apply_preset(spec)
+        # Presets describe a vocal arrangement, but the artist opts in.
+        assert not panel._options()["beat_vocals"]
+        assert not E.voices.used(E.make_plan(**panel._options(), seed=33))
+        panel.include_voice.setChecked(True)
         panel.plan = E.make_plan(**panel._options(), seed=33)
         panel._sync_band(panel.plan)
         assert panel.plan["vocal_hook"]["mode"] == "duet"

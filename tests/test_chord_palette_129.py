@@ -197,7 +197,8 @@ def test_the_bow_or_pick_carries_the_suspension_into_the_third(idea, seed, playe
 
 
 def test_add9_is_in_the_played_guitar_grip_even_without_the_melody_player():
-    p = E.make_plan("country pop ballad with lush chords", seed=5406, length="loop8", flow="auto")
+    p = E.make_plan("country pop ballad with lush chords", seed=5406, length="loop8", flow="auto",
+                    progression="country_classic")
     assert E.song_chords(p)[0] == "Dadd9"
     p = dict(p, custom_sections=[["Hook", 8, 1., ["chords", "bass"]]])
     score = E.arrange(p)[0]

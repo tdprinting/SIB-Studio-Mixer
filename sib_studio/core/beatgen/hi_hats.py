@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from . import balance, flow, interplay
+from . import balance, country_trap, flow, interplay
 
 
 STYLES = {
@@ -21,6 +21,13 @@ PITCHES = {
     "flat": ("Unchanged", "Keep the kit’s tuning on every stroke."),
     "down": ("Falling", "Lower each stroke of a triplet or fast roll. Single hits and open hats stay in tune."),
     "up": ("Rising", "Start the roll low and climb back to the kit’s normal pitch on the accent."),
+}
+TIMINGS = {
+    "auto": ("Follow groove", "Shape the offbeats in pairs of bars. Humanize controls the timing and accents."),
+    "tight": ("On the grid", "Set single closed-hat offbeats exactly on the swung grid."),
+    "behind": ("Behind the beat", "Let the offbeats trail the kick slightly for a more relaxed feel."),
+    "ahead": ("Ahead of the beat", "Lean into the next beat without speeding up the song."),
+    "written": ("Original timing", "Keep the drummer’s original hat timing and accents."),
 }
 _HATS = ("hat", "openhat")
 _NAMES = r"(?:hi(?:gh)?[ -]?)?hats?"
@@ -46,11 +53,31 @@ def _phrasing(pattern):
 
 _PATTERNS = [(mode, _phrasing(pattern)) for mode, pattern in _DIRECTIONS]
 _LOCAL = _phrasing("|".join(p for _, p in _DIRECTIONS) + "|hard|aggressive")
+_TIMING_CUES = {
+    "behind": _phrasing(r"late|laid[ -]back|dragging|(?:slightly |just )?behind (?:the )?beat"),
+    "ahead": _phrasing(r"early|pushed|(?:slightly |just )?ahead of (?:the )?beat"),
+    "tight": _phrasing(r"tight|quantized|on (?:the )?grid"),
+}
+
+
+def timing_text(text):
+    """In 'hats behind the beat', beat describes placement, not song length."""
+    text = text or ""
+    for cue in _TIMING_CUES.values():
+        text = cue.sub("hats", text)
+    return text
 
 
 def style_text(text):
     """Keep 'double time hats' local to the cymbals, even in a half-time song."""
-    return _LOCAL.sub(" ", _TUNED.sub("hats", text or ""))
+    return _LOCAL.sub(" ", _TUNED.sub("hats", timing_text(text)))
+
+
+def timing_request(text):
+    for mode, cue in _TIMING_CUES.items():
+        for match in cue.finditer(text or ""):
+            if not re.search(_NEGATIVE + r"$", text[:match.start()], re.I):
+                return mode
 
 
 def pitch_request(text):
@@ -80,13 +107,14 @@ def request(text):
 
 
 def available(plan):
-    return (plan.get("style") in ("trap", "melodic_trap", "rnb")
+    return ((plan.get("style") in ("trap", "melodic_trap", "rnb") and interplay.supported(plan)
+             or country_trap.active(plan))
             and (plan.get("design") or {}).get("version") == 2
             and (plan.get("rhythm") or {}).get("groove_version") == 2
             and plan.get("sounds", {}).get("drums") != "kit:ref"
             and "drums" not in plan.get("edited_parts", ())
             and "drums" not in plan["design"].get("omit_parts", ())
-            and not plan.get("instrument_clip") and interplay.supported(plan))
+            and not plan.get("instrument_clip"))
 
 
 def style(plan):
@@ -98,6 +126,86 @@ def change(plan, mode):
     if mode not in STYLES or not available(plan) or plan.get("density") == "original":
         raise ValueError("Choose a generated trap or R&B drum part.")
     return dict(plan, design=dict(plan["design"], hat_style=mode))
+
+
+def can_time(plan):
+    return available(plan) and plan.get("density") != "original" and style(plan) != "off"
+
+
+def timing(plan):
+    mode = (plan.get("design") or {}).get("hat_timing")
+    return mode if mode in TIMINGS and can_time(plan) else "written"
+
+
+def performed_timing(plan, pattern):
+    mode = timing(plan)
+    # A request for straight eighths or sixteenths keeps its pulse. A
+    # separate, explicit timing choice can still push or relax those strokes.
+    if mode == "auto" and (pattern in ("straight", "eighths", "sixteenths")
+                           or plan["rhythm"]["fills"] == "off"):
+        return "written"
+    return mode
+
+
+def change_timing(plan, mode):
+    if mode not in TIMINGS or not can_time(plan):
+        raise ValueError("Choose a generated hi-hat pattern first.")
+    design = dict(plan["design"])
+    if mode == "written":
+        design.pop("hat_timing", None)
+    else:
+        design["hat_timing"] = mode
+    return dict(plan, design=design)
+
+
+# Milliseconds at full Humanize. The first bar sets up a pickup and the
+# second answers it on the other side of the backbeat. The downbeats stay put.
+_FEEL = {
+    "float": ((15, 7, 18, 5), (8, 16, 6, 12)),
+    "late": ((8, 16, 4, 12), (15, 5, 12, 3)),
+    "swing": ((21, 9, 15, 5), (12, 19, 6, 14)),
+    "push": ((-5, -11, 3, -7), (-9, 2, -6, -12)),
+}
+
+
+def offbeats(plan, mode, bar, kit):
+    """Perform single closed eighths after all rolls, before sequencer edits."""
+    if mode == "written" or not kit or bar.role not in ("Hook", "Verse", "Loop", "Loop A", "Loop B"):
+        return kit
+    from . import songcraft
+    amount = plan["humanize"]
+    if mode == "auto" and amount <= 0:
+        return kit
+    seed = plan["rhythm"]["seed"]
+    side = (seed//23 + bar.i + bar.visit) % 2
+    profile = songcraft.profile(plan)
+    phrase = _FEEL.get(profile, _FEEL["float"])[side]
+    accent = (seed//11 + bar.phrase + bar.visit + 2*side) % 4
+    kicks = {round(t) for t,k,_ in kit if k == "kick"}
+    hands = [t for t,k,_ in kit if k in balance.CYMBALS + balance.BACK]
+    out = []
+    for t, name, v in kit:
+        step = round(t)
+        # Leave complete rolls, split-hand triplets and open/closed chokes
+        # untouched. The entire figure uses one swing and tuning decision.
+        if (name == "hat" and step % 4 == 2 and abs(t-step) <= .075 and step+.1 < bar.cut
+                and not any(0 < abs(u-t) < .86 for u in hands)):
+            beat = step//4
+            if mode == "tight":
+                lag = 0.
+            elif mode == "auto":
+                lag = phrase[beat]*amount
+                if step in kicks:
+                    lag *= .35
+                v = max(1, min(127, v + round(amount*(12 if beat == accent else -4))))
+            else:
+                lag = (9. if mode == "behind" else -6.) + amount*(phrase[beat]-8)*.16
+            # The sequencer assigns anticipations up to .08 steps to the
+            # next cell. Stay within that cell and the flat part of the swing
+            # curve even at high tempo, including across an edit and reload.
+            t = round(step + max(-.065, min(.095, lag*plan["bpm"]/15000.)), 5)
+        out.append((t, name, v))
+    return sorted(out, key=lambda hit: hit[0])
 
 
 def can_tune(plan):

@@ -65,7 +65,7 @@ def test_duet_cue_is_saved_with_the_singers_across_rerolls_and_chord_edits(monke
         assert "duet_cue" not in old.get("vocal_hook", {})
 
 
-@pytest.mark.parametrize("seed,bar,expected", [(92179,7,62), (92120,40,67), (92172,41,63)])
+@pytest.mark.parametrize("seed,bar,expected", [(92179,7,62), (92120,36,67), (92172,41,63)])
 def test_held_duet_vowels_leave_the_third_and_featured_guitar_clear(seed, bar, expected):
     p = E.make_plan("Full slow R&B song with jazz guitar, Stage 73, warm electric bass and a wordless duet",
                     seed=seed, root=3, scale="major", style="rnb", mood="romantic", bpm=76,
@@ -83,8 +83,8 @@ def test_held_duet_vowels_leave_the_third_and_featured_guitar_clear(seed, bar, e
 
 
 @pytest.mark.parametrize("text,seed,bar,part,pitches", [
-    ("R&B song with a wordless duet and electric bass", 92145, 16, "counter", [70, 71, 70, 68]),
-    ("R&B at 78 bpm with wordless vocals", 92186, 34, "melody", [63, 68, 67]),
+    ("R&B song with a wordless duet and electric bass", 92145, 4, "counter", [70, 71, 70, 68]),
+    ("R&B at 78 bpm with wordless vocals", 92186, 26, "melody", [63, 68, 67]),
     ("soulful R&B at 86 bpm with guitar and piano", 92163, 16, "melody", [63, 66, 65]),
 ])
 def test_bass_waits_for_a_held_suspension_without_changing_the_hook(text, seed, bar, part, pitches):

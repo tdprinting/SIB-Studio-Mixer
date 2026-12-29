@@ -5,7 +5,7 @@ import re
 
 import numpy as np
 
-from . import songcraft, theory
+from . import country_trap, songcraft, theory
 
 
 VOICES = {
@@ -22,7 +22,7 @@ _TONE = {"classic": "classic", "original": "classic",
          "distorted": "driven", "driven": "driven", "overdriven": "driven",
          "dirty": "driven", "gritty": "driven", "saturated": "driven"}
 _BASS = r"(?:808s?|sub(?:[ -]?bass)?|bass)"
-_MODIFIER = r"(?:"+"|".join(_TONE)+r"|sliding|gliding|low|heavy)"
+_MODIFIER = r"(?:"+"|".join(_TONE)+r"|sliding|gliding|low|heavy|melodic|moving)"
 _REQUEST = re.compile(rf"\b({_MODIFIER}(?:[ ,\-]+(?:and[ ]+)?{_MODIFIER}){{0,4}})[ ,\-]+{_BASS}\b")
 
 
@@ -35,7 +35,7 @@ def style_text(text):
 
 
 def _generated(plan):
-    return (plan.get("style") in ("trap", "melodic_trap", "rnb")
+    return ((plan.get("style") in ("trap", "melodic_trap", "rnb") or country_trap.active(plan))
             and "bass" not in (plan.get("design") or {}).get("omit_parts", ())
             and songcraft.supported(plan))
 
@@ -73,17 +73,47 @@ def glide_amount(text):
         return .85
 
 
+def pickup_request(text):
+    """Distinguish movement in the sub from a melodic lead or guitar pickup."""
+    text = (text or "").lower()
+    if re.search(rf"\b(?:(?:no|skip|avoid|without) (?:any )?(?:melodic |moving )?{_BASS} "
+                 rf"(?:pickups?|runs?|fills?|movement)|(?:simple|static|root[ -]only) {_BASS}|"
+                 rf"(?:no|without) (?:a )?(?:moving|melodic) {_BASS}|root notes only)\b", text):
+        return False
+    if (re.search(rf"\b{_BASS} (?:with )?(?:melodic )?(?:pickups?|runs?|movement)\b", text)
+            or any(re.search(r"\b(?:melodic|moving)\b", m[1]) for m in _REQUEST.finditer(text))):
+        return True
+
+
+def _allow_harmonics(text):
+    """A guitar harmonic or a vocal harmony is not a bass instruction."""
+    return not re.search(rf"\b(?:no|without|skip|avoid) (?:any )?(?:extra )?"
+                         rf"(?:{_BASS}|low[ -]note) harmonics?\b", text or "", re.I)
+
+
 def defaults(plan):
     """Resolve once. A new melody or different kit must not change the 808."""
     wanted, deep = request(plan.get("idea"))
     if not wanted:
         feel = songcraft.profile(plan)
         choices = {"float": ("round", "round", "classic"), "swing": ("round", "punch", "classic"),
+                   "trap": ("round", "punch", "round"),
                    "late": ("round", "driven", "classic"), "push": ("punch", "driven", "punch")}
         wanted = choices[feel][(plan["seed"] ^ 0x92B5) % 3]
     settings = {"sub_voice": wanted}
+    if _allow_harmonics(plan.get("idea")):
+        settings["sub_harmonics"] = 1
+    if plan.get("rap") and plan["density"] != "original":
+        settings["sub_connections"] = 1
     if deep:
         settings["low_808"] = 1
+    pickup = pickup_request(plan.get("idea"))
+    if pickup is None:
+        # Keep some takes on a pedal, especially in the slower R&B pocket.
+        pickup = (not plan.get("fixed_harmony") and not country_trap.active(plan)
+                  and plan["seed"] % (4 if plan["style"] == "rnb" else 2) == 0)
+    if pickup and can_phrase(plan):
+        settings["sub_pickups"] = 1
     return settings
 
 
@@ -103,7 +133,14 @@ def voice(plan):
 def label(plan):
     """Identify the actual sound printed to the stem, including dry comparisons."""
     name = VOICES[voice(plan) or "classic"][0]
-    return name+" 808"+(" · low register" if low(plan) else "")
+    return (name+" 808"+(" · low register" if low(plan) else "")
+            + (" · low-note harmonics" if harmonics(plan) else "")
+            + (" · melodic pickups" if melodic(plan) else ""))
+
+
+def harmonics(plan):
+    return ((plan.get("design") or {}).get("sub_harmonics") == 1
+            and voice(plan) in _PRESENCE)
 
 
 def low(plan):
@@ -113,7 +150,17 @@ def low(plan):
             and _generated(plan))
 
 
-def change(plan, *, tone=None, lower=None):
+def can_phrase(plan):
+    return (_generated(plan) and plan["rhythm"]["sub"] and plan["rhythm"]["bass"] == "auto"
+            and plan["density"] != "original"
+            and not {"bass", "drums"}.intersection(plan.get("edited_parts", ())))
+
+
+def melodic(plan):
+    return (plan.get("design") or {}).get("sub_pickups") == 1 and can_phrase(plan)
+
+
+def change(plan, *, tone=None, lower=None, pickups=None, presence=None):
     if not supported(plan) and not (tone is None and lower is False and low(plan)):
         raise ValueError("Choose a generated SIB 808 part.")
     design = dict(plan["design"])
@@ -121,6 +168,13 @@ def change(plan, *, tone=None, lower=None):
         if tone not in VOICES:
             raise ValueError("Choose an available 808 sound.")
         design["sub_voice"] = tone
+    if presence is not None:
+        if design.get("sub_voice") not in _PRESENCE:
+            raise ValueError("Choose the Round or Punch 808 to shape its low-note harmonics.")
+        if presence:
+            design["sub_harmonics"] = 1
+        else:
+            design.pop("sub_harmonics", None)
     if lower is not None:
         if "bass" in plan.get("edited_parts", ()):
             raise ValueError("Use the piano roll to move your written bass notes.")
@@ -128,6 +182,13 @@ def change(plan, *, tone=None, lower=None):
             design["low_808"] = 1
         else:
             design.pop("low_808", None)
+    if pickups is not None:
+        if not can_phrase(plan):
+            raise ValueError("Choose Auto bass with a generated drum and 808 part.")
+        if pickups:
+            design["sub_pickups"] = 1
+        else:
+            design.pop("sub_pickups", None)
     return dict(plan, design=design)
 
 
@@ -205,6 +266,113 @@ def requested_slides(plan, notes, chart):
             notes[j] = bend
 
 
+def _lower(midi):
+    return midi-12 if midi >= 38 and midi % 12 in (2, 3, 4) else midi
+
+
+def connect(plan, notes, chart):
+    """Keep a fast octave answer within reach of the next downbeat."""
+    if ((plan.get("design") or {}).get("sub_connections") != 1 or not can_phrase(plan)
+            or len(notes) < 2):
+        return
+    from .drums import apply_swing, swing_for
+    swing = swing_for(plan)
+    loop = plan["length"] in ("loop", "loop8") and not plan.get("custom_sections")
+    for j in range(1, len(notes) if loop else len(notes)-1):
+        t, d, pitch, level, bend = notes[j]
+        if bend is not None or pitch < 41 or not t % 16:
+            continue
+        # Preserve a complete low-high-low answer on the same root, as
+        # well as both ends of a slide. Only fold an octave doubling
+        # whose next root is lower than the one that opened this bar.
+        s, _, base, _, slide = notes[j-1]
+        if slide is not None or s//16 != t//16 or pitch != base+12:
+            continue
+        u, _, target, *_ = notes[(j+1) % len(notes)]
+        if j+1 == len(notes):
+            u += 16*len(chart)
+        if u % 16 or u//16 != t//16+1 or not 0 < base-target < 12:
+            continue
+        gap = apply_swing(u, swing)-apply_swing(t, swing)-d
+        if gap*15/plan["bpm"] < .35:
+            notes[j] = t, d, base, level, None
+
+
+def phrase(plan, notes, chart):
+    """Answer repeated roots with a chord tone or a short step into the next bass note.
+
+    Choose a single kick in a two-bar call and response. The written line
+    keeps its anchors, gaps and slides, even if the melody is rerolled.
+    """
+    if not melodic(plan) or len(notes) < 3:
+        return
+    from .drums import apply_swing, swing_for
+    swing = swing_for(plan)
+    seconds = 15./plan["bpm"]
+    scale = set(theory.scale_notes(plan["root"], plan["scale"]))
+    seed = plan["rhythm"].get("bass_seed", plan["rhythm"]["seed"])
+    loop = plan["length"] in ("loop", "loop8") and not plan.get("custom_sections")
+    choices = {}
+    for j in range(1, len(notes) if loop else len(notes)-1):
+        t, d, m, v, glide = notes[j]
+        prev, _, root, _, bend = notes[j-1]
+        if (glide is not None or bend is not None or root % 12 != m % 12
+                or t % 16 < 5 or prev//16 != t//16 or t-prev < 3):
+            continue
+        bar, chord, _ = chart[int(t//16)]
+        if bar.role not in ("Loop", "Loop A", "Loop B", "Hook", "Verse"):
+            continue
+        u, _, target, *_ = notes[(j+1) % len(notes)]
+        if j+1 == len(notes):
+            u += 16*len(chart)
+        across = u//16 == t//16+1
+        # Low–high–low is already a complete octave answer, especially
+        # on a Bounce take. Save the pickup for a repeated note or a
+        # wider jump into a different chord.
+        if m == root+12 and target == root:
+            continue
+        if (not across and (u//16 != t//16 or u-t < 3) or not 29 <= target <= 40):
+            continue
+        gap = apply_swing(u, swing)-apply_swing(t, swing)-d
+        if gap > 4.5 or gap*seconds > .54 or not .09 <= d*seconds <= .86:
+            continue
+        # A short note can pass by step. Sustain only the third or fifth
+        # of the current harmony. The figure has to work in *both* bass
+        # registers: turning on Low must only move notes by an octave.
+        # Reject the lower side of any possible flat ninth in this key.
+        pair = int(t//16)-bar.i % 2
+        for pitch in range(29, 41):
+            distance = max(abs(pitch-target), abs(_lower(pitch)-_lower(target)))
+            approach = max(abs(pitch-root), abs(_lower(pitch)-_lower(root)))
+            interval = (pitch-root) % 12
+            if (not interval or pitch % 12 not in scale or (pitch+1) % 12 in scale
+                    or not 1 <= distance <= 7 or approach > 7):
+                continue
+            stable = pitch % 12 in chord and interval in (3, 4, 7)
+            if not stable and (not across or distance > 2 or t % 16 < 11 or d*seconds > .24 or gap > 1.8):
+                continue
+            if interval != 7 and d*seconds > .56:
+                continue
+            # Follow the recurring two-bar accent. Favor the answer into
+            # a new chord, especially when the octave would overshoot it.
+            accent = (seed//7 + bar.phrase + bar.visit) % 2
+            rank = (across, distance <= 2, m-target > 12, bar.i % 2 == accent,
+                    stable, interval == 7, -distance, -approach)
+            if pair not in choices or rank > choices[pair][0]:
+                choices[pair] = rank, j, (t, d, pitch, v, None)
+    # Adjacent pairs can otherwise end and begin with two quick flourishes.
+    # Protect the first statement when the last bar wraps back to it.
+    first = last = None
+    for _, j, note in choices.values():
+        t = note[0]
+        if last is not None and (t-last < 16 or loop and 16*len(chart)+first-t < 16):
+            continue
+        notes[j] = note
+        if first is None:
+            first = t
+        last = t
+
+
 def place(plan, notes, destinations=()):
     """Voice the D–E roots down an octave while keeping the high answers.
 
@@ -215,20 +383,17 @@ def place(plan, notes, destinations=()):
     if not low(plan):
         return notes
 
-    def pitch(midi):
-        return midi-12 if midi >= 38 and midi % 12 in (2, 3, 4) else midi
-
     placed = []
     for index, (t, d, m, vel, dest) in enumerate(notes):
         bar = int(t//16)
         if dest is not None:
             interval = m-dest
-            dest = pitch(dest)
+            dest = _lower(dest)
             # A held downbeat can now lead into a different root. Keep
             # both anchors inside the low octave, including D through E.
             if (plan["design"].get("slide_request") == 1 and not t % 16
                     and 29 <= m <= 40 and 26 <= dest <= 37 and abs(interval) < 12):
-                m = pitch(m)
+                m = _lower(m)
             else:
                 m = dest+interval
             if m < 26 or interval < -12:
@@ -236,18 +401,19 @@ def place(plan, notes, destinations=()):
             elif interval > 12:
                 m -= 12
         else:
-            m = pitch(m)
+            m = _lower(m)
             if m > 38:
                 # Don't let an upper reply overshoot a newly lowered root
                 # by a second octave. Use the written harmony across the bar
                 # line so a sequencer edit only changes its own bass bar.
                 if index+1 < len(notes) and notes[index+1][0]//16 == bar:
-                    target = pitch(notes[index+1][2])
+                    target = _lower(notes[index+1][2])
                 else:
                     chart = plan["progression"]
                     step = destinations[bar] if destinations else chart[(bar+1) % len(chart)]
                     target = 26+(theory.degree_pitch(plan["root"], plan["scale"], step)-26) % 12
-                if m-target > 12:
+                if (m-target > 12 or country_trap.active(plan) and placed
+                        and placed[-1][0]//16 == bar and m-placed[-1][2] > 12):
                     m -= 12
         placed.append((t, d, m, vel, dest if dest != m else None))
     return placed
@@ -266,6 +432,10 @@ _ENV = {
     "punch": (.0038, 5.8, 99., 1.95),
     "driven": (.006, 3.3, 82., .89),
 }
+# The fourth through eighth harmonics put a quiet pitch cue around 200–400 Hz
+# even when a speaker can't reproduce the root. Keep the brighter Punch softer.
+_PRESENCE = {"round": .95, "punch": .67}
+_OVERTONES = {4: .034, 5: .048, 6: .062, 7: .025, 8: .04}
 
 
 def render(midi, duration, velocity, sr, glide, drive, config):
@@ -300,15 +470,24 @@ def render(midi, duration, velocity, sr, glide, drive, config):
     presence = {"round": 1.02, "punch": .48, "driven": 0.}[voice]
     if presence:
         high_note *= 1.+presence*np.clip((84.-freq)/36., 0., 1.)
+    extra = None
+    if config.get("sub_harmonics") and voice in _PRESENCE and low_hz < 85.:
+        # Follow the oscillator through a slide in either direction. Bring
+        # the pitch cue up after the kick, easing it out above the low octave.
+        extra = np.clip((85.-freq)/44., 0., 1.)
+        extra *= _PRESENCE[voice]*(.95+.15*accent)*(.76+.45*bite)*(.98-.48*strike)
     for i, level in enumerate(_PARTIALS[voice], 1):
         if i*low_hz >= ceiling:
             break
         partial = np.sin(i*phase + (0. if i%2 else .34))
-        if i > 1:
-            partial *= bright*level
-        if i >= 4:
+        if extra is not None and i in _OVERTONES:
+            partial *= bright*level*high_note + extra*_OVERTONES[i]
+        elif i >= 4:
             # Keep the same apparent edge on high notes and short octave slides.
+            partial *= bright*level
             partial *= high_note
+        elif i > 1:
+            partial *= bright*level
         if i*high_hz > .38*sr:
             partial *= np.clip((ceiling-i*freq)/(.09*sr), 0., 1.)
         bass += partial

@@ -45,9 +45,10 @@ DIRECTIONS = {
 
 def steady_groove(text):
     """A negated transition is a request to keep the pocket through the bridge."""
+    from . import beat_switch
     return bool(re.search(
         r"\b(?:no|without|skip|avoid|don't|do not) (?:a |any |the )?(?:beat[ -])?"
-        r"(?:switch(?:es|ing)?|double[ -]time|tempo changes?)\b", text or "", re.I))
+        r"(?:switch(?:es|ing)?|double[ -]time|tempo changes?)\b", beat_switch.form_text(text), re.I))
 
 
 def select(idea, seed):
@@ -60,14 +61,14 @@ def select(idea, seed):
     if not steady and re.search(r"\bbeat-switch\b", text):
         return "switch"
     rng = random.Random(seed ^ 0x793C)
-    if (re.search(r"\b(?:r&b|rnb|r and b|slow jam)\b", text)
-            and re.search(r"\b(?:late[ -]night|dark|moody|nocturnal|after[ -]hours|intimate)\b", text)):
+    rnb = re.search(r"\b(?:r&b|rnb|r and b|slow jam|neo[ -]soul|rhythm and blues)\b", text)
+    if rnb and re.search(r"\b(?:late[ -]night|dark|moody|nocturnal|after[ -]hours|intimate)\b", text):
         return "night"
     if re.search(r"\bdrake\b", text):
         if "travis scott" in text:
             if "switch" in text and not steady:
                 return "switch"
-            if re.search(r"\b(?:r&b|rnb|r and b|slow jam|neo[ -]soul)\b", text):
+            if rnb:
                 return "night"
             # "Or" allows two different starting points. Pick once for the
             # session; all three auditions share that tempo and direction.
@@ -80,6 +81,8 @@ def select(idea, seed):
         return "night"
     if re.search(r"\btravis scott\b", text):
         from . import sub_bass
+        if rnb and not re.search(r"\b(?:trap|psychedelic|hazy|trippy)\b", text):
+            return "night"
         return "switch" if not steady and re.search(r"\b(?:switch|hard)\b", sub_bass.style_text(text)) else "haze"
     if re.search(r"\bjoyner(?: lucas)?\b", text):
         if re.search("fast|aggressive|hard|double time", text):
@@ -264,7 +267,8 @@ def structure(plan, intro, a, b, hook, chorus, bridge, lift, outro):
     band = {"bass", "drums", "chords"}
     later = (plan.get("design") or {}).get("form") in ("refrain","turn","answer")
     if name == "story":
-        return [intro, ("Verse",16,.70,band), *([lift] if later else []), hook,
+        opening = [hook] if plan["design"].get("opening_hook") else []
+        return [intro, *opening, ("Verse",16,.70,band), *([lift] if later else []), hook,
                 ("Verse",16,.79,band | {"melody_soft"}), bridge, chorus, outro]
     if name == "pressure":
         body = [a,lift,hook,b,bridge,chorus] if later else [hook,a,lift,chorus,b,chorus]

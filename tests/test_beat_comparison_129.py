@@ -39,6 +39,33 @@ def test_passage_choice_preserves_a_complete_hook_and_its_other_half():
         compare.render(takes,"Hook",44100,cancel=lambda:True)
 
 
+def test_final_harmony_control_respects_the_open_hook_and_reuses_the_existing_players(panel, monkeypatch):
+    from sib_studio.gui import beatmaker_panel as ui
+    monkeypatch.setattr(ui, "sd", None)
+    monkeypatch.setattr(panel, "play", lambda *a, **kw: None)
+    monkeypatch.setattr(ui, "run_task", lambda fn, done, *args: done(fn(SimpleNamespace(report=lambda *a: None))))
+    panel.sr = 12000
+    form = [["Hook", 4, 1., E.PARTS], ["Verse", 2, .7, ["drums","bass","chords"]],
+            ["Hook", 4, 1., E.PARTS]]
+    p = E.make_plan("atmospheric trap instrumental, harmonize the final hook", bpm=143,
+                    seed=4408, length="auto_song", custom_sections=form, flow="auto")
+    panel.load_plan_dict(p)
+    button = panel.songcraft_actions["hook_harmony"]
+    assert button.isVisible() and button.isEnabled() and button.isChecked()
+    stems = panel._unit_proc_stems
+    layered = panel.mix.copy()
+    button.trigger()
+    assert not button.isChecked() and not np.array_equal(layered,panel.mix)
+    assert all(panel._unit_proc_stems[k] is stems[k] for k in ("bass","drums"))
+    button.trigger()
+    np.testing.assert_array_equal(layered,panel.mix)
+    panel.songcraft_actions["open_hook"].trigger()
+    assert not button.isEnabled() and not button.isChecked()
+    panel.songcraft_actions["open_hook"].trigger()
+    assert button.isEnabled() and button.isChecked()
+    np.testing.assert_array_equal(layered,panel.mix)
+
+
 def test_excerpt_keeps_fingering_solo_and_harmony_casting_when_joining_regions():
     chord = guitar.Notes()
     chord.extend([(2., 1., 62, 90), (48.25, 5., 67, 81)])
@@ -202,6 +229,60 @@ def panel(monkeypatch,tmp_path):
         app.processEvents()
 
 
+def test_switch_menu_sets_the_second_verse_and_hides_for_manual_drums(panel, monkeypatch):
+    changes = []
+    monkeypatch.setattr(panel, "_run_partial_update", lambda label, part, fn, parts: changes.append(fn(panel.plan)))
+    p = panel.plan = E.make_plan("psychedelic trap, 8-bar beat switch at 150 BPM", seed=2363)
+    panel._sync_band(p)
+    assert panel.switch_menu.menuAction().isVisible() and panel.switch_actions[8].isChecked()
+    assert "12.8 s" in panel.switch_actions[8].text()
+    panel.switch_actions["verse"].trigger()
+    q = panel.plan = changes[-1]
+    panel._sync_band(q)
+    assert panel.switch_actions["verse"].isChecked() and not panel.switch_actions[8].isChecked()
+    assert E.beat_switch.span(q) == "verse" and q["progression"] == p["progression"]
+    panel.switch_actions[None].trigger()
+    assert E.beat_switch.span(changes[-1]) is None
+    panel.plan = dict(p, edited_parts=["drums"])
+    panel._sync_band(panel.plan)
+    assert not panel.switch_menu.menuAction().isVisible()
+    panel.set_switch_span(4)
+    assert len(changes) == 2
+
+
+def test_switch_chord_menu_and_audition_label_follow_the_second_verse(panel, monkeypatch):
+    from sib_studio.gui import beat_comparison as ui
+    changes = []
+    monkeypatch.setattr(panel, "_run_partial_update", lambda label, part, fn, parts: changes.append((fn(panel.plan), parts)))
+    p = panel.plan = E.make_plan("psychedelic trap, 4 bar beat switch with Tape Keys chords", seed=4415)
+    panel._sync_band(p)
+    assert panel.switch_keys_menu.menuAction().isVisible()
+    assert not panel.switch_keys_actions["synth:tapekeys"].isVisible()
+    panel.switch_keys_actions["synth:halo"].trigger()
+    q, parts = changes[-1]
+    assert parts == ["chords"] and E.beat_switch.key_window(q)[0] == "synth:halo"
+    panel.plan = q
+    panel._sync_band(q)
+    assert panel.switch_keys_actions["synth:halo"].isChecked()
+    assert "Halo Pad" in panel.switch_keys_menu.title()
+    panel.switch_keys_actions[None].trigger()
+    assert changes[-1][0] == p
+    panel._sync_band(dict(q, edited_parts=["chords"]))
+    assert not panel.switch_keys_menu.menuAction().isVisible()
+    monkeypatch.setattr(ui, "run_task", lambda *args: SimpleNamespace(cancelled=False))
+    dialog = ui.BeatComparison(panel, {}, set(), None)
+    plans = [dict(q, take=t) for t in ("Hook", "Space", "Bounce")]
+    clips = tuple(np.zeros((2400, 2), "f") for _ in plans)
+    for key, name in (("Beat switch", "Halo Pad"), ("Verse 2 · bars 5–8", "Tape Keys"), ("Hook", "Tape Keys")):
+        dialog.passage.setCurrentText(key)
+        dialog.prepare()
+        dialog._ready((plans, key, clips))
+        assert name in dialog.summary.text()
+        assert all("Halo Pad on chords" in label.toolTip() for label in dialog.labels)
+    dialog.reject()
+    dialog.deleteLater()
+
+
 def test_intro_menu_keeps_the_songs_order_and_leaves_handmade_sections_alone(panel, monkeypatch):
     changes = []
     monkeypatch.setattr(panel, "_run_partial_update", lambda label, part, fn, parts: changes.append(fn(panel.plan)))
@@ -218,7 +299,9 @@ def test_intro_menu_keeps_the_songs_order_and_leaves_handmade_sections_alone(pan
     assert changes[-1] == p
     panel.plan = E.make_plan("psychedelic trap beat switch", seed=2363)
     panel._sync_structure(panel.plan)
-    assert panel.expand_btn.menu() == panel.intro_menu
+    assert panel.expand_btn.menu() == panel.structure_menu
+    assert panel.intro_menu.menuAction().isVisible() and panel.verse_menu.menuAction().isVisible()
+    assert not any(action.isVisible() for action in panel.structure_actions.values())
     panel.intro_actions[2].trigger()
     assert E.sections(changes[-1])[0][:2] == ("Intro", 2)
     panel.plan = dict(p, custom_sections=E.serialize_sections(p))
@@ -226,6 +309,111 @@ def test_intro_menu_keeps_the_songs_order_and_leaves_handmade_sections_alone(pan
     assert panel.expand_btn.isHidden()
     panel.set_intro(0)
     assert len(changes) == 3
+
+
+def test_verse_menu_keeps_the_switch_ready_and_blocks_ambiguous_band_edits(panel, monkeypatch):
+    def apply(label, part, fn, changed):
+        panel.plan = fn(panel.plan)
+        panel._sync_structure(panel.plan)
+        panel._sync_band(panel.plan)
+    monkeypatch.setattr(panel, "_run_partial_update", apply)
+    p = panel.plan = E.make_plan("psychedelic trap beat switch to Felt piano, three 12-bar verses", seed=2363)
+    panel._sync_structure(p)
+    assert panel.verse_actions[3].isChecked() and "switch paused" in panel.verse_actions[1].text()
+    panel.verse_actions[1].trigger()
+    assert panel.verse_actions[1].isChecked() and not panel.switch_menu.menuAction().isVisible()
+    assert E.beat_switch.key_window(panel.plan) is None
+    panel.verse_actions[3].trigger()
+    assert panel.plan == p and panel.switch_menu.menuAction().isVisible()
+    assert panel.verse_actions[3].isChecked() and E.beat_switch.key_window(p)[0] == "live:felt"
+    q = E.make_plan("country beat, only bass in the first verse, no bass in the last verse", seed=231)
+    panel._sync_structure(q)
+    assert not panel.verse_actions[1].isEnabled()
+    assert panel.verse_actions[3].isEnabled()
+    panel._sync_structure(p)
+    assert panel.verse_actions[1].isEnabled()
+
+
+def test_transition_only_edit_keeps_local_drums_and_automatic_arrangement(panel, monkeypatch):
+    p = E.make_plan("atmospheric rap, no snare in the final hook, one beat of silence before the last hook",
+                    flow="auto", seed=1042)
+    panel.plan = p
+    panel._rebuild_section_editor()
+    assert panel.final_drop_combo.isEnabled() and panel.final_drop_combo.currentData() == 1.
+    monkeypatch.setattr(panel, "_run_partial_update",
+                        lambda _, __, edit, parts: setattr(panel, "plan", edit(panel.plan)))
+    panel.drop_combo.setCurrentIndex(panel.drop_combo.findData(0.))
+    panel.final_drop_combo.setCurrentIndex(panel.final_drop_combo.findData(2.))
+    panel._apply_arrangement_edits()
+    q = panel.plan
+    assert not q.get("custom_sections") and producer.can_set_intro(q)
+    assert E.sections(q) == E.sections(p) and q["transitions"]["hook_drop_beats"] == 0.
+    assert q["transitions"]["final_hook_drop_beats"] == 2.
+    assert p["transitions"]["final_hook_drop_beats"] == 1.
+    assert any("snare" in row for row in arrangement.kit_rests(q, E.sections(q)))
+    panel._rebuild_section_editor()
+    panel.final_drop_combo.setCurrentIndex(0)
+    panel._sec_widgets[0][2].setCurrentIndex(1)
+    panel._apply_arrangement_edits()
+    assert panel.plan["custom_sections"] and "final_hook_drop_beats" not in panel.plan["transitions"]
+    assert not producer.can_set_intro(panel.plan)
+
+
+def test_changing_the_second_verse_count_keeps_the_switch_and_section_drum_choices(panel, monkeypatch):
+    panel.plan = E.make_plan("psychedelic trap, beat switch for 8 bars to Felt piano, "
+                             "16-bar verses, no snare in the second verse", seed=2333)
+    p = panel.plan
+    panel._rebuild_section_editor()
+    row = next(combo for _, _, combo, _ in panel._sec_widgets if combo.accessibleName() == "Verse 2 · Bars")
+    row.setCurrentIndex(row.findData(12))
+    monkeypatch.setattr(panel, "_run_partial_update",
+                        lambda _, __, edit, parts: setattr(panel, "plan", edit(panel.plan)))
+    panel._apply_arrangement_edits()
+    q = panel.plan
+    assert [n for name,n,*_ in E.sections(q) if name == "Verse"] == [16, 12]
+    assert producer.can_set_intro(q) and E.beat_switch.key_window(q)[0] == "live:felt"
+    assert q["design"]["section_parts"] == p["design"]["section_parts"]
+    assert not q.get("custom_sections") and E.sections(p) != E.sections(q)
+    panel._rebuild_section_editor()
+    panel._sec_widgets[0][3]["bass"].toggle()
+    panel._apply_arrangement_edits()
+    assert panel.plan.get("custom_sections")
+
+
+def test_switch_duration_and_editor_follow_short_verses_and_hooks(panel):
+    p = panel.plan = E.make_plan("psychedelic trap, 8-bar beat switch to Felt piano at 150 BPM, "
+                                  "4-bar hooks, 4 bar second verse", seed=2333)
+    panel._sync_band(p)
+    assert "4 of 8 bars" in panel.switch_menu.title()
+    assert "6.4 s" in panel.switch_actions[8].text() and panel.switch_actions[8].isChecked()
+    assert "6.4 s" in panel.switch_actions["verse"].text()
+    _, a, b = E.beat_switch.key_window(p)
+    assert b-a == 64
+    seq = panel.sequencer
+    pattern = E.pattern_for_editing(p)
+    seq.load_events(pattern["drum_events"], pattern["drum_grid_bars"], hooks_only=True,
+                    prefix=pattern["_drum_prefix"], kit=E.grid_kit(p))
+    assert len(seq.current_grid_bars()) == 4 and seq.bar_btns[4].isHidden()
+    assert E.apply_drum_grid_bars(p,seq.current_grid_bars()) == p
+    q = producer.fit_lengths(p, [(r, 12 if r == "Verse" else n,e,parts) for r,n,e,parts in E.sections(p)])
+    panel._sync_band(q)
+    assert "12.8 s" in panel.switch_actions[8].text() and panel.switch_actions[8].isChecked()
+    assert "19.2 s" in panel.switch_actions["verse"].text()
+    _, a, b = E.beat_switch.key_window(q)
+    assert b-a == 128
+
+
+def test_sequencer_shows_the_featured_player_and_unlocks_rows_for_a_full_pattern(panel):
+    p = E.make_plan("atmospheric rap, only a shaker in the hooks", seed=1042, flow="auto")
+    seq = panel.sequencer
+    pattern = E.pattern_for_editing(p)
+    seq.load_events(pattern["drum_events"], pattern["drum_grid_bars"], hooks_only=True, kit=E.grid_kit(p))
+    assert seq.buttons["hat"][2].accessibleName() == "Shaker step 3"
+    assert seq.buttons["hat"][2].isEnabled() and not seq.buttons["kick"][0].isEnabled()
+    seq.hooks_only.setChecked(False)
+    assert seq.buttons["kick"][0].isEnabled()
+    seq.load_events([], hooks_only=True)
+    assert seq.buttons["kick"][0].isEnabled() and seq.buttons["hat"][2].accessibleName() == "Hi-Hat step 3"
 
 
 def test_sequencer_hears_the_selected_kit_and_mixer_previews_the_saved_performance(panel,monkeypatch):
