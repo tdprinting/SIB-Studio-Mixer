@@ -31,8 +31,10 @@ def active(plan):
 def drummer(plan):
     """Keep the drummer's cues through a piano-roll edit to the bass."""
     edits = plan.get("edited_parts", ())
-    if "bass" in edits and active(plan):
-        return dict(plan, edited_parts=[part for part in edits if part != "bass"])
+    if "bass" in edits:
+        from . import country
+        if active(plan) or country.rhythm_section(plan):
+            return dict(plan, edited_parts=[part for part in edits if part != "bass"])
     return plan
 
 

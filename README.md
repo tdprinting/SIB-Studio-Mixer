@@ -33,8 +33,36 @@ Open Lyrics online once to cache its dictionary before working offline.
 - For a rendered beat, choose **Beat and lyrics · ZIP**, extract the archive on Windows and open **Song.sibproj**. The package contains the stereo beat, a lead vocal track, the lyric sheet and a separate editable beat plan.
 - Transfers are file-based. Drafts and edits do not sync automatically.
 
-Mobile runs the 1.31 beat engine locally. For travel, open **Offline** and download the instruments
+Mobile runs the 1.32 beat engine locally. For travel, open **Offline** and download the instruments
 over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.
+
+## New in 1.32
+
+For an instrumental, open **Beat Maker** on Windows or **Create** on iPhone.
+Select **Country**, then **Country feel**. Choose **From idea** to let the generator
+pick the band, or choose how you want the song to move. Leave the tempo and swing
+on Auto for the band's timing. A BPM or swing value you enter yourself takes priority.
+
+| Country feel | Auto BPM | Try it for |
+| --- | ---: | --- |
+| Brush ballad | 74–90 | Fingerpicked guitar, soft brush sweeps and sustained notes |
+| Back porch | 88–102 | Low guitar strokes and light strums on two and four |
+| Honky-tonk shuffle | 96–116 | A swung pulse with a walking bass and short fiddle strokes |
+| Train beat | 112–128 | Rolling snare, a steady bass and quick instrumental replies |
+| Country pop | 92–108 | Clear guitar hooks with a lighter tambourine on the backbeat |
+| Highway rock | 102–119 | A stronger kick, electric bass and wider strums |
+| Country rap | 124–148 | Picked acoustic phrases over a half-time clap and an 808 |
+
+For a starting point, try **Country · Long way home**, **Closing time**, **Freight yard**
+or **Gravel drive**. Use **Balanced** or choose **Spacious** to leave more room.
+Type *acoustic only* to have the generator choose acoustic players. Explicit instrument
+choices still take priority. **Synthetic singing** and ambience start off.
+The band has separate mix and room controls.
+
+Use **Auto Producer** on Windows or **3 takes** on iPhone to compare alternatives.
+On the phone, tap **Render full song** to hear how the players change their replies
+between choruses. Share an **Editable SIB beat** to continue on the other device.
+See the [Country listening guide and build checks](docs/HANDOFF_132.md).
 
 ## New in 1.31.2
 

@@ -956,6 +956,9 @@ def ride(audio, sr, plan, part, sections, sps, *, score=None):
             trim += _sub_trim(audio, block, trim, feel == "float" or plan["style"] == "rnb")
         if tone(plan, part) == "sub":
             _deep_balance(audio, sr, block, energy, trim, country_trap.active(plan))
+    from . import country_lines
+    country_lead = (focused and depth and part == "melody" and country
+                    and country_lines.enabled(plan) and not country_trap.active(plan))
     if focused:
         source = plan["sounds"].get(part)
         # A sustaining part stays above the level of a short drum transient
@@ -978,6 +981,10 @@ def ride(audio, sr, plan, part, sections, sps, *, score=None):
                 trim -= .85
             elif source == "live:felt":
                 trim += .95
+            elif country_lead and source == "live:harmonica":
+                # The harmonica can sustain a loud upper partial throughout
+                # a quiet bar. Leave a soft draw alone.
+                trim -= float(np.clip(.78*(reference+trim+26.), 0., 2.1))
     changes = []
     reach = round(sr*sps*3)
     offset = 0
@@ -1010,6 +1017,11 @@ def ride(audio, sr, plan, part, sections, sps, *, score=None):
                     weight = min(1., max(0., (played/(last-first)-.12)/.23))
                     bias -= weight*(1.48 if part == "chords" else .85)
                 delta = bias + float(np.clip(.46*drift, -1.3, 1.6))
+                if (country_lead and verse and player == "melody" and plan.get("vocal_pocket", True)
+                        and "chords" in parts and {"drums", "bass"}.intersection(parts)):
+                    # A quiet response is intentional. Don't bring it up
+                    # to the sound of the opening chorus over a singer.
+                    delta = min(-.75, delta-.85)
         gain = min(trim+delta, limit)
         if role == "Bridge" and featured:
             from . import bridge_theme

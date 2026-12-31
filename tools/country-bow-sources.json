@@ -1,0 +1,238 @@
+{
+  "sources": {
+    "vsco": {
+      "repo": "sgossner/VSCO-2-CE",
+      "commit": "440300901dfe9275fd84e0b7763af1f8443ae62e",
+      "license": "CC0-1.0"
+    }
+  },
+  "notices": {
+    "CC0.txt": [
+      "vsco",
+      "LICENSE",
+      "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673"
+    ]
+  },
+  "samples": {
+    "G2.0.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G2_v1_rr1.wav",
+      "0826f0c0c1b6cd850deefdcd3376a16c1ad2cb19a0ee81b71141529dcdbbf5b8"
+    ],
+    "G2.0.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G2_v1_rr2.wav",
+      "12b59cd786b629aba2fbae9138ad60b2cbff9491d5eb1523be8c060f8f0d18f3"
+    ],
+    "G2.1.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G2_v2_rr1.wav",
+      "3bcd4edde6d9c9882ad16d3ba8d1999b6190581cb4af77df6b0d6606d7b4a60e"
+    ],
+    "G2.1.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G2_v2_rr2.wav",
+      "72b722d23d17719c85602d152bdc1b80894f3564f6b53262c953d4ec3a7d5985"
+    ],
+    "A2.0.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A2_v1_rr1.wav",
+      "5317473e0c3acd60eac63cf641e3947dcd3ab8f99b8fa5d4c7b1e7806f33cbae"
+    ],
+    "A2.0.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A2_v1_rr2.wav",
+      "ef40155b657e6b13bf73e3035b51c146fea267abf5e8ba5378a82c58b6385303"
+    ],
+    "A2.1.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A2_v2_rr1.wav",
+      "4d7f9520bbde4f43324554b53bf147d2b5ea1a8c1234a7375793420f8a29f1d6"
+    ],
+    "A2.1.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A2_v2_rr2.wav",
+      "d3579f437be1f0c713a0407fada47f75e26b18da1f4984a365356382bc6618f9"
+    ],
+    "C3.0.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C3_v1_rr1.wav",
+      "9ed4ccbf955d179b4b1791e09cc4e18caf79934d769880ac55530a927426a3d9"
+    ],
+    "C3.0.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C3_v1_rr2.wav",
+      "83e0736736771534a986994e66fe0712df677db0a4c049d341fbc6457e906672"
+    ],
+    "C3.1.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C3_v2_rr1.wav",
+      "004ab9c49db15533ee5f47d626138a5af3f044f19131827a0911ec3648c0e68e"
+    ],
+    "C3.1.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C3_v2_rr2.wav",
+      "0910dd0f25c3455cd8164de1037d35053164fe7b0b640be219fef281a415b2c7"
+    ],
+    "E3.0.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_E3_v1_rr1.wav",
+      "a6b5f0bff98ac81134f6ac53e3d639944e3d5d4d008e9757d56951b58163b239"
+    ],
+    "E3.0.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_E3_v1_rr2.wav",
+      "293f6dfd8be16c2319ef704c5841cd7bb60d218411ee15b76a7ab33089489e34"
+    ],
+    "E3.1.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_E3_v2_rr1.wav",
+      "b4a9d9a85016a0ee4db54256d3a7384288823821b866df4bd1cd226a05cf2396"
+    ],
+    "E3.1.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_E3_v2_rr2.wav",
+      "31ec1ba3c100ff966464f532baab9303e3cfe58c27367fba912ec01a5967de90"
+    ],
+    "G3.0.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G3_v1_rr1.wav",
+      "b9c82d49a3575fa514586b89de6f10c735dcb8a2e1c3b1408aa0715298479365"
+    ],
+    "G3.0.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G3_v1_rr2.wav",
+      "b7ea30516346a214f22a9ed07e17e3e1ad1044513dc035fe2a44b3d8b8137878"
+    ],
+    "G3.1.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G3_v2_rr1.wav",
+      "af5163b8b919a07cb85abeb1fbb2f1f124889f9b0417e4f41571f6d7588f5665"
+    ],
+    "G3.1.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G3_v2_rr2.wav",
+      "bada8ff79015d7d9129e205925331d3663b592e194ced971cf44c499c1cc0b7f"
+    ],
+    "A3.0.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A3_v1_rr1.wav",
+      "1f21dc936b765b7e9e0ceb65949f3b22205a61a43af21cb7a0307aabcb654cbb"
+    ],
+    "A3.0.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A3_v1_rr2.wav",
+      "6cfe01a4c8f753c13a7be78be6cfd14b0d21c0a8956d41cd462ca5c936d7215e"
+    ],
+    "A3.1.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A3_v2_rr1.wav",
+      "cda80f0f3d2deebc97d313581f810cb1b42b516cd26d617252e62e12ea205a1b"
+    ],
+    "A3.1.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A3_v2_rr2.wav",
+      "7b1025869c74c8a937ecbed90636f25c2adcfe94d3751879a4b9177a07b19fd4"
+    ],
+    "C4.0.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C4_v1_rr1.wav",
+      "6d75b28586d150dce0f9cd4ccf649dbc125afaf43762a2f5676f3d916289963e"
+    ],
+    "C4.0.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C4_v1_rr2.wav",
+      "b24d6b61e64d27aa6ccddbb56e9c64aea2ed504078d0f2b9e13ef8bec3c923a8"
+    ],
+    "C4.1.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C4_v2_rr1.wav",
+      "0071c0e2cf8ee18b6502f392015dc89ed39a6320f8a430779a50c48b1cb37f42"
+    ],
+    "C4.1.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C4_v2_rr2.wav",
+      "bde86277c2a400799bd7bd15500b10a8f9249d9fdf7929a9499977fe39d0e625"
+    ],
+    "E4.0.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_E4_v1_rr1.wav",
+      "635445fb882ea6988a9a17fdfb4b1f461316a882475e48877e2dae9c3f57a2ab"
+    ],
+    "E4.0.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_E4_v1_rr2.wav",
+      "b55073fdcc7c410e735f0d20692b2e3ba1bd4a7e76bb4c1be8950e8716cea75d"
+    ],
+    "E4.1.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_E4_v2_rr1.wav",
+      "365e59e228e7af42d9277381d16bbd088983d99190e746da6ae81f9b10cb48fe"
+    ],
+    "E4.1.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_E4_v2_rr2.wav",
+      "02a5a5b7a5f88258059d2b4af2596eb974060968a5c8033b4d53465e8f43daa8"
+    ],
+    "G4.0.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G4_v1_rr1.wav",
+      "4859b51dc4a991898f637454a63f81a80f3b45c141cd5feba9dd3a0f06e6330d"
+    ],
+    "G4.0.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G4_v1_rr2.wav",
+      "804a09eb742a8eeec6a66173ca107de11686b9b6f2dd4669569c63f90a1bf8e5"
+    ],
+    "G4.1.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G4_v2_rr1.wav",
+      "acfee187b8d0e781aaae2c2f68250c42e1d8f410a595673502fb96f1469a789e"
+    ],
+    "G4.1.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_G4_v2_rr2.wav",
+      "fe962a6aa6e8c01de0e5d9cf2e498d3f2f9be66f944152ca8e4e73726d71c512"
+    ],
+    "A4.0.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A4_v1_rr1.wav",
+      "13477c70ee092b81f2537a6624546b1eea1ffaba0cbe0a93797003ba6d862bc6"
+    ],
+    "A4.0.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A4_v1_rr2.wav",
+      "9fa515ac27ad4354826560feec06502ae993ffc5bb41ed922c34e792d5eca1c8"
+    ],
+    "A4.1.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A4_v2_rr1.wav",
+      "6c506b5fccacbbbadb70993ff00d77c68a185af79febb35dc7101eb616046650"
+    ],
+    "A4.1.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_A4_v2_rr2.wav",
+      "c7a1418539041e1428f6aff88f66aa184e9dfff61857b725acdefff4993c1435"
+    ],
+    "C5.0.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C5_v1_rr1.wav",
+      "72e3baa8e22c1797dbda56f4665c7808a44e6f2561bddfbb10a5171e19752015"
+    ],
+    "C5.0.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C5_v1_rr2.wav",
+      "a7d040d9a36369aa9c1f3a9ced12c4f30deeca81eaa67230abfc940cc86b4094"
+    ],
+    "C5.1.1": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C5_v2_rr1.wav",
+      "28788d5a97438d739403627aea0f8aa42fa6582d75c4e8f4f2431cfae1cd4738"
+    ],
+    "C5.1.2": [
+      "vsco",
+      "Strings/Solo Violin/spic/LLVln_spic_C5_v2_rr2.wav",
+      "2c9a17f8848c55c3fd94ac8b742e5e552a9815b417ccf2ff0696accd0c566c35"
+    ]
+  }
+}

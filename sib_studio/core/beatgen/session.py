@@ -22,6 +22,7 @@ BANK = Path(__file__).resolve().parents[2] / "data" / "session-v1.zip"
 PLAYERS = BANK.with_name("session-players.zip")
 KIT_BANK = BANK.with_name("studio-kits.zip")
 ROOM_BANK = BANK.with_name("room-kits.zip")
+BOW_BANK = BANK.with_name("country-bows.zip")
 
 # Display name, GM program for MIDI export, release in seconds, synth fallback.
 INSTRUMENTS = {
@@ -136,6 +137,7 @@ for _id, _title, _decay, _thresholds, _other in (
     _groups = tuple(_id+v for v in ("Kick","Snare","Hat","Openhat"))
     KITS[_id] = Kit(_title, *_groups, *_other, (0,0,0), _decay, _thresholds)
     ROOM_KIT_GROUPS.update(dict.fromkeys(_groups, _id))
+ROOM_KIT_GROUPS.update(brushroomEdge="brushroom", brushroomSweep="brushroom")
 
 
 _ALTERNATE_KIT = {"brushroom": "country", "crossstick": "boombap", "dustcut": "boombap",
@@ -328,6 +330,7 @@ def _zones():
         zones.update(_load_zones(studio_players.ACCENTS))
         zones.update(_load_zones(KIT_BANK))
         zones.update(_load_zones(ROOM_BANK))
+        zones.update(_load_zones(BOW_BANK))
     return zones
 
 
@@ -397,6 +400,9 @@ def choose(style, roles, idea, rng, pinned, acoustic=False):
             continue
         role = roles[i] if i < len(roles) else ""
         choices = profile[i].split() + EXTRA_PLAYERS.get(style, ("","",""))[i].split()
+        if style == "country" and acoustic:
+            # A named player or pinned instrument still owns the part.
+            choices = [k for k in choices if k not in ("clean", "jazzgtr")]
         free = [k for k in choices if "live:" + k not in sounds.values()]
         if not role and i+1 < len(roles):
             reserved = {ROLE.get(r) for r in roles[i+1:]}
@@ -439,6 +445,8 @@ def _sample_bytes(file):
         path = KIT_BANK
     elif file.startswith("room/"):
         path = ROOM_BANK
+    elif file.startswith("bows/"):
+        path = BOW_BANK
     scope = _open_banks.get()
     if scope is None:
         # A one-shot audition has no owning render.
@@ -472,7 +480,8 @@ def _stroke(group, root, hard, counts, index=None):
     return files[i % len(files)]
 
 
-def kit_file(style, voice, velocity, counts, *, country_feel=None, inside_kick=False, handclap=False):
+def kit_file(style, voice, velocity, counts, *, country_feel=None, inside_kick=False, handclap=False,
+             brush_touch=False):
     """Select a microphone take. Auditions can advance the kit without decoding it."""
     kit = KITS[style]
     shells = ("brush" if style in ("lofi","pluggnb","country","brushroom") else "room" if style in
@@ -492,6 +501,16 @@ def kit_file(style, voice, velocity, counts, *, country_feel=None, inside_kick=F
         # The long room take can cancel the first cycles of a low 808.
         # Keep the kit's pitch, decay and dynamics on the shorter inside mic.
         group = "cleanKick"
+    if brush_touch and style == "brushroom" and voice == "snare":
+        # Brush the head under a ballad backbeat. A roll or a pickup needs
+        # short taps instead. Keep the original wire for the loud accents
+        # and for phones that have only the original room kit cached.
+        if country_feel in ("brushes", "porch", "train") and velocity < 54:
+            if "brushroomEdge" in _zones():
+                group, threshold = "brushroomEdge", 31
+        elif (country_feel == "brushes" and velocity < 89
+              and "brushroomSweep" in _zones()):
+            group, threshold = "brushroomSweep", 76
     if style=="country" and voice=="snare" and velocity<87:
         group = "brushSnare"
     if style == "country" and country_feel:
@@ -559,9 +578,9 @@ def kit_setup(plan):
 
 
 def hit(style, voice, velocity, sr, counts, cache, setup=None, *, country_feel=None, inside_kick=False,
-        handclap=False):
+        handclap=False, brush_touch=False):
     file = kit_file(style, voice, velocity, counts, country_feel=country_feel, inside_kick=inside_kick,
-                    handclap=handclap)
+                    handclap=handclap, brush_touch=brush_touch)
     if file is None:
         return None
     prepared = isinstance(setup, kit_attack.Setup)

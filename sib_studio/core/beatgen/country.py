@@ -8,6 +8,17 @@ import re
 from . import phrases, theory as T
 
 
+# Shared by the two creation panels. A saved song already carries its
+# resolved choice in playing.country, including songs made on Auto.
+FEELS = {
+    "auto": "From idea", "brushes": "Brush ballad", "porch": "Back porch",
+    "shuffle": "Honky-tonk shuffle", "train": "Train beat", "radio": "Country pop",
+    "highway": "Highway rock", "trap": "Country rap",
+}
+TEMPOS = {"brushes": (74, 90), "porch": (88, 102), "shuffle": (96, 116), "train": (112, 128),
+          "radio": (92, 108), "highway": (102, 119), "trap": (124, 148)}
+
+
 CHANGES = {"country_turn": "Country · Band turnarounds", "country_classic": "Country · Classic changes"}
 
 
@@ -55,22 +66,26 @@ def roles(instruments, guitarist):
 def tempos(text, *, radio=False):
     """Keep the pickup playable when the idea gives a feel but no metronome mark."""
     if re.search(r"\b(ballad|slow dance|brushes|brush kit|slow country)\b", text, re.I):
-        return 74, 90
+        return TEMPOS["brushes"]
     if re.search(r"\b(train beat|train rhythm|bluegrass)\b", text, re.I):
-        return 112, 128
+        return TEMPOS["train"]
     if re.search(r"\b(highway|country[ -]rock|heartland|road band)\b", text, re.I):
-        return 102, 119
+        return TEMPOS["highway"]
     if shuffle_request(text):
-        return 96, 116
+        return TEMPOS["shuffle"]
     if radio:
-        return 92, 108
+        return TEMPOS["radio"]
     if re.search(r"\b(back porch|americana|fingerpick\w*)\b", text, re.I):
-        return 88, 102
+        return TEMPOS["porch"]
 
 
-def band(text, seed, roles, pinned, *, radio=False, acoustic=False):
+def band(text, seed, roles, pinned, *, radio=False, acoustic=False, feel=None):
     """Choose a complementary front player, rhythm guitar and answer for each feel."""
     if not roles and not pinned.get("melody") and not pinned.get("chords"):
+        if feel:
+            # A direction named in the old brief should not recast an
+            # explicitly selected band. Named players have precedence above.
+            text = ""
         if radio:
             # A steel-string rhythm part leaves the higher register open to
             # the electric hook. The second player fills between vocal lines.
@@ -79,21 +94,31 @@ def band(text, seed, roles, pinned, *, radio=False, acoustic=False):
                 ("clean", "steelgtr", "pedalsteel"), ("twang", "steelgtr", "grand"),
                 ("solo", "steelgtr", "clean"), ("grand", "steelgtr", "pedalsteel"),
                 ("clean", "guitar", "solo"), ("pedalsteel", "steelgtr", "grand"))
-        elif shuffle_request(text):
+        elif feel == "shuffle" or shuffle_request(text):
             groups = (("solo", "steelgtr", "grand"), ("grand", "guitar", "solo"),
                       ("harmonica", "steelgtr", "solo"))
             if not acoustic:
                 groups += (("twang", "steelgtr", "grand"), ("solo", "grand", "pedalsteel"),
                            ("grand", "steelgtr", "twang"))
-        elif re.search(r"\b(train beat|train rhythm|bluegrass)\b", text, re.I):
+        elif feel == "train" or re.search(r"\b(train beat|train rhythm|bluegrass)\b", text, re.I):
             groups = (("banjo", "steelgtr", "solo"), ("harmonica", "guitar", "banjo"),
                       ("solo", "steelgtr", "banjo"))
-        elif re.search(r"\b(highway|country[ -]rock|heartland|road band)\b", text, re.I):
-            groups = (("twang", "steelgtr", "grand"), ("solo", "steelgtr", "clean"),
-                      ("clean", "guitar", "harmonica"))
-        elif re.search(r"\b(ballad|slow dance|brushes|slow country)\b", text, re.I):
-            groups = (("solo", "steelgtr", "grand"), ("clean", "nylon", "solo"),
+        elif feel == "highway" or re.search(r"\b(highway|country[ -]rock|heartland|road band)\b", text, re.I):
+            groups = (("banjo", "steelgtr", "grand"), ("solo", "steelgtr", "harmonica"),
+                      ("harmonica", "guitar", "solo")) if acoustic else (
+                ("twang", "steelgtr", "grand"), ("solo", "steelgtr", "clean"),
+                ("clean", "guitar", "harmonica"))
+        elif feel == "porch":
+            groups = (("banjo", "guitar", "solo"), ("harmonica", "steelgtr", "banjo"),
+                      ("solo", "steelgtr", "mando"), ("mando", "guitar", "harmonica"))
+        elif feel == "brushes" or re.search(r"\b(ballad|slow dance|brushes|slow country)\b", text, re.I):
+            groups = (("solo", "steelgtr", "grand"), ("mando" if acoustic else "clean", "nylon", "solo"),
                       ("grand", "steelgtr", "harmonica"))
+            if feel and not acoustic:
+                groups += (("pedalsteel", "steelgtr", "grand"), ("solo", "guitar", "pedalsteel"))
+        elif acoustic:
+            groups = (("solo", "guitar", "harmonica"), ("harmonica", "guitar", "solo"),
+                      ("grand", "guitar", "solo"), ("solo", "steelgtr", "banjo"))
         else:
             groups = (("solo", "guitar", "harmonica"), ("clean", "steelgtr", "grand"),
                       ("harmonica", "steelgtr", "solo"), ("grand", "guitar", "twang"),
@@ -338,7 +363,7 @@ def enabled(plan):
     return plan.get("style")=="country" and (plan.get("playing") or {}).get("country")
 
 
-def chorus_notes(line, prior, chord, low):
+def chorus_notes(line, prior, chord, low, high=79):
     """Separate repeated targets created when the tune is fitted to a new grip.
 
     Keep the accent, fingering range and rhythm. A pair of repeated notes
@@ -354,7 +379,7 @@ def chorus_notes(line, prior, chord, low):
             third = (len(recent) >= 2 and m == recent[-2]) or m == after
             joined = out and t-out[-1][0]-out[-1][1] < 1.
             if third or joined:
-                options = [k for k in range(max(low, m-5), min(79, m+5)+1)
+                options = [k for k in range(max(low, m-5), min(high, m+5)+1)
                            if k != m and k % 12 in chord
                            and (after is None or 0 < abs(k-after) <= 7)]
                 if options:
@@ -759,6 +784,118 @@ def turns(plan):
             and plan["rhythm"]["fills"] == "auto")
 
 
+def rhythm_section(plan, *, grid=False):
+    """The automatic acoustic band can keep playing under a written bass part."""
+    design = plan.get("design") or {}
+    rhythm = plan.get("rhythm") or {}
+    return (design.get("country_performance") == 1 and design.get("song_pocket") == 1
+            and enabled(plan) in ("brushes", "porch", "radio", "highway", "train", "shuffle")
+            and plan.get("density") in ("balanced", "open") and bool(rhythm)
+            and ("drums" not in plan.get("edited_parts", ()) or grid and rhythm.get("grid_timing") == 2)
+            and plan["sounds"]["drums"] != "kit:ref"
+            and not any(plan.get(k) for k in ("reference", "kit_source", "custom_sections",
+                                              "sketch", "songbook", "instrument_clip", "vocal_fit")))
+
+
+def walk_fill(plan, bar, kit, low, cut):
+    """Give a walking bass the last eighth before the band's next downbeat."""
+    mode = enabled(plan)
+    if (not low or cut < 16 or not (bar.last or bar.i % 4 == 3)
+            or mode not in ("brushes", "porch", "radio", "highway")
+            or not rhythm_section(plan) or not turns(plan)
+            or low[-1][0] != 14 or not any(
+                t >= 13 and k in ("snare", "htom", "ltom") for t, k, _ in kit)):
+        return kit, low
+
+    # Keep each supporting kick at its written position. Feather it under
+    # the snare on four, then let the bass player's approach note lead.
+    walk = any(t == 12 for t, *_ in low)
+    lift = bar.last and (bar.next_hook or bar.role in ("Verse", "Hook", "Pre-Hook"))
+    strong = mode in ("radio", "highway")
+    hits = []
+    for t, voice, v in kit:
+        if voice == "kick":
+            if t == 12 and walk:
+                v = min(v, 43 if strong else 38)
+            elif t == 14:
+                v = min(v, 54 if strong else 46)
+        elif t >= 13 and voice in ("snare", "htom", "ltom"):
+            # Brush into a new section. On the road kit keep the early
+            # snare and a softer tom, leaving the last sixteenth empty.
+            if mode == "brushes" and lift and t == 15:
+                v = round(v * .74)
+            elif t == 14 and voice in ("htom", "ltom") and lift:
+                v = round(v * (.80 if strong else .69))
+            elif not walk and lift and t == 15 and voice == "snare" and plan["bpm"] <= 100:
+                v = round(v * .72)
+            elif not (t == 13 and (strong or lift)):
+                continue
+        hits.append((t, voice, v))
+
+    # Dampen the long approach with the fretting hand. Short Bounce
+    # pickups and the root and fifth on beats one and three stay intact.
+    if low[-1][1] >= 1.78:
+        low = [(t, min(d, 1.43 if t == 14 else 1.60) if t >= 12 else d,
+                m, min(v, 71) if t == 14 else v, g) for t, d, m, v, g in low]
+    return hits, low
+
+
+def turnaround(plan, bar, kit, low, cut):
+    """Let one player lead the last beat. Keep the first statement intact."""
+    mode = enabled(plan)
+    if (mode not in ("brushes", "shuffle", "train") or not low or cut < 16
+            or bar.role not in ("Verse", "Pre-Hook", "Hook", "Bridge")
+            or not (bar.last or bar.i % 4 == 3)
+            or bar.role == "Hook" and not bar.visit and not bar.phrase
+            or not rhythm_section(plan) or not turns(plan)
+            or plan["rhythm"]["bass"] != "auto" or plan.get("take") == "Space"):
+        return kit, low
+
+    lift = bar.last and bar.next_hook
+    pickup = low[-1][0] == 14
+    if mode == "brushes":
+        # A pluck back on the same root before the next downbeat is
+        # sometimes just another kick. Hold the fifth instead. Keep a
+        # real step into the next chord, including the walk into a hook.
+        if (not lift and pickup and len(low) == 3 and low[1][0] == 8
+                and low[0][2] == low[2][2] and plan.get("take") != "Bounce"):
+            t, d, m, v, g = low[1]
+            low = [low[0], (t, max(d, 6.75), m, v, g)]
+            kit = [h for h in kit if h[:2] != (14, "kick")]
+        if not lift:
+            kit = [h for h in kit if not (h[0] >= 13 and h[1] == "snare")]
+        return kit, low
+
+    if not any(t >= 13 and k in ("htom", "ltom", "snare") and v > 42 for t, k, v in kit):
+        return kit, low
+    # Do not mistake the train drummer's ordinary accented offbeat for
+    # a fill. The right hand has to move off the drum on beat four first.
+    if mode == "train" and not any(t == 12 and k == "snare" and v > 65 for t, k, v in kit):
+        return kit, low
+    hits = []
+    for t, k, v in kit:
+        if k == "kick" and t >= 12 and pickup:
+            v = min(v, 48 if t == 14 else 44)
+        if t >= 13 and k in ("snare", "htom", "ltom"):
+            if not lift:
+                continue
+            v = round(v * (.76 if pickup and t >= 14 else .9))
+        hits.append((t, k, v))
+    if not lift and not (bar.last and bar.role == "Hook"):
+        if mode == "train":
+            # Stick with the roll inside a verse. Accent the offbeat
+            # before the new bar, leaving space after the last phrase.
+            lag = plan["humanize"]
+            hits.extend(((13+.054*lag, "snare", 18),
+                         (14+.078*lag, "snare", 56 if pickup else 69)))
+            if not bar.last:
+                hits.append((15-.031*lag, "snare", 22))
+        elif bar.role != "Verse" or bar.visit:
+            # The brush and walking bass share a single triplet.
+            hits.append((13 if pickup else 14, "snare", 39 if pickup else 51))
+    return sorted(hits), low
+
+
 def _two_step(plan, bar, mode, seed, repeat):
     """Keep the one and three under the bass; move the heel after a strum."""
     # The first bar belongs to the lyric. Keep its first two kicks stable,
@@ -1032,7 +1169,14 @@ def kit(plan,bar,cut,rng):
                         and plan.get("density") != "open" and (t >= 12 or bar.visit or bar.final_hook)):
                     # One tambourine hand follows the snare. Open up from
                     # beat four to both backbeats as the chorus returns.
-                    kit.append((t, "perc", 69 if bar.final_hook else 57))
+                    fresh = rhythm_section(plan) and turns(plan)
+                    if not fresh or (t >= 12 and not fill or t < 12 and (bar.final_hook or bar.i % 2)):
+                        # The hand playing a fill is off the tambourine.
+                        # Keep the second backbeat lighter under a lyric.
+                        level = 69 if bar.final_hook else 57
+                        if fresh:
+                            level = (61 if bar.final_hook else 52) - (6 if (t < 12) == bool(bar.i % 2) else 0)
+                        kit.append((t, "perc", level))
             kit.append((t,voice,v))
         pulse=4 if quiet and mode=="brushes" else 2
         for t in range(0,12 if fill else 16,pulse):

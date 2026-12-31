@@ -8,7 +8,7 @@ from __future__ import annotations
 import random
 import re
 
-from . import expression, flow, phrases, registers, theory
+from . import country, country_lines, expression, flow, phrases, registers, theory
 
 RAP = ("trap", "melodic_trap", "drill", "detroit", "rage", "phonk")
 SOUL = ("rnb", "lofi", "boombap", "westcoast", "pluggnb")
@@ -123,6 +123,8 @@ def character(plan):
 
 def _rhythm(plan, rng, lean):
     """An entrance and an answer, each with its own breath and stress."""
+    if country_lines.enabled(plan) and country.enabled(plan) != "trap":
+        return country_lines.rhythm(plan, lean)
     pocket = flow.mode(plan)
     slow = plan["bpm"] < 112
     style = plan["style"]
@@ -273,6 +275,9 @@ def _home(plan, shape, harmony, rng, color):
     center = min(high-4, max(low+4, color.register + rng.choice((-3, -1, 0, 1, 3))))
     if plan["style"] in RAP and plan.get("mood") in ("dark", "mysterious"):
         center = max(low+4, center-2)
+    if plan["sounds"]["melody"] == "live:harmonica" and country_lines.enabled(plan):
+        # Phrase around the middle reeds. Reserve the top for a short reach.
+        center = min(68, center)
     # Include only playable sample keys as *starts*, but also price the
     # full gesture when it would overshoot an instrument's top or bottom.
     notes = {d: m for d in range(-28, 29)
@@ -366,6 +371,9 @@ def _cadence(rhythm, pitches, first, chord, notes, lead, *, lift, final, lean):
 
 def write(plan):
     """The four-/eight-bar piano-roll performance for a new take."""
+    band = country_lines.enabled(plan)
+    if band and plan["sounds"]["melody"] == "live:banjo" and plan["design"].get("country_roll"):
+        return country_lines.roll(plan)
     rng = random.Random(plan["seed"] ^ 0x4D5553)
     lean = bool(plan["design"].get("lean") or plan["density"] == "open")
     bars = plan["loop_bars"]
@@ -407,6 +415,7 @@ def write(plan):
             rhythm, pitches = _cadence(rhythm, pitches, first.get(1), chords[i], notes, lead,
                                         lift=1 if resolution > 0 else -1, final=i == 7, lean=lean)
         first.setdefault(side, pitches)
+        start = len(lead)
         for j, (t, m) in enumerate(zip(rhythm, pitches)):
             last = j == len(rhythm)-1
             room = 16-t if last else rhythm[j+1]-t
@@ -433,7 +442,13 @@ def write(plan):
             if j and m == pitches[j-1]:
                 dynamic -= 4
             lead.append((16*i+t, round(length*gate, 3), m, strength+dynamic))
+        if band and country.enabled(plan) != "trap":
+            lead[start:] = country.chorus_notes(lead[start:], lead[:start], chords[i],
+                                                *registers.lead_bounds(sound))
     _pickup(plan, lead, chords, notes.values())
+    if band:
+        from . import drums
+        return phrases.swing_releases(lead, drums.swing_for(plan))
     return lead
 
 
@@ -556,6 +571,10 @@ def line(plan, bar, notes, target, parts, changed, *, sung=False, previous=None)
         if not carry and i < bar.size-2 and (i%2 or lean):
             notes = notes[:1]
     elif role == "Verse":
+        if not carry and not sung and target and cfg.get("verse_lead") and country_lines.enabled(plan):
+            from . import songcraft
+            if songcraft.active(plan, "verse_lead"):
+                return country_lines.verse(plan, bar, target, previous, lean)
         if carry:
             gain = .91
         else:
@@ -586,6 +605,8 @@ def line(plan, bar, notes, target, parts, changed, *, sung=False, previous=None)
             and not (sung or carry or cfg.get("open_hook") or plan.get("custom_sections"))
             and previous is not None and len(line) == 1 and "chords" not in plan.get("edited_parts", ())):
         line = _landing(plan, line, target, previous)
+    if cfg.get("country_performance") == 1 and not (sung or carry) and role in ("Hook", "Outro"):
+        line = country_lines.reprise(plan, bar, line, target)
     if len(line) > 1 and cfg.get("continuity") and not sung:
         from . import continuity
         if continuity.active(plan):
@@ -676,6 +697,8 @@ def configure(plan, *, auto_emotion=True, manual_comp=False):
     # guitar attacks and cymbal balance.
     cfg["phrase_dynamics"] = 1
     cfg["verse_support"] = 1
+    if country.enabled(plan) and active(plan) and not plan.get("custom_sections"):
+        cfg["country_performance"] = 1
     cfg["piano_roll"] = 1
     if sparse(plan.get("idea")):
         cfg["lean"] = 1

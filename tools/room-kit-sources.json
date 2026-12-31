@@ -428,6 +428,156 @@
       "virtuosity",
       "Samples/snaremic/snare/snaremic_snare_muted_vl11.flac",
       "92ed2662b1a4233ccde5ae317e3e8d228c6380fe67d63901e3df3ac5aa0fe205"
+    ],
+    "edge.btm.0.1": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl2_rr1_btm.wav",
+      "93fd82ae3e08004bd3a879f924a67ff76250735d78df51989f86d670d9a11a6d"
+    ],
+    "edge.top.0.1": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl2_rr1_top.wav",
+      "d084f01810775e1a260b7d737fbf9e4733ed85130d4488d685e22e3c0fb5c88b"
+    ],
+    "dig.btm.0.1": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl2_rr1_btm.wav",
+      "37a2907393180f6d99a818505a42623b5c2805e42b0a470f46ced7e8c072847c"
+    ],
+    "dig.top.0.1": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl2_rr1_top.wav",
+      "74b788d0dc28ed73ad904676e19fe6a6a6413cc7948fa164c5ee0c69220573a1"
+    ],
+    "sweep.0.1": [
+      "swirly",
+      "Samples/snare_stir/stir_dl2_rr1.wav",
+      "6b61f2c97d386e11ae1be7e9c3ba8853a81dce650a4cad504c297bae8785a990"
+    ],
+    "edge.btm.0.2": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl2_rr2_btm.wav",
+      "b5d945cf9d82570f162960ffbf33085f05435fab9b218fcd7d0f57401b8389f9"
+    ],
+    "edge.top.0.2": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl2_rr2_top.wav",
+      "d574b2777f4d4475449f173a3e407dead0c6bb0bfa13efa75f74a2881b95215e"
+    ],
+    "dig.btm.0.2": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl2_rr2_btm.wav",
+      "4bdb06dfd96c8b412c60f63f5d3a6925a4972763a43f71b609e177b1372ce13f"
+    ],
+    "dig.top.0.2": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl2_rr2_top.wav",
+      "5addc372f0caa9053f5cf14b0bc147d0bb818052cb951498c0246fc8e589d254"
+    ],
+    "sweep.0.2": [
+      "swirly",
+      "Samples/snare_stir/stir_dl2_rr2.wav",
+      "c831f0c8d29e1a8f58cc1ad7bd343ff661ed1de8830d23122bc52cfd173fc102"
+    ],
+    "edge.btm.0.3": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl2_rr3_btm.wav",
+      "494fe58cf950466064265b92cfe181936bda75f37f5cbca4db6bd4ec1d655431"
+    ],
+    "edge.top.0.3": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl2_rr3_top.wav",
+      "6e5a7fb5318825055b9434dda135e006767451e21573a6d4bd0e62d9e86f5528"
+    ],
+    "dig.btm.0.3": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl2_rr3_btm.wav",
+      "0ef5962a9961f5f3dd06b82cefda6989e011791ec7cb29dd228af3662edbc585"
+    ],
+    "dig.top.0.3": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl2_rr3_top.wav",
+      "b602b07d54752858843c79e5dce76290303e7f941964dd05719da3b6635c94f9"
+    ],
+    "sweep.0.3": [
+      "swirly",
+      "Samples/snare_stir/stir_dl2_rr3.wav",
+      "b92bd2e69887737a85ffe9d07d966fab5ed97a4cf0f32834b2f8f0c5d3d0e328"
+    ],
+    "edge.btm.1.1": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl5_rr1_btm.wav",
+      "491c8c47e7b4748af5d8cd7a6b512ea2ac1446c698dec093cd03b586f983dcf1"
+    ],
+    "edge.top.1.1": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl5_rr1_top.wav",
+      "9d54610f6e8b3c107c1920caab344ea3515d64ed67d3818172eb9ebbe67cd9d2"
+    ],
+    "dig.btm.1.1": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl5_rr1_btm.wav",
+      "ccea11ef78586cb9e56472d0193ec5756740e6a5477826e380c0f2357392d41d"
+    ],
+    "dig.top.1.1": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl5_rr1_top.wav",
+      "3e7872938db2985c59afd5ca9be7fb2954254c799a542eca52fd96bbb406f557"
+    ],
+    "sweep.1.1": [
+      "swirly",
+      "Samples/snare_stir/stir_dl4_rr1.wav",
+      "aac7e9805309a23ff8d60c69df01e84fd2d72ea5fc0e80f8fc8f8cc47e1532f2"
+    ],
+    "edge.btm.1.2": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl5_rr2_btm.wav",
+      "54b7f3c181d15d62e0ed99f49b850155843ac48ccab03ce6c5aafc1b6151960d"
+    ],
+    "edge.top.1.2": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl5_rr2_top.wav",
+      "912597009e9722a2298f60808666f2b4a47122dc2713ef463f698ce323fefd0c"
+    ],
+    "dig.btm.1.2": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl5_rr2_btm.wav",
+      "d98a916ca481e42db6cca247254a81be4cdc0ebeb6c885356a52231063489706"
+    ],
+    "dig.top.1.2": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl5_rr2_top.wav",
+      "76f80a58dbe8e2f65b420b37fa6043c6862dc5a93c1d4ea5da0259462be1e455"
+    ],
+    "sweep.1.2": [
+      "swirly",
+      "Samples/snare_stir/stir_dl4_rr2.wav",
+      "d46c952108d47d63d3a48485fe43c386918a9d6998bfab815a54c26480c23f42"
+    ],
+    "edge.btm.1.3": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl5_rr3_btm.wav",
+      "a37e40bb58e79ee48930616fc204f90f30fea8b61d5d28bedb491ad8dcf96e92"
+    ],
+    "edge.top.1.3": [
+      "swirly",
+      "Samples/snare_edge/snare_edge_vl5_rr3_top.wav",
+      "798147f8b431eef79358f1acb495819760caa7503239318d70e23c1b407a1fed"
+    ],
+    "dig.btm.1.3": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl5_rr3_btm.wav",
+      "344055ad42c42619a0daa4d38d93792f792a58e1fd5d5cc269449ad49fa67341"
+    ],
+    "dig.top.1.3": [
+      "swirly",
+      "Samples/snare_dig/snare_dig_vl5_rr3_top.wav",
+      "4aa05e20366f49ec08e705d02117e03f8eb70b1a0de426667093bad5241961d0"
+    ],
+    "sweep.1.3": [
+      "swirly",
+      "Samples/snare_stir/stir_dl4_rr3.wav",
+      "bd9471584060a8e959a6eaa525ed61e825f6bb6bf24870471a8bc3efdb54820f"
     ]
   }
 }

@@ -175,7 +175,28 @@ function input(parent,id,title,type,min,max,step,initial){
  $(parent).append(l);return c
 }
 const val=id=>$('#'+id)?.value
+function bandClock(active){
+ for(const key of ['bpm','swing']){
+  if(!(key in inherited))continue
+  const reset=key==='bpm'?'':String(C.defaults[key])
+  if(val(key)===(active?inherited[key]:reset))setField(key,active?reset:inherited[key])
+ }
+}
+function countryControls(){
+ const field=$('#country_feel')
+ if(!field)return
+ const country=val('style')==='country'
+ const show=country&&val('density')!=='original'&&!val('themeId')&&!clip&&!pads.length
+ field.parentElement.hidden=!show
+ if(!show&&field.value!=='auto'){
+  field.value='auto'
+  bandClock(false)
+ }
+ $('#flow').parentElement.hidden=country
+ $('#direction').disabled=field.value!=='auto'
+}
 function metadata(){
+ countryControls()
  const name=C.presets[+val('preset')]?.name||'Custom beat'
  $('#presetName').textContent=name.split(' · ').at(-1)
  $('#tag').textContent=val('preset')===''?'CUSTOM':'PRESET  '+String(+val('preset')+1).padStart(2,'0')+' / '+C.presets.length
@@ -186,8 +207,12 @@ function metadata(){
   $('#presetName').textContent=theme.title.split(',')[0]
  }
  const tempo=val('bpm')||theme?.bpm
- const bpm=tempo?tempo+' BPM':'Auto tempo'
- $('#meta').replaceChildren(el('span',C.styles[val('style')||theme?.style]||'Auto genre'),el('span',bpm+'  ·  '+(val('mood')?pretty(val('mood')):'Auto mood')))
+ const feel=val('country_feel')
+ const range=C.countryTempos?.[feel]?.join('–')
+ $('#bpm').placeholder=range?'Auto '+range:'Auto'
+ const bpm=tempo?tempo+' BPM':range?range+' BPM':'Auto tempo'
+ const genre=feel&&feel!=='auto'?C.countryFeels[feel]:C.styles[val('style')||theme?.style]
+ $('#meta').replaceChildren(el('span',genre||'Auto genre'),el('span',bpm+'  ·  '+(val('mood')?pretty(val('mood')):'Auto mood')))
  repaint()
 }
 let inherited={},replaceIdea=false
@@ -201,6 +226,7 @@ function preset(i){
  resetSinger()
  clearTheme()
  $('#preset').value=i
+ $('#country_feel').value='auto'
  const p=i===''?{}:C.presets[+i]
  inherited={}
  for(const [id,init] of Object.entries({idea:'',...C.defaults})){
@@ -221,6 +247,16 @@ function clearTheme(){
  $('#themeMode').parentElement.hidden=true
  $('#themeNote').textContent='Play a historical theme with your band or chop its notes into a new groove. Choose any genre above.'
 }
+function releaseStartupPreset(){
+ // The opening record is a suggestion. Preserve any controls the artist
+ // has touched, and never clear an explicitly chosen preset or edited idea.
+ if(!initialPreset||val('preset')!=='0'||val('idea')!==C.presets[0].idea)return
+ initialPreset=false
+ for(const [id,original] of Object.entries(inherited))if(val(id)===original)setField(id,C.defaults[id])
+ inherited={}
+ $('#preset').value=''
+ $('#idea').value=''
+}
 function selectTheme(){
  const theme=C.songbook.find(s=>s.id===val('themeId'))
  if(!theme){clearTheme();metadata();return}
@@ -231,13 +267,7 @@ function selectTheme(){
  }
  if(val('source')==='reference'){$('#source').value='replay';captureFields()}
  resetSinger()
- // Release only the untouched startup preset. A chosen preset can score the theme.
- if(val('preset')==='0'&&val('idea')===C.presets[0].idea&&initialPreset){
-  for(const [id,original] of Object.entries(inherited))if(val(id)===original)setField(id,C.defaults[id])
-  inherited={}
-  $('#preset').value=''
-  $('#idea').value=''
- }
+ releaseStartupPreset()
  $('#themeMode').parentElement.hidden=false
  $('#themeNote').textContent=theme.composer+' · '+theme.year+' · '+theme.bars+' bars. Auto uses '+theme.key+' at '+theme.bpm+' BPM. Choose any genre above.'
  metadata()
@@ -256,7 +286,7 @@ async function init(){
   if(!response.ok)throw Error('Catalog unavailable')
   const data=await response.json()
   const list=['creators','presets','songbook','moods','scales','ideas','sketchBars']
-  const maps=['styles','themeModes','defaults','melodic','kits','flows','density','forms','clipPlayers']
+  const maps=['styles','themeModes','defaults','melodic','kits','flows','countryFeels','density','forms','clipPlayers']
   if(!list.every(k=>Array.isArray(data?.[k]))||!data.presets.length||
      !maps.every(k=>data[k]&&typeof data[k]==='object'&&!Array.isArray(data[k]))||
      ![0,1].every(i=>Array.isArray(data.sketchBars[i]))||!data.creators.every(Array.isArray))
@@ -287,6 +317,12 @@ async function init(){
  control('#primary','length','Length',{...auto,...C.forms})
  control('#primary','emotion','Emotion',{...auto,...C.emotions})
  control('#primary','arc','Song arc',{...auto,...C.arcs})
+ const feel=control('#primary','country_feel','Country feel',C.countryFeels,'auto')
+ feel.parentElement.classList.add('wide')
+ feel.onchange=()=>{
+  bandClock(feel.value!=='auto')
+  metadata()
+ }
  control('#phraseFields','clipPlayer','Replay with',C.clipPlayers,'auto')
  for(const [i,key] of ['phraseBars','rhythmBars'].entries()){
   const counts=C.sketchBars[i].map(n=>[n,n===1?'1 bar':n+' bars'])
@@ -345,7 +381,13 @@ async function init(){
   }
   replaceIdea=false
  }
- $('#compose').oninput=()=>{checkSingerRetry();metadata()}
+ $('#compose').oninput=e=>{
+  const id=e.target.id
+  if(id==='bpm'||id==='swing')delete inherited[id]
+  if(id==='style'&&initialPreset&&val('style')!==C.presets[0].style)releaseStartupPreset()
+  checkSingerRetry()
+  metadata()
+ }
  for(const field of ['#idea','#bpm'])$(field).addEventListener('input',resetGuide)
  preset('');preset('0');initialPreset=true
  $('#generate').disabled=busy
@@ -364,6 +406,11 @@ function values(){
  const options={}
  if(val('themeId'))Object.assign(options,{theme_id:val('themeId'),theme_mode:val('themeMode')})
  for(const k of ['idea','flow','style','mood','emotion','arc','length','scale','density','environment','progression','chord_rhythm','palette','direction'])if(val(k))options[k]=val(k)
+ if(options.style==='country')options.flow='auto'
+ if(!$('#country_feel').parentElement.hidden&&val('country_feel')!=='auto'){
+  options.country_feel=val('country_feel')
+  delete options.direction
+ }
  for(const k of ['root','bpm','seed'])if(val(k)!=='')options[k]=+val(k)
  for(const k of ['glide','humanize','drive','swing','energy'])if(+val(k)>=0&&!(k==='energy'&&+val(k)===100))options[k==='drive'?'bass_drive':k]=+val(k)/100
  options.vocal_pocket=$('#pocket').checked
@@ -487,7 +534,8 @@ function playResult(data,index,part,group,resume){
  const range=timed?'BARS '+(bar+1)+'–'+(bar+4):'4 BARS'
  const tag=part==='full'?'FULL MIX':(clips?'MATCHED · ':'')+range+(part?'  /  '+part.toUpperCase():'')
  player.dataset.songOffset=part==='full'?'0':timed?String(bar*240/p.bpm):'unknown'
- const detail=[C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' · ')
+ const band=p.style==='country'&&C.countryFeels[p.playing?.country]
+ const detail=[band||C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' · ')
  const loop=resume?.loop??(part!=='full'||p.length.startsWith('loop')&&!p.custom_sections)
  transport(monitorAudio(mode),title,detail,tag,loop,resume)
  session.hasPending=editor(info,C,(ops,section=part,notice)=>rerender(ops,section,index,true,notice),
@@ -923,6 +971,7 @@ function audioSource(id,file){
  else a.removeAttribute('src')
 }
 function resetGuide(){
+ countryControls()
  phraseRevision++
  checkSingerRetry()
  audioSource('#phraseAudio',null)

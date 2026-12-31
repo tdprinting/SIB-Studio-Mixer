@@ -248,17 +248,20 @@ def _join(notes, first, offset, front, bottom, i, swing):
                 notes[j] = entry, round(d+offset-drums.apply_swing(entry, swing), 5), m, v
 
 
-def _stroke(notes, keys, start, stop, velocity, swing, strings, fingers, bpm, front, up=False, ring=None):
+def _stroke(notes, keys, start, stop, velocity, swing, strings, fingers, bpm, front, up=False, ring=None,
+            spacing_ms=None):
     """One attack, including the pick's actual travel across a guitar grip."""
     if not keys:
         return
     if up:
         keys = keys[::-1]
+    if spacing_ms is None:
+        spacing_ms = 6 if up else 10
     for n, m in enumerate(keys):
         travel = 0.
         if strings:
             width = abs(strings[keys[0]]-strings[m])
-            travel = min(.42, (6 if up else 10)*bpm/15000*width)
+            travel = min(.42, spacing_ms*bpm/15000*width)
         t = round(start+travel, 5)
         onset = drums.apply_swing(t, swing)
         end = ring if ring is not None and m == keys[-1] else stop
@@ -315,7 +318,7 @@ def arrange(plan, output, chart, *, gestures=None):
     if not active(plan) or "chords" not in output or not chart or not plan.get("chords", True):
         return
     from . import key_answers, songcraft
-    from . import country_player, guitar
+    from . import country_player, country_trap, guitar
     pulse = key_answers._pulse(plan) if songcraft.active(plan, "key_answers") else None
     duet = guitar.active(plan, "melody") and plan["guitar"].get("mode") in ("auto", "pick")
     bows = plan["sounds"]["chords"] in _BOWS and plan.get("style") != "country"
@@ -390,11 +393,18 @@ def arrange(plan, output, chart, *, gestures=None):
         if bar.i % 4 == 3:
             level -= 4
         offset = i*16
+        acoustic_hand = (acoustic and plan["design"].get("country_performance") == 1
+                         and plan.get("humanize", .2) > 0
+                         and (not plan.get("custom_sections") or plan.get("_audition", {}).get("generated_form")))
 
         def play(pitches, attack, end, accent=0, up=False, ring=None):
+            spacing = None
+            if acoustic_hand and family == "pulse" and len(pitches) > 1:
+                width = abs(strings[pitches[-1]]-strings[pitches[0]])
+                spacing = country_player.sweep_ms(bar, up, width)
             _stroke(notes, pitches, offset+attack, offset+min(stop, end), level+accent,
                     swing, strings, fingers, plan["bpm"], front[i], up,
-                    offset+ring if ring is not None else None)
+                    offset+ring if ring is not None else None, spacing)
 
         # Vary the returning hook after choosing the grip. Its last answer
         # must not change the next inversion or undermine a featured solo.
@@ -418,9 +428,27 @@ def arrange(plan, output, chart, *, gestures=None):
                     play(grip[:-1], start, damp)
                     play(grip[-1:], delay, stop, -10)
                 continue
-        if (duet and strings and len(front[i]) >= 2 and not gesture
+        picked_ballad = acoustic_hand and family == "pick" and plan["playing"]["country"] == "brushes"
+        strokes = []
+        if acoustic_hand and (family == "pulse" or picked_ballad) and not gesture:
+            strokes = country_player.backbeat(plan, bar, strings, grip, bottom[i], front[i], swing)
+        elif (strings and family == "pulse" and not gesture and i not in solos
+              and plan["design"].get("country_performance") == 1):
+            strokes = country_trap.fingerstyle(plan, bar, grip, strings, bottom[i], front[i], swing)
+        if strokes:
+            stop = max(stop, max(row[2] for row in strokes))
+            for shape, onset, end, change, up in strokes:
+                play(shape, onset, end, change, up)
+            continue
+        # A swelling steel line leaves the attack free for a real picking
+        # pattern. The two-guitar rule can otherwise silence both fingers.
+        steel = acoustic_hand and plan["sounds"].get("melody") == "live:pedalsteel"
+        if (duet and not steel and strings and len(front[i]) >= 2 and not gesture
                 and family in ("pick", "pulse")
                 and _two_guitars(bar, start, stop, grip, answer, front[i], bottom[i], swing, play)):
+            continue
+        if (acoustic_hand and family == "pulse" and not gesture
+                and country_player.brush(bar, grip, answer, stop, front[i], bottom[i], swing, play)):
             continue
         if (bows and sustain and bar.role == "Verse" and bottom[i] and not bar.guides
                 and not gesture and bar.i % 4 in (2, 3) and not closed):
@@ -485,7 +513,11 @@ def arrange(plan, output, chart, *, gestures=None):
             play(grip[:-1], start, stop)
             play(grip[-1:], answer, stop, -4)
         elif acoustic and family == "pick":
-            country_player.fingerpick(grip, answer, return_pick, stop, front[i], swing, gesture, play)
+            # Only a lower or middle string in a three-note grip can
+            # answer the first thumb stroke without crossing the fingers.
+            alternate = acoustic_hand and len(grip) == 3 and strings[grip[1]] <= 3
+            country_player.fingerpick(grip, answer, return_pick, stop, front[i], swing, gesture, play,
+                                      alternate=alternate)
         elif family == "pick":
             if gesture and answer == 6:
                 answer = 5

@@ -1,5 +1,5 @@
 // Compare live Pyodide generation and MIDI/PCM with the same checkout on Windows.
-// node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ [--webkit] [--all | --ranked]
+// node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ [--webkit] [--all | --ranked | --country]
 const {chromium,webkit}=require('playwright-core')
 const {spawn}=require('node:child_process')
 const {createInterface}=require('node:readline')
@@ -78,7 +78,23 @@ const wk=process.argv.includes('--webkit')
    cases.push([full_song?'Instrumental return after a desktop vocal':'Backing for a desktop vocal',
     {vocal_fixture:true,full_song,score}])
   }
-  if(process.argv.includes('--ranked'))cases.length=0
+  if(process.argv.includes('--ranked')||process.argv.includes('--country'))cases.length=0
+  if(process.argv.includes('--country')||process.argv.includes('--all')){
+   assert.equal(Object.keys(catalog.countryFeels).length,8)
+   for(const [i,feel] of Object.keys(catalog.countryFeels).filter(k=>k!=='auto').entries()){
+    cases.push(['Country · '+catalog.countryFeels[feel],{style:'country',country_feel:feel,
+     idea:'Full country instrumental',seed:8510+i,length:'auto_song',flow:'auto',environment:'off',beat_vocals:false}])
+   }
+   for(const feel of ['brushes','highway','trap']){
+    cases.push(['Acoustic country · '+catalog.countryFeels[feel],{style:'country',country_feel:feel,
+     idea:'Country instrumental',palette:'acoustic',seed:62980473,length:'auto_song',flow:'auto',
+     environment:'off',beat_vocals:false}])
+   }
+   cases.push(['Auto Producer train verse',{style:'country',country_feel:'train',idea:'Full country instrumental with banjo and steel-string acoustic guitar',
+    seed:4418,length:'auto_song',flow:'auto',environment:'off',beat_vocals:false},'Verse'])
+   cases.push(['Auto Producer steel hook',{style:'country',country_feel:'brushes',idea:'Country ballad instrumental with pedal steel melody and acoustic guitar',
+    seed:61084,length:'auto_song',flow:'auto',environment:'off',beat_vocals:false},'Hook'])
+  }
   if(process.argv.includes('--ranked')||process.argv.includes('--all')){
    for(const [label,part,options] of [
     ['Strings','Hook',{style:'trap',idea:'dark strings and low piano chords. Cross stick kit',seed:61375,bpm:138,root:5,sounds:{melody:'live:strings'}}],
@@ -103,6 +119,7 @@ const wk=process.argv.includes('--webkit')
      const ranked=[]
      for(const [i,{plan,substitutions}] of first.takes.entries()){
       if(Object.keys(substitutions).length)throw Error(JSON.stringify(substitutions))
+      if(options.country_feel&&plan.playing?.country!==options.country_feel)throw Error('Wrong band on '+plan.take)
       const midi=await workerRequest({action:'midi',plan})
       ranked.push({plan,midi:b64(midi.bytes),wav:b64(first.clips.stereo[i])})
      }
@@ -113,6 +130,7 @@ const wk=process.argv.includes('--webkit')
      {action:'compose',options,part:options.length==='loop'?'full':'Hook'})
     const {plan,substitutions}=first.takes[0]
     if(Object.keys(substitutions).length)throw Error(JSON.stringify(substitutions))
+    if(options.country_feel&&plan.playing?.country!==options.country_feel)throw Error('Wrong country band')
     const midi=await workerRequest({action:'midi',plan})
     return {options,plan,part:first.part,midi:b64(midi.bytes),wav:b64(first.bytes)}
    },{options,rankedPart})

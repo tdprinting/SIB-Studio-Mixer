@@ -4,7 +4,8 @@ Created by Red Eyes (Tevin Dahl) and Blue Eyes (Erik Lewis).
 To my best friend Lewie, thank you for inspiring me to build this app and giving music a whole new vibe.
 — Tevin
 
-Recorded samples and source attribution are in Session-credits.txt and Cabinet-credits.txt.
+Recorded sample sources are listed in Session-credits.txt, Cabinet-credits.txt
+and Studio-players-credits.txt.
 VocalSet performances are edited and repitched. Include the credit in your releases.
 
 The web runtime uses the official Pyodide 0.29.3 distribution (MPL 2.0)

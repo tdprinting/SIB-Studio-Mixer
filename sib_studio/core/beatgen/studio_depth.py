@@ -1,6 +1,8 @@
 """Tempo-synced throws and section changes printed into the originating bus."""
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 from scipy import signal
 
@@ -301,6 +303,24 @@ def _swell(audio, sr, plan, sections, step):
                 env[-k:] *= np.linspace(1., 0., k, dtype=np.float32)
                 audio[end-n:end] += chord[::-1, ::-1] * (env[:, None]*(.51*gain))
         previous = role, start, parts
+
+
+@lru_cache(maxsize=4)
+def tracking_room(sr, slow):
+    """A short common room with dim, unequal early reflections at the two mics."""
+    from .. import dsp
+    tail = dsp.make_reverb_ir(sr, decay_s=1.98 if slow else 1.22, predelay_ms=21., damping=.68,
+                              size=.52, width=1.08)
+    taps = ((.011, .63), (.018, -.44), (.032, .36), (.045, -.23), (.061, .17))
+    delays = (.005, .008, -.004, .006, -.009)
+    for (lag, level), shift in zip(taps, delays):
+        tail[round(sr*lag), 0] += level
+        tail[round(sr*(lag+shift)), 1] += level*.94
+    # Compensate for the quiet convolution return before the normal
+    # expression duck. Do not change the level of the direct instrument.
+    tail *= 3.25 if slow else 2.665
+    tail.setflags(write=False)
+    return tail
 
 
 def acoustic_room(audio, sr):

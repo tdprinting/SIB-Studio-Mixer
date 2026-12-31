@@ -674,6 +674,9 @@ def play(plan, bar, hits, bass, degree, dest, drums_on, bass_on, next_role):
         # Support the walk into the new chord with quiet kick strokes.
         feet={t for t,voice,_ in kit if voice=="kick"}
         kit.extend((t,"kick",62) for t,*_ in low if t not in feet)
+        if (plan.get("design") or {}).get("country_performance") == 1:
+            kit, low = country.walk_fill(plan, bar, kit, low, cut)
+            kit, low = country.turnaround(plan, bar, kit, low, cut)
         return sorted(kit),low
     cues = after_hours.bass_cues(plan, bar, kit) if plan.get("direction") == "night" else kit
     low = _low(plan,bar,bass,cues,degree,dest,cut,start,bass_rng) if bass_on and bass else []

@@ -2,7 +2,8 @@ SIB Studio Mixer — Brush room and Cross stick
 
 Karoryfer Swirly Drums
 https://github.com/sfzinstruments/karoryfer.swirly-drums
-Brush hits, snare wires, short flutters, closed and partly open hi-hat.
+Brush hits, snare edge taps, digs, stirs, wires, short flutters,
+closed and partly open hi-hat.
 
 Virtuosity Drums, performed by Austin McMahon
 https://github.com/sfzinstruments/virtuosity_drums

@@ -129,7 +129,7 @@ class Route:
     def level(self):
         return {"off": 0., "close": .56, "hall": 1.36}.get(self.room, 1.)
 
-    def reverb(self, audio, sr, plan, *, decay_s, predelay_ms, mix, partitioned):
+    def reverb(self, audio, sr, plan, *, decay_s, predelay_ms, mix, partitioned, ir=None):
         if not self.level:
             return audio
         if self.room == "close":
@@ -140,6 +140,8 @@ class Route:
             predelay_ms = max(37., predelay_ms)
         args = dict(decay_s=decay_s, predelay_ms=predelay_ms, mix=mix*self.level,
                     partitioned=partitioned)
+        if ir is not None and self.room == "auto":
+            args.update(ir=ir, low_cut=195., high_cut=6550.)
         if not self.duck:
             return dsp.reverb(audio, sr, **args)
         wet = dsp.reverb(audio, sr, wet_only=True, **args)

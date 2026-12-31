@@ -22,7 +22,7 @@ from .. import dsp, render_dsp
 from ..audio_io import portable_basename
 from . import drums as D
 from . import sounds as S
-from . import reinterpret, country, balance, ambience, flow as song_flow, songcraft, after_hours
+from . import reinterpret, country, country_lines, balance, ambience, flow as song_flow, songcraft, after_hours
 from . import theory as T
 from . import arrangement, phrases, variation, performance, production, rhythm, texture, motion, song_lead
 from . import genres, guitar, guitar_solo, rap, voices, singing, refrain, interplay, continuity, production_mix
@@ -141,7 +141,7 @@ BEAT_PRESETS = [
          idea="Full soul rap song with jazz guitar, piano and vocal chops"),
     dict(name="Country · Back porch", style="country", mood="happy", bpm=106, humanize=36,
          progression="auto",chord_rhythm="auto",
-         idea="Full country song with harmonica, acoustic guitar and fiddle"),
+         idea="Full back porch country song with harmonica, acoustic guitar and fiddle"),
     dict(name="Country · Train beat", style="country", mood="happy", bpm=118, humanize=32,
          idea="Full country song, train beat with strumstick, acoustic guitar and piano"),
     dict(name="Country · Slow dance", style="country", mood="emotional", bpm=88, humanize=42,
@@ -495,7 +495,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
               chord_rhythm=None, part_gains=None, chord_qualities=None, transitions=None, custom_sections=None,
               palette="session", direction=None, sketch=None, density="balanced", environment="auto", flow=None,
               beat_vocals=None, emotion=None, arc=None, theme_id=None, theme_mode="replay",
-              focused=False, preset_comp=False):
+              focused=False, preset_comp=False, country_feel=None):
     """Plan a new beat. reference: features from reference.analyse (keeps its feel).
     keep: an old plan whose parts not being re-rolled are kept (see reroll()).
     Use workstation.compose for the current desktop and mobile creation defaults.
@@ -591,10 +591,23 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     locked_sounds = set(sounds or ())
     blocked = () if keep or ref or sketch else p.get("excluded_sounds", ())
     by_part = None if keep or ref or sketch else p.get("excluded_players")
+    acoustic = palette == "acoustic" or ((style or p["style"]) == "country" and not (keep or ref or sketch)
+                                         and bool(re.search(r"\bacoustic[ -]only\b", idea or "", re.I)))
     if ("synth:808" in blocked and "bass" not in locked_sounds
             and not re.search(r"\b(?:upright|acoustic|double|electric|fingered|live) bass\b", idea or "", re.I)):
         live = palette in ("session", "acoustic") and S.session.installed()
-        sounds = dict(sounds or {}, bass="live:bass" if live else "synth:round")
+        upright = acoustic and (style or p["style"]) == "country"
+        sounds = dict(sounds or {}, bass=("live:upright" if upright else "live:bass") if live else "synth:round")
+    # A band choice changes the writing and the tempo, without adding
+    # words to the artist's idea. Imported performances keep their clock.
+    chosen_band = None
+    if (country_feel not in (None, "", "auto") and (style or p["style"]) == "country"
+            and not (keep or theme or sketch or ref) and density != "original"
+            and (sounds or {}).get("drums") != "kit:ref"):
+        if country_feel not in country.TEMPOS:
+            raise ValueError("Choose a country feel from the list.")
+        chosen_band = country_feel
+        direction, flow = None, "auto"
     direction = direction or (None if (style or p["style"]) == "country" else production.select(idea, seed))
     profile = production.DIRECTIONS.get(direction)
     style = style or p["style"] or ref.get("style") or (profile.style if profile else _style_from_mood(mood or p["mood"], rng))
@@ -605,10 +618,16 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     st = D.STYLES[style]
     auto_country = (style == "country" and not (sketch or ref) and (sounds or {}).get("drums") != "kit:ref"
                     and density != "original")
-    shuffle = auto_country and (country.enabled(keep) == "shuffle" if keep else country.shuffle_request(idea))
-    crossover = (auto_country and not shuffle and not direction
-                 and (country_trap.active(keep) if keep else country_trap.request(direction_text)))
-    radio = auto_country and not crossover and (country.enabled(keep) == "radio" if keep else country.radio_request(idea))
+    if chosen_band:
+        shuffle = chosen_band == "shuffle"
+        crossover = chosen_band == "trap"
+        radio = chosen_band == "radio"
+    else:
+        shuffle = auto_country and (country.enabled(keep) == "shuffle" if keep else country.shuffle_request(idea))
+        crossover = (auto_country and not shuffle and not direction
+                     and (country_trap.active(keep) if keep else country_trap.request(direction_text)))
+        radio = (auto_country and not crossover
+                 and (country.enabled(keep) == "radio" if keep else country.radio_request(idea)))
     if auto_country:
         changes = ((keep.get("design") or {}).get("country_changes") if keep else
                    changes or country.changes_request(direction_text))
@@ -662,8 +681,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     if bpm is None:
         lo, hi = profile.tempos if profile and profile.style == style else st["bpm"]
         country_tempo = country.tempos(idea or "", radio=radio) if style == "country" and not (ref or sketch) else None
-        if crossover:
-            country_tempo = (124, 148)
+        if chosen_band or crossover:
+            country_tempo = country.TEMPOS[chosen_band or "trap"]
         if country_tempo:
             lo, hi = country_tempo
         elif atmosphere:
@@ -770,7 +789,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         design["feel"] = profile.feel
         design["chord_rhythm"] = rng.choice(profile.rhythms.split())
     # progression: explicit list, named preset key, or mood/brain pick
-    prog = learned_prog = country_band = None
+    prog = learned_prog = None
+    country_band = chosen_band
     if isinstance(progression, (list, tuple)) and len(progression) >= 2:
         prog = [int(d) for d in progression[:8]]
     elif isinstance(progression, str) and progression in T.NAMED_PROGRESSIONS and T.NAMED_PROGRESSIONS[progression][1]:
@@ -803,7 +823,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                 # reroll keeps the band's feel even if the new seed would
                 # ordinarily select a different drummer.
                 band_plan = dict(idea=idea, seed=seed, style=style, bpm=bpm)
-                country_band = (country.enabled(keep) if keep else "trap" if crossover else
+                country_band = country_band or (country.enabled(keep) if keep else "trap" if crossover else
                                 "shuffle" if shuffle else "radio" if radio else
                                 country.feel(band_plan, genres.choose(band_plan, chord_rhythm)["train"]))
                 design["country_harmony"] = 1
@@ -920,7 +940,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     if (recorded and expressive and not p["roles"] and not (p.get("players") or switching)
             and not (guitarist and guitarist["solo"] == "on")):
         sounds = dict(sounds or {})
-        for part, sid in expression.band(style, expressive, seed, palette == "acoustic").items():
+        for part, sid in expression.band(style, expressive, seed, acoustic).items():
             if sid not in sounds.values() and sid not in blocked:
                 sounds.setdefault(part, sid)
     # An explicitly named third player can share the instrumental replies
@@ -938,10 +958,11 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         # keyboard play throughout the line unless a particular job was asked for.
         p["players"] = {"chords": p["roles"][0]}
     if crossover and not keep:
-        acoustic = palette == "acoustic" or bool(re.search(r"\bacoustic[ -]only\b", idea or "", re.I))
         sounds = dict(sounds or {})
         if recorded:
-            sounds.setdefault("bass", S.session.bass_sound(kit_style, idea or "", acoustic))
+            # Let the recorded upright play the same half-time figure when
+            # the whole band is acoustic. A named bass still takes priority.
+            sounds.setdefault("bass", S.session.bass_sound(style if acoustic else kit_style, idea or "", acoustic))
         elif not acoustic:
             sounds.setdefault("bass", "synth:808")
     if recorded and guitarist:
@@ -959,14 +980,14 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         if not (sketch or keep or "chords" in sounds):
             p["roles"] = motion.assign(idea, p["roles"])
         if style == "country" and not sketch and not keep:
-            acoustic = palette == "acoustic" or bool(re.search(r"\bacoustic[ -]only\b", idea or "", re.I))
-            if radio and not acoustic and not re.search(r"\b(?:(?:upright|double|acoustic) bass|808s?|sub[ -]?bass)\b",
-                                                        idea or "", re.I):
+            if ((radio or chosen_band == "highway") and not acoustic and not re.search(
+                    r"\b(?:(?:upright|double|acoustic) bass|808s?|sub[ -]?bass)\b", idea or "", re.I)):
                 sounds.setdefault("bass", "live:bass")
             if crossover and guitarist["solo"] != "on":
                 country_trap.band(p["roles"], sounds, seed, acoustic=acoustic)
             elif guitarist["solo"] != "on":
-                country.band(idea or "", seed, p["roles"], sounds, radio=radio, acoustic=acoustic)
+                country.band(idea or "", seed, p["roles"], sounds, radio=radio, acoustic=acoustic,
+                             feel=chosen_band)
     elif not (ref or sketch or keep):
         # Use the same source on a machine without the session bank.
         cast = S.session.assign_parts(p["roles"], p.get("players", {}), sounds or {}, p.get("omit_parts", ()))
@@ -1089,7 +1110,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
             for i,(part,sid) in enumerate(trio.items()):
                 if i>=len(roles) and sid not in used and sid not in snd.values():
                     snd.setdefault(part,sid)
-        snd = S.session.choose(style, roles, idea or "", rng, snd, acoustic=palette == "acoustic")
+        snd = S.session.choose(style, roles, idea or "", rng, snd, acoustic=acoustic)
         if (palette == "session" and not (ref or sketch or keep or direction or expressive)
                 and not (guitarist and guitarist["solo"] == "on")
                 and density != "original" and flow != "classic" and not custom_sections):
@@ -1186,6 +1207,10 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     if profile:
         plan["direction"] = direction
     if not ref:
+        # Choose the touch after casting. A fingerstyle instruction before
+        # casting would always lock the same guitar in the harmony slot.
+        if chosen_band == "brushes" and guitarist["mode"] == "auto" and guitarist["comp"]:
+            guitarist["mode"] = "pick"
         plan["guitar"] = guitarist
         if rap_plan:
             plan["rap"] = rap_plan
@@ -1356,8 +1381,14 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                     and plan["sounds"]["drums"] == "kit:"+style):
                 # Persist the actual kit ID. A reroll, grid edit or reload
                 # can then replay the microphones without recasting the band.
-                options = S.session.kit_choices(style, songcraft.profile(plan), focused=song_lead.active(plan))
+                profile = songcraft.profile(plan)
+                options = S.session.kit_choices(style, profile, focused=song_lead.active(plan))
                 choices = ensemble.allowed_kits(options, blocked)
+                if (plan["design"].get("country_performance") == 1 and profile in ("brushes", "train")
+                        and "brushroom" in choices):
+                    # The older country shell rings at a fixed pitch on a fast
+                    # roll. Choose a brush player unless the user chose a kit.
+                    choices = ("brushroom",)
                 plan["sounds"]["drums"] = "kit:" + random.Random(seed ^ 0xD401).choice(choices)
                 if plan["sounds"]["bass"] == "synth:808" and kit_style in ("melodic_trap", "rnb"):
                     # Keep the mic choice through edits to the sub, the grid
@@ -1871,7 +1902,8 @@ def apply_drum_grid_bars(plan, grid_bars, *, hooks_only=None):
     p = _manual_kit(plan)
     keep_bars = set()
     from . import song_pocket
-    if (source is not None and (plan["length"] in ("loop", "loop8") or song_pocket.active(plan))
+    if (source is not None and (plan["length"] in ("loop", "loop8") or song_pocket.active(plan)
+                                or country.rhythm_section(plan, grid=True))
             and not plan.get("custom_sections")):
         # One new kick should change the bass for its bar, leaving the lift,
         # octaves and slides in the rest of the performance as written.
@@ -2471,6 +2503,7 @@ def _drum_options(plan):
     return dict(variant=plan.get("kit_variant", plan["seed"] % 4),
                 studio_bank=(plan.get("design") or {}).get("studio_bank") == 1,
                 setup=S.session.kit_setup(plan), treatment=treatment,
+                brush_touch=(plan.get("design") or {}).get("country_performance") == 1,
                 acoustic=plan.get("palette") == "acoustic", country_feel=country_player.kit(plan),
                 inside_kick=_inside_kick(plan), hand_mic=backbeat.recording(plan), hat_pitch=hi_hats.tuning(plan))
 
@@ -2846,6 +2879,12 @@ def performance_changes(old, new):
             or sub_bass.low(old) != sub_bass.low(new)
             or sub_bass.melodic(old) != sub_bass.melodic(new)):
         dirty.add("bass")
+    if ((old.get("design") or {}).get("country_performance") !=
+            (new.get("design") or {}).get("country_performance")
+            or country_lines.enabled(old) != country_lines.enabled(new)):
+        # The same written key can use a different steel pickup or draw
+        # pressure. The brush mic and verse level also follow this player.
+        dirty.update(("melody", "chords", "counter", "drums"))
     if song_lead.active(old) != song_lead.active(new):
         # A piano may also appear as a guest on a switch or handover.
         # Stacked backbeats have a separate palm attack in the new takes.

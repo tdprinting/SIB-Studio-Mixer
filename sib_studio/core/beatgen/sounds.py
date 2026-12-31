@@ -1002,7 +1002,7 @@ def _pitch_hat(x, semitones):
 
 def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None, variant=0, setup=None,
                  treatment=None, acoustic=False, *, window=None, country_feel=None, inside_kick=False,
-                 hand_mic="written", hat_pitch="flat", pad=None, studio_bank=False):
+                 hand_mic="written", hat_pitch="flat", pad=None, studio_bank=False, brush_touch=False):
     """events: (step, voice, vel). kit: sib | 808 | standard | … | ref (samples cut from a beat)."""
     if kit in session.KITS and session.installed():
         kit = session.playback_kit(kit)
@@ -1119,7 +1119,7 @@ def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None
         rr_counts[voice] = rr_counts.get(voice, 0) % 4 + 1
         if live:
             session.kit_file(kit, voice, velocity, rr_counts, country_feel=country_feel,
-                             inside_kick=inside_kick, handclap=palms or step in pairs)
+                             brush_touch=brush_touch, inside_kick=inside_kick, handclap=palms or step in pairs)
     choke_fade = max(4, int(0.004 * sr))
     accents = None
 
@@ -1134,7 +1134,7 @@ def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None
         smp = (samples or {}).get(v) if kit == "ref" else None
         if live:
             smp = session.hit(kit, v, vel, sr, rr_counts, hit_cache, setup, country_feel=country_feel,
-                              inside_kick=inside_kick, handclap=palms or st in played_pairs)
+                              brush_touch=brush_touch, inside_kick=inside_kick, handclap=palms or st in played_pairs)
         if smp is not None:
             x = smp
         else:

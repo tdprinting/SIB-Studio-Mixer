@@ -81,6 +81,10 @@ def inflect(plan, part, notes, strength):
     fiddle = name == "live:solo"
     step = 15./plan["bpm"]
     breathe = phrasing(plan, part)
+    from . import country_lines
+    feel = (plan.get("playing") or {}).get("country")
+    natural = (breathe or feel == "trap" and plan.get("humanize", .2) > 0) and country_lines.enabled(plan)
+    detached = .315 if feel == "brushes" else .36
     touch_at = performance.expression(plan, part, plan["arrangement_seed"] ^ (0x1D78 if fiddle else 0xA67))
     played = []
     for i, (t, d, m, v, *_) in enumerate(notes):
@@ -106,13 +110,30 @@ def inflect(plan, part, notes, strength):
             speed = min(seconds*.28, .079 if fiddle else .117)
         if seconds > .39:
             depth = (.075 if fiddle else .055)*strength*rng.uniform(.78, 1.21)
+        # Higher reeds speak at a lower breath pressure. Back off before
+        # choosing the sample so the MIDI and the played draw agree.
+        if natural and not fiddle and m > 70:
+            v = max(1, v-min(11, m-70))
         pressure = ()
         if breathe:
             joining = (i+1 < len(notes) and (notes[i+1][0]-t-d)*step < .09
                        and 0 < abs(m-notes[i+1][2]) <= 5)
             pressure = _pressure(seconds, strength, fiddle, linked, joining, v)
-        touch = guitar.Touch(-1, "slur" if linked else "bow" if fiddle else "draw",
-                             bend, speed, depth, rng.uniform(4.65, 5.68), expressive=True, pressure=pressure)
+        mode = "slur" if linked else "bow" if fiddle else "draw"
+        if natural and fiddle:
+            # The sustained soloist already plays vibrato. Keep it, leaving
+            # just a little movement when the bow changes direction.
+            depth *= .24
+            bend *= .58
+            if seconds < detached and (not linked or seconds < .25):
+                mode = "spiccato"
+                bend = speed = depth = 0.
+                pressure = ()
+                d = min(d, .205/step)
+            elif not linked and v >= 86:
+                mode = "accent"
+        touch = guitar.Touch(-1, mode, bend, speed, depth, rng.uniform(4.65, 5.68),
+                             expressive=True, pressure=pressure)
         played.append((t, d, m, v, touch))
     return played
 
@@ -126,14 +147,19 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0):
         start = round(t*sr)
         if start >= frames or d <= 0 or v <= 0:
             continue
-        root = min(index[name], key=lambda k: (abs(k-m), k))
-        file = stroke(name, root, v >= (99 if fiddle else 86), counts, index)
+        short = fiddle and touch.mode == "spiccato" and bool(index.get("fiddle_short"))
+        group = "fiddle_short" if short else name
+        root = min(index[group], key=lambda k: (abs(k-m), k))
+        hard = v >= 76 if short else v >= (99 if fiddle else 86) or touch.mode == "accent"
+        file = stroke(group, root, hard, counts, index)
         if i < first:
             continue
         key = (file, recorded_tone.shift(file, m-root))
         wave = sample(*key, sr)
         if key not in sources:
-            sources[key] = recorded_tone.prepare(wave, sr, name)
+            # The detached notes are aligned and matched over their first
+            # 150 ms. A sustain meter would mostly measure the room tail.
+            sources[key] = (0, 1., 1.) if short else recorded_tone.prepare(wave, sr, name)
         trim, level, support = sources[key]
         wave = wave[trim:]
         linked = i+1 < len(events) and events[i+1][4].mode == "slur"
@@ -148,7 +174,8 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0):
             continue
         # _warp may share the cached recording when the gesture is flat.
         y = guitar._warp(wave, touch, n, sr) * (level*(v/112.)**1.19)
-        ramp = min(n//3, max(2, round(sr*(.039 if touch.mode == "slur" else .013))))
+        onset = .003 if short else .039 if touch.mode == "slur" else .013
+        ramp = min(n//3, max(2, round(sr*onset)))
         y[:ramp] *= np.linspace(0., 1., ramp, dtype=np.float32)[:, None]
         bloom = min(n, round(.47*sr))
         y[:bloom] *= np.linspace(support, 1., bloom, dtype=np.float32)[:, None]
@@ -195,16 +222,212 @@ def rhythm_guitar(plan, bar, exposed):
     return stop, (10 if band == "shuffle" else 8) if sweep else None, None
 
 
-def fingerpick(grip, answer, reply, stop, front, swing, gesture, play):
+def sweep_ms(bar, up, width):
+    """Let the opening chord bloom, then come back across the treble more quickly."""
+    # These are mostly two-string grips. Limit the whole sweep on a wider
+    # shape so the upper notes still belong to the same stroke.
+    if up:
+        return min(12., 20./max(1, width))
+    return min((21., 24., 18., 26.)[bar.i % 4], 32./max(1, width))
+
+
+def _brush_strings(strings, chord, grip, available, count):
+    """Prefer adjacent strings in the existing hand shape, near the arranged voicing."""
+    best, chosen = (), ()
+    for i in range(len(chord)):
+        run = []
+        for m in chord[i:i+count]:
+            if m not in available or (run and strings[m]-strings[run[-1]] > 1):
+                break
+            run.append(m)
+        if run:
+            score = len(run), len(set(run).intersection(grip)), len({m % 12 for m in run}), run[-1]
+            if score > best:
+                best, chosen = score, tuple(run)
+    return chosen
+
+
+def backbeat(plan, bar, strings, grip, low, front, swing):
+    """Share beats one and three with the bass. Give a fill the end of the phrase."""
+    from . import drums
+    band = plan["playing"]["country"]
+    if (not plan.get("rhythm") or not songcraft.active(plan, "studio_depth")
+            or plan.get("density") != "balanced" or plan.get("take") == "Space"
+            or plan["design"].get("lean") or not low or len(strings) < 3
+            or band not in ("porch", "train", "shuffle", "radio", "highway", "brushes")):
+        return []
+    chord = tuple(sorted(strings, key=strings.__getitem__))
+    if len(set(strings.values())) != len(chord) or tuple(sorted(strings)) != chord:
+        return []
+    full = bar.role != "Verse"
+    phase = bar.i % 4
+    turn = phase == 3 or bar.last
+    side = plan["design"]["motif"] % 3
+    strokes = []
+
+    def safe(m, t, length):
+        end = t + length
+        return (not any(a < end and b > t and abs(m-key) in (0, 1, 11, 13) for a, b, key in front)
+                and not any(a < end and b > t and (abs(m-key) < 4 or m-key in (11, 13))
+                            for a, b, key in low))
+
+    def thumb(at, alternate=False):
+        sounding = next((key % 12 for a, b, key in low if a <= at+.5 < b), bar.root_pc)
+        prefer = (bar.root_pc+7) % 12 if alternate else bar.root_pc
+        choices = [m for m in chord if strings[m] <= 3 and m <= 57 and safe(m, at, 3)]
+        if choices:
+            prior = strokes[0][0] if alternate and strokes else ()
+            m = min(choices, key=lambda k: (2*(k % 12 != sounding)+(k % 12 != prefer), k in prior, k))
+            strokes.append(((m,), at, at+3.4, -6 if alternate else -1, False))
+
+    def pick():
+        """Alternate two bass strings under a two-bar reply on the top strings."""
+        if turn or len(chord) < 4:
+            return []
+        flip = (plan["design"]["motif"] + phase) % 2
+        # A singer or lead gets the strong beat. Keep the same hand across the
+        # pattern and let the fingers move between the thumb strokes.
+        thumb(0)
+        thumb(8, alternate=True)
+        if len(strokes) != 2:
+            return []
+        bottom = {n[0][0] for n in strokes}
+        top = [m for m in chord if strings[m] >= 2 and m > max(bottom)]
+        if len(top) < 2:
+            return []
+        # Hold the thumb on its own string until just before it moves again.
+        for i, (keys, t, _, accent, up) in enumerate(strokes):
+            strokes[i] = (keys, t, t+(6.8 if not i else 6.35), accent-2, up)
+
+        def treble(at, strong, high, end):
+            onset = drums.apply_swing(at, swing)
+            previous = strokes[-1][0] if len(strokes) > 2 else ()
+            candidates = [m for m in top if m not in previous and safe(m, onset, min(2., end-onset))]
+            if not candidates:
+                return
+            used = {keys[0] % 12 for keys, *_ in strokes}
+            m = min(candidates, key=lambda m: (m % 12 in used, m not in grip, -m if high else m))
+            close = any(abs(a-onset) < .75 for a, _, _ in front)
+            accent = (-6 if strong else -12) - (5 if close else 0)
+            strokes.append(((m,), at, end, accent, False))
+
+        answer = 6 if phase == 1 else 4
+        if not front and phase == 2:
+            treble(2, False, False, 7.6)
+        treble(answer, True, not flip, 11.7)
+        if len(front) < 3 or not phase:
+            treble(10 if flip else 12, False, bool(flip), 15.4)
+        return sorted(strokes, key=lambda stroke: stroke[1]) if len(strokes) >= 4 else []
+
+    def brush(at, end, accent, up=False, light=False):
+        t = drums.apply_swing(at, swing)
+        if t+.95 > end:
+            return
+        close = any(abs(a-t) < .7 for a, _, _ in front)
+        count = 2 if light else 3 if close or not full or up else 4
+        available = {m for m in chord if m >= 48 and safe(m, t, min(2, end-t))}
+        shape = _brush_strings(strings, chord, grip, available, count)
+        if shape and (len(shape) >= 2 or not close):
+            # Let more strings carry the chord without increasing the accent.
+            weight = 4*max(0, len(shape)-2) + (5 if close else 0)
+            strokes.append((shape, at, end, accent-weight, up))
+
+    if band == "brushes":
+        mode = plan["guitar"]["mode"]
+        if mode == "pick" or mode == "auto" and not full:
+            strokes = pick()
+        elif not turn:
+            brush(0, 9.65, -4)
+            if len(front) < 3:
+                brush(10 if phase == 1 else 8, 15.5, -12, up=True, light=True)
+    elif band in ("porch", "train", "shuffle"):
+        if turn:
+            return []
+        if full or not phase % 2:
+            thumb(0)
+        # One soft return stroke in the second bar when there is room.
+        # The train snare is already playing those subdivisions.
+        tuck = phase == 1 and full and band != "train" and len(front) < 3
+        hold = 8.35 if band == "porch" else 7.5
+        brush(4, 5.8 if tuck else hold, -4 if full else -7)
+        if tuck:
+            brush(6, 8.7, -18, up=True, light=True)
+        elif full and phase == 2 and band != "train":
+            thumb(8, alternate=True)
+        light = (not full and phase % 2) or (band == "train" and phase == 0)
+        brush(12, 15.65 if band == "porch" else 15.05, -10 if phase == 2 else -7,
+              up=phase == 1 and side == 0, light=light)
+    elif not full and turn:
+        return []
+    elif (phase+side) % 2 and not turn:
+        thumb(0)
+        brush(4, 9.65, -6)
+        if full:
+            brush(10 if band == "radio" else 12, 15.3, -10, up=True, light=True)
+    else:
+        # A longer chord, with the treble strings anticipating the return.
+        brush(0, 10.5 if turn else 9.65 if side == 0 else 7.65, -3)
+        if full and phase == 0 and band == "highway" and side:
+            brush(8, 11.6, -6, up=True)
+            if len(front) < 3:
+                brush(12, 14.75, -12, light=True)
+        elif not turn:
+            brush(10 if side == 0 or band == "radio" else 8, 14.8, -8, up=True, light=True)
+    # Keep all required thirds, sevenths and suspensions. The regular
+    # voicing wins whenever a shortened stroke would lose one.
+    if not set(bar.guides).issubset({m % 12 for shape, *_ in strokes for m in shape}):
+        return []
+    return strokes
+
+
+def brush(bar, grip, answer, stop, front, bass, swing, play):
+    """Share the backbeat with the bass, reusing only the written strings."""
+    from . import drums
+    phase = bar.i % 4
+    if len(grip) < 2 or stop < 9:
+        return False
+    if answer:
+        # Two repeated pairs can give us a thumb, a brush and a reply.
+        if phase != 0 or len(grip) != 2 or answer < 8:
+            return False
+    elif phase == 2:
+        # Leave the downbeat open only when the bass can carry it.
+        if not any(a < .5 and b > 3 for a, b, _ in bass):
+            return False
+    elif phase != 1:
+        return False
+    for step in ((4,) if answer else (4, 6)):
+        at = drums.apply_swing(step, swing)
+        if any(abs(start-at) < .5 or (start < at+2 and end > at and abs(pitch-m) in (0, 1, 13))
+               for start, end, pitch in front for m in grip):
+            continue
+        if answer:
+            play(grip[:1], 0, 3.45)
+            play(grip, step, answer-1, -3)
+            play(grip[1:], answer, stop, -8)
+        elif phase == 1:
+            play(grip[:1], 0, min(6.25, at+1.5))
+            play(grip[1:], step, stop, -3, up=step == 6)
+        else:
+            play(grip, step, stop, -2, up=step == 6)
+        return True
+    return False
+
+
+def fingerpick(grip, answer, reply, stop, front, swing, gesture, play, *, alternate=False):
     """Keep the thumb in time. Change fingers to avoid picking a sung note."""
     from . import drums
     high, inner = grip[-1:], grip[1:-1]
+    if alternate:
+        reply = 8
     if len(grip) == 3 and front:
         # Only the two existing fingers move. Prefer the normal roll when
         # the tune leaves room. A held fiddle note can reverse its order.
         def conflicts(pair):
             a, b, top, middle = pair
-            cost = 0
+            # Let the thumb land with the bass on three. A clashing
+            # melody can still move it or ask the treble finger to reply.
+            cost = 2*(b != 8) + 2*(middle != inner) if alternate else 0
             for t, pitch in ((a, top[0]), (b, middle[0])):
                 step = drums.apply_swing(t, swing)
                 for start, end, key in front:
@@ -222,9 +445,10 @@ def fingerpick(grip, answer, reply, stop, front, swing, gesture, play):
     # Returning hooks vary their damping, leaving both onsets in place.
     lift = .75 if gesture == "lift" else 0.
     close = .75 if gesture == "close" else 0.
-    play(grip[:1], 0, 7.5)
-    play(high, answer, stop-1.5+lift if inner else stop-close, -5)
-    play(inner, reply, stop-close, -9)
+    thumb = alternate and reply == 8 and inner == grip[1:-1]
+    play(grip[:1], 0, 6.25 if thumb else 7.5)
+    play(high, answer, stop-1.5+lift if inner else stop-close, -6 if thumb else -5)
+    play(inner, reply, stop-close, -3 if thumb else -9)
 
 
 def doubles(plan):

@@ -681,7 +681,21 @@ class BeatMakerPanel(QScrollArea):
                 w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
                 w.setMinimumContentsLength(6)
                 w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-            g.addWidget(w, i // 2, i % 2)
+            g.addWidget(w, i // 2 + int(i >= 2), i % 2)
+        self.country_row = QWidget()
+        band = QHBoxLayout(self.country_row)
+        band.setContentsMargins(0, 0, 0, 0)
+        self.country_feel = QComboBox()
+        for name, label in E.country.FEELS.items():
+            self.country_feel.addItem(label, name)
+        self.country_feel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.country_feel.setAccessibleName("Country feel")
+        self.country_feel.setToolTip("Choose how the band plays. Set BPM and swing to Auto to follow the feel. "
+                                     "Recorded clips and Songbook melodies keep their own timing.")
+        self.country_feel.setAccessibleDescription(self.country_feel.toolTip())
+        band.addWidget(QLabel("Country feel"))
+        band.addWidget(self.country_feel, 1)
+        g.addWidget(self.country_row, 1, 0, 1, 2)
         g.setColumnStretch(0, 1)
         g.setColumnStretch(1, 1)
         self.include_voice = QCheckBox("Synthetic singing")
@@ -693,8 +707,8 @@ class BeatMakerPanel(QScrollArea):
             self.state.project_replaced.connect(self._voice_project_changed)
         self.include_atmosphere = QCheckBox("Atmospheric FX")
         self.include_atmosphere.setToolTip("Add background ambience. Choose the scene in advanced settings.")
-        g.addWidget(self.include_voice, 4, 0)
-        g.addWidget(self.include_atmosphere, 4, 1)
+        g.addWidget(self.include_voice, 5, 0)
+        g.addWidget(self.include_atmosphere, 5, 1)
         cl.addLayout(g)
 
         # Collapsible Producer Controls
@@ -795,7 +809,8 @@ class BeatMakerPanel(QScrollArea):
         ag.addWidget(QLabel("Ambience"), 4, 2)
         ag.addWidget(self.environment_combo, 4, 3)
         self.flow_combo.setToolTip("For original trap, melodic trap, boom bap and West Coast beats. Auto varies the groove across takes. Classic keeps the earlier phrasing.")
-        ag.addWidget(QLabel("Rap flow"), 3, 2)
+        self.flow_label = QLabel("Rap flow")
+        ag.addWidget(self.flow_label, 3, 2)
         ag.addWidget(self.flow_combo, 3, 3)
         self.direction_combo = QComboBox()
         self.direction_combo.addItem("From idea", None)
@@ -804,6 +819,13 @@ class BeatMakerPanel(QScrollArea):
         self.direction_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.direction_combo.setAccessibleName("Production direction")
         self.direction_combo.setToolTip("Choose an arrangement and production style, or let the idea guide it.")
+        for box in (self.style, self.density_combo, self.theme_picker):
+            box.currentIndexChanged.connect(self._country_controls)
+        self._setting_clock = False
+        for field in (self.bpm, self.swing_slider):
+            field.valueChanged.connect(lambda _, control=field: self._clock_edited(control))
+        self.country_feel.currentIndexChanged.connect(self._country_changed)
+        self._country_controls()
         self.seed_box = QLineEdit()
         self.seed_box.setPlaceholderText("Auto")
         self.seed_box.setClearButtonEnabled(True)
@@ -1829,7 +1851,44 @@ class BeatMakerPanel(QScrollArea):
             self._preset_controls = ()
         self._replacing_idea = False
 
+    def _country_controls(self):
+        country = self.style.currentData() == "country"
+        show = (country and self.density_combo.currentData() != "original"
+                and not (self.theme_picker.currentData() or self.ref))
+        self.country_row.setVisible(show)
+        self.flow_label.setVisible(not country)
+        self.flow_combo.setVisible(not country)
+        if not show:
+            self.country_feel.setCurrentIndex(0)
+        self.direction_combo.setEnabled(self.country_feel.currentData() == "auto")
+
+    def _clock_edited(self, field):
+        if not self._setting_clock:
+            self._preset_controls = [row for row in self._preset_controls if row[0] is not field]
+
+    def _country_changed(self):
+        feel = self.country_feel.currentData()
+        chosen = feel != "auto"
+        self.direction_combo.setEnabled(not chosen)
+        if chosen:
+            lo, hi = E.country.TEMPOS[feel]
+            self.bpm.setSpecialValueText(f"Auto {lo}–{hi} BPM")
+        else:
+            self.bpm.setSpecialValueText("BPM: auto")
+        # Restore a preset's timing on returning to From idea. A tempo or
+        # swing the artist set by hand is no longer in _preset_controls.
+        self._setting_clock = True
+        try:
+            for control, value, default in self._preset_controls:
+                if control in (self.bpm, self.swing_slider):
+                    before, after = (value, default) if chosen else (default, value)
+                    if control.value() == before:
+                        control.setValue(after)
+        finally:
+            self._setting_clock = False
+
     def _fill_preset(self, spec):
+        self.country_feel.setCurrentIndex(0)
         self._voice_suggestion = None
         self.include_voice.setChecked(False)
         self.theme_picker.setCurrentIndex(0)
@@ -2270,6 +2329,7 @@ class BeatMakerPanel(QScrollArea):
             self._busy(False)
             self.theme_picker.setCurrentIndex(0)
             self.ref = (feats, samples, nm)
+            self._country_controls()
             self._voice_check_retry()
             kit = ", ".join(feats["kit"]) or "none clean enough"
             self.ref_lbl.setText(
@@ -2289,6 +2349,7 @@ class BeatMakerPanel(QScrollArea):
 
     def clear_reference(self):
         self.ref = None
+        self._country_controls()
         self._voice_check_retry()
         self.ref_lbl.setVisible(False)
         self.ref_clear.setVisible(False)
@@ -2333,14 +2394,16 @@ class BeatMakerPanel(QScrollArea):
             length=self.length.currentData(),
             reference=ref,
             use_ref_tempo=self.use_tempo.isChecked(),
-            direction=self.direction_combo.currentData(),
+            direction=self.direction_combo.currentData() if self.country_feel.currentData() == "auto" else None,
             brain=self.brain if seed < 0 else None,
             **({"seed": seed} if seed >= 0 else {}),
             vocal_pocket=self.pocket.isChecked(),
             progression=self.prog_combo.currentData(),
             chord_rhythm=self.rhythm_combo.currentData(),
             density=self.density_combo.currentData(),
-            flow=self.flow_combo.currentData(),
+            flow="auto" if self.style.currentData() == "country" else self.flow_combo.currentData(),
+            **({"country_feel": self.country_feel.currentData()}
+               if self.country_feel.currentData() != "auto" else {}),
             beat_vocals=self.include_voice.isChecked(),
             environment=self.environment_combo.currentData() if self.include_atmosphere.isChecked() else "off",
             energy=None if self.energy_slider.value() == 100 else self.energy_slider.value() / 100.0,

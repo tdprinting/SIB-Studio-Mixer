@@ -16,11 +16,13 @@ def perform(plan, part, score, feel, strength):
     config = plan["guitar"]
     from . import song_lead
     picked = song_lead.active(plan) and plan["design"].get("phrase_dynamics") == 1
+    round_pickup = picked and plan["design"].get("country_performance") == 1
     step = 15./plan["bpm"]
     scale = set(theory.scale_notes(plan["root"], plan["scale"]))
     touch_at = performance.expression(plan, part, config["seed"] ^ (0x6F77 if part == "melody" else 0x189A))
     take = []
     last_slide = -16.
+    last_wide = -64.
     for t, d, m, v, *_ in sorted(score, key=lambda n: n[0]):
         rng = touch_at(t)
         # Pick a little ahead of the intended swell. A generated passage is
@@ -39,9 +41,20 @@ def perform(plan, part, score, feel, strength):
             # A long opening pedal bend can resolve with a connected slide
             # on the next quarter note. Keep quicker runs mostly unbent.
             spacing = 3.75 if touch.mode == "pedal" and length*step > .5 else 5.
-            if (linked and config["slides"] and seconds > .18
-                    and start-last_slide >= (spacing if seconds > .5 else 9.)):
+            wait = spacing if seconds > .5 else 9.
+            glide = seconds > .18
+            if round_pickup and len(take) > 1:
+                # Pick a repeated short figure cleanly. Keep a long bar
+                # move for a held destination, never two wide sweeps on
+                # consecutive bars. A small step can connect more often.
+                wide = abs(distance) >= 3
+                wait = 12. if wide else 7.75
+                glide = (seconds >= .36 and (not wide or
+                         (seconds >= .61 and length*step > .35 and start-last_wide >= 28.)))
+            if linked and config["slides"] and glide and start-last_slide >= wait:
                 mode = "gliss"
+                if abs(distance) >= 3:
+                    last_wide = start
                 approach = float(distance)
                 speed = min(seconds*.47, .072+.027*abs(distance))
                 length = max(length, start-previous)
@@ -49,8 +62,12 @@ def perform(plan, part, score, feel, strength):
             # gesture before starting another, even at the heaviest swing.
             length = min(length, max(.02, start-previous-.007/step))
             take[-1] = previous, length, pitch, level, touch
-        if (not linked and config["bends"] and seconds > .40
-                and start-last_slide > 9 and (not take or rng.random() < .57)):
+        # Let an exposed opening note take a pedal bend. Save later bends
+        # for longer replies with a full bar of space since the last slide.
+        patient = round_pickup and bool(take)
+        if (not linked and config["bends"] and seconds > (.55 if patient else .40)
+                and start-last_slide > (15.75 if patient else 9.)
+                and (not take or rng.random() < (.30 if patient else .57))):
             mode = "pedal"
             approach = -1. if (m-1) % 12 in scale else -2.
             speed = min(seconds*.44, rng.uniform(.18, .29))
@@ -71,8 +88,24 @@ def perform(plan, part, score, feel, strength):
             contact = .24 if mode == "pedal" else .59
             if linked:
                 contact *= .44
+        if round_pickup:
+            # Let longer notes sing. Keep the small vibrato on a quick
+            # answer from sounding like a second bend.
+            depth *= .38 + .32*min(1., max(0., (seconds-.42)/.65))
+            if mode == "gliss":
+                if abs(approach) >= 3:
+                    speed *= .85
+            else:
+                # Pick the entrance and ease up to full volume behind it.
+                # A bar slide continues the same string without a new pick.
+                accent = min(1., max(0., (velocity-50)/52.))
+                contact = .59+.18*accent if mode == "pedal" else .78+.20*accent
+                if linked:
+                    contact *= .62
+                swell = min(swell, .135 if mode == "pedal" else .055)
         touch = guitar.Touch(-1, mode, approach, speed, depth, rng.uniform(4.35, 5.12),
-                             soft=soft, expressive=True, swell=swell, contact=contact)
+                             soft=soft, expressive=True, swell=swell, contact=contact,
+                             round_pickup=round_pickup)
         take.append((start, d, m, velocity, touch))
     return take, 0., True
 
@@ -107,6 +140,29 @@ def midi_swell(msgs, channel, first, duration, touch, rate):
     msgs.append((first+length, 0, bytes([0xB0 | channel, 11, 127])))
 
 
+def _pickup(wave, pitch, sr, frames):
+    """Warm the lower strings and keep the recorded pick audible through the pedal."""
+    from .. import dsp
+    # The second and third harmonics dominate the middle register. The
+    # high strings already have a strong fundamental and a bright attack.
+    root = 440.*2**((pitch-69)/12.)
+    high = min(1., max(0., (pitch-65)/7.))
+    sos = np.vstack((
+        dsp.biquad_sos("peak", 2.35*root, sr, q=.88, gain_db=-4.8+2.8*high),
+        dsp.biquad_sos("peak", root, sr, q=1.75, gain_db=2.2-2.*high),
+        dsp.biquad_sos("highshelf", 2600, sr, q=.7, gain_db=6.-3.8*high),
+    ))
+    # Match the front of each take, independent of the length of a preview.
+    # Leave enough source for the fastest downward slide (five semitones).
+    front = max(1, round(.22*sr))
+    source = wave[:max(front, int(1.5*frames)+2)]
+    shaped = dsp.sosfilt(sos, source)
+    before = np.mean(source[:front]**2)
+    after = np.mean(shaped[:front]**2)
+    shaped *= np.clip(np.sqrt(before/max(after, 1.e-14)), .76, 1.52)
+    return shaped
+
+
 def play(events, sr, frames, index, stroke, sample, *, first=0):
     """Swell through the pick noise and crossfade two bar positions during a slide."""
     out = np.zeros((frames, 2), np.float32)
@@ -118,7 +174,7 @@ def play(events, sr, frames, index, stroke, sample, *, first=0):
         # Unbent written chords and piano roll edits can ring independently.
         touch = gesture if isinstance(gesture, guitar.Touch) else guitar.Touch(pitch, "steel", soft=True)
         group = "twang_soft" if touch.soft and "twang_soft" in index else "twang"
-        if group not in index:
+        if (touch.round_pickup and index.get("clean")) or group not in index:
             group = "clean"
         root = min(index[group], key=lambda k: (abs(k-pitch), k))
         file = stroke(group, root, velocity >= 98, counts, index)
@@ -144,7 +200,11 @@ def play(events, sr, frames, index, stroke, sample, *, first=0):
         age = np.arange(n, dtype=np.float32)/sr
         # Gently open the pedal through the recorded string's decay.
         # Keep the slow variation of the original pickup above that ride.
-        sustain = 1.+1.36*(1.-np.exp(-age*1.45))
+        if touch.round_pickup:
+            wave = _pickup(wave, pitch, sr, n)
+            sustain = 1.+1.04*(1.-np.exp(-age*1.2))
+        else:
+            sustain = 1.+1.36*(1.-np.exp(-age*1.45))
         amp = level*(velocity/112.)**1.19 * _volume(age, attack, touch.contact)*sustain
         fade = min(n//2, max(2, round((.05 if slide else .026)*sr), n-round(duration*sr)))
         amp[-fade:] *= _swell(np.linspace(1, 0, fade, dtype=np.float32), 1.)

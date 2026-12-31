@@ -260,6 +260,19 @@ def room_voice(pool, kit, pad, layer, rr):
             t = np.arange(MAXLEN)/RATE
             y *= 1.-.48*np.exp(-t/.010)
             y += (.32 if layer else .39)*flutter*np.minimum(1., t/.018)*np.exp(-t/.198)
+        elif pad in ("Edge", "Sweep"):
+            # A short edge tap leaves room between the strokes of a roll.
+            # On the backbeat the other hand stirs the head under the dig.
+            edge = pad == "Edge"
+            stroke = "edge" if edge else "dig"
+            y = tap(f"{stroke}.top.{layer}.{i}", hp=174, lp=6800, tail=.118)
+            y += (.40 if edge else .52)*tap(f"{stroke}.btm.{layer}.{i}", hp=560, lp=9700, tail=.112)
+            brush = tap(f"sweep.{layer}.{i}", hp=670, lp=8700)
+            brush *= .17 / rms(brush[:round(.32*RATE)])
+            t = np.arange(MAXLEN)/RATE
+            y *= 1.-.45*np.exp(-t/.009)
+            y += (.13 if edge else .38)*brush*np.minimum(1., t/.03)*np.exp(-t/(.115 if edge else .28))
+            return finish(y, kit, "Snare", layer, rr) * (.86 if edge else .96)
         elif pad == "Hat":
             y = tap(f"brush.closed.{layer}.{i}", hp=1400, lp=15400, tail=.135)
         else:
@@ -326,7 +339,7 @@ def build(cache, dest, credits, *, sources=SOURCES, kits=KIT_NAMES, pads=PADS, v
     dest.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(dest, 'w') as z:
         for kit in kits:
-            for pad in pads:
+            for pad in ((*pads, "Edge", "Sweep") if kit == "brushroom" else pads):
                 group = kit + pad
                 rows = index[group] = []
                 for layer in range(2):

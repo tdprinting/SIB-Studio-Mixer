@@ -142,6 +142,47 @@ def kit(plan, bar, cut, rng):
     return sorted(hits)
 
 
+def fingerstyle(plan, bar, grip, strings, bass, front, swing):
+    """A quiet two-finger answer to a long 808, played inside the current grip."""
+    from . import country_lines, drums
+    if (not active(plan) or not country_lines.enabled(plan)
+            or plan["sounds"].get("bass") != "synth:808" or plan["density"] != "balanced"
+            or plan["sounds"]["chords"] not in ("live:steelgtr", "live:guitar", "live:nylon")
+            or plan.get("take") == "Space" or plan["design"].get("lean")
+            or not plan.get("humanize") or plan.get("vocal_hook") or bar.cut < 16
+            or (plan.get("guitar") or {}).get("mode") != "auto"
+            or not bass or len(grip) < 2 or bar.last):
+        return []
+    phase = bar.i % 4
+    if bar.role == "Verse":
+        if front or phase % 2:
+            return []
+    elif bar.role != "Hook" or not bar.visit or phase != 1 or len(front) > 2:
+        return []
+
+    lower, upper = grip[0], grip[-1]
+    if (strings[lower] >= strings[upper] or lower < 46
+            or not set(bar.guides).issubset({lower % 12, upper % 12})):
+        return []
+    # Leave the half-time clap alone. When the sub moves in the back
+    # half of the bar, play the returning string with it, never after it.
+    off = (4, 6)[(plan["design"]["motif"]+bar.phrase+bar.visit) % 2]
+    late = next((round(a) for a, _, _ in bass if 9 <= a < 13.6), 10)
+    reply = phase == 2 or bar.final_hook
+    if front:
+        off = late
+        if any(a < 15 and b > drums.apply_swing(off, swing)-.5 for a, b, _ in front):
+            return []
+    if any(a < 9 and abs(key-lower) in (0, 1, 11, 13) for a, _, key in front):
+        return []
+    ring = min(15.25, off+6.5)
+    gestures = [((lower,), 0, 8.25 if reply else 9.75, -2, False),
+                ((upper,), off, ring, -6 if not front else -10, False)]
+    if reply and not front:
+        gestures.append(((lower,), late, min(15.6, late+3.7), -11, False))
+    return gestures
+
+
 def guitar(plan, bar, seed, low, alternate, strings):
     """Thumb and two treble strings in the verse; open the grip for the refrain."""
     hook = bar.role in ("Hook", "Loop", "Loop A", "Loop B")

@@ -164,7 +164,8 @@ def compose(req, memory=None):
     options = {k:v for k,v in req["options"].items() if k in (
         "idea","style","mood","bpm","root","scale","length","seed","swing","humanize",
         "glide","energy","bass_drive","chord_rhythm","palette","direction","density","environment","emotion","arc",
-        "flow","progression","sounds","vocal_pocket","beat_vocals","theme_id","theme_mode") and v is not None}
+        "flow","country_feel","progression","sounds","vocal_pocket","beat_vocals",
+        "theme_id","theme_mode") and v is not None}
     options["beat_vocals"] = options.get("beat_vocals") is True
     options.setdefault("environment","off")
     options.setdefault("flow","auto")

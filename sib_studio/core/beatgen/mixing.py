@@ -68,6 +68,10 @@ def drums_bus(d, sr, plan, hits=()):
     train = acoustic and country_player.kit(plan) == "train"
     brushes = acoustic and not train
     wire = brushes and plan["sounds"]["drums"] == "kit:brushroom"
+    from . import country_lines
+    band = (natural and "drums" not in plan.get("edited_parts", ()) and country_lines.enabled(plan)
+            and plan["sounds"]["drums"] in ("kit:brushroom", "kit:roadhouse", "kit:country")
+            and studio_depth.active(plan))
     from . import song_lead
     support = production_mix.active(plan) and not natural
     focused = (support and song_lead.active(plan) and "drums" not in plan.get("edited_parts", ())
@@ -108,6 +112,10 @@ def drums_bus(d, sr, plan, hits=()):
                     a = _eq(a, sr, ("peak", 298*ratio, -5., 3.4), ("peak", 419*ratio, -5., 4.1))
             elif wire and v == "snare":
                 a = _eq(a, sr, ("peak", 320, -1.7, 1.2))
+                if band:
+                    # Soften the close wire microphone, keeping the brush
+                    # sweep after the initial contact with the head.
+                    a = _eq(a, sr, ("highshelf", min(2300, sr*.27), -2.15, .75))
             elif brushes and v == "snare":
                 # The forte brush take has a pitched shell ring near 420 Hz
                 # before the plan's tuning. Keep the softer wire attack.
@@ -189,7 +197,7 @@ def drums_bus(d, sr, plan, hits=()):
             g *= {"kick":.78,"rim":.68,"snare":.92,"hat":.84,"crash":.78}.get(v,1.)
             if v == "hat" and mic == "highway":
                 # Carry the eighths through the doubled strumming.
-                g *= 1.58
+                g *= 1.24 if band else 1.58
             elif brushes and v in ("hat", "openhat"):
                 g *= 1.43
             if v in ("kick","snare","hat","rim","accents"):
@@ -212,6 +220,15 @@ def drums_bus(d, sr, plan, hits=()):
                 g *= .76
             elif v == "hat":
                 g *= 1.1
+        if band:
+            if wire and v == "snare":
+                g *= .83
+            elif v == "rim":
+                g *= .78
+            elif v == "perc" and plan["playing"]["country"] == "radio":
+                # The tambourine shares the snare attack. Keep its
+                # high-frequency jingle behind the lead and steel strings.
+                g *= .62
         if focused:
             # Metering a 40 ms attack misses the length of a clap and
             # the accumulated weight of tightly spaced hats. Preserve
@@ -286,8 +303,16 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
     focused = (song_lead.active(plan) and production_mix.active(plan)
                and kind not in plan.get("edited_parts", ()))
     send = sends.route(plan, kind)
-    room = functools.partial(send.reverb, plan=plan, partitioned=studio)
-    natural = bool((plan.get("playing") or {}).get("country"))
+    band = (plan.get("playing") or {}).get("country")
+    natural = bool(band)
+    ir = None
+    if (natural and band != "trap" and automatic and focused and send.room == "auto"
+            and plan["sounds"].get(kind, "").startswith("live:")
+            and plan["sounds"][kind] != "live:voxair"):
+        from . import country_lines
+        if country_lines.enabled(plan):
+            ir = studio_depth.tracking_room(sr, band == "brushes")
+    room = functools.partial(send.reverb, plan=plan, partitioned=studio, ir=ir)
     lead_clock = None
     if (kind == "melody" and send.echo and echo_pocket.enabled(plan)
             and score is not None and "melody" in score):
