@@ -537,7 +537,29 @@ def line(plan, bar, notes, target, parts, changed, *, sung=False, previous=None)
     carry = not (parts & {"chords", "bass", "drums"})
     lean = plan.get("take") == "Space" or plan["density"] == "open" or cfg.get("lean")
     develop = cfg.get("hook_dynamics") == 1
+    is_90s = cfg.get("nashville_90s") == 1
+    is_anthem = (plan.get("rap") or {}).get("color") == "anthem"
     gain = 1.
+    if is_90s and not carry and not sung:
+        # 90s Neon Moon Nashville arrangement:
+        # Full Intro statement, spacious open Verse (weeping E9 pedal-steel fill ONLY
+        # on phrase-end bar 3/7 so the singer & rhythm section own the verse!),
+        # and HUGE full soaring Chorus bloom!
+        if role == "Verse":
+            if i % 4 != 3:
+                return []
+            gain = 0.78
+            notes = notes[:1]
+        elif role == "Intro":
+            gain = 0.90
+        elif role in _CHORUS:
+            gain = 1.04 if bar.final_hook else 1.0
+        elif role == "Pre-Hook":
+            gain = 0.88
+            notes = notes[:1] if i % 2 == 0 else []
+        elif role == "Outro":
+            gain = 0.85 - 0.18 * i / max(1, bar.size - 1)
+        return _fit(notes, target, gain, changed, registers.lead_bounds(plan["sounds"]["melody"]))
     if role in _CHORUS:
         if not carry:
             if sung and "counter" in parts:
@@ -548,6 +570,10 @@ def line(plan, bar, notes, target, parts, changed, *, sung=False, previous=None)
                 # Leave the full cadence to open_hook. That pass will slide
                 # the last note into a space after the singer's line.
                 pass
+            elif is_anthem and plan.get("take") != "Space":
+                # Keep the full anthemic Post Malone hook singing across every chorus bar!
+                if bar.final_hook:
+                    gain = 1.05
             elif plan.get("take") == "Space":
                 notes = notes[:1] if i%2 else notes
             elif develop and i % 8 >= 4:
@@ -568,7 +594,7 @@ def line(plan, bar, notes, target, parts, changed, *, sung=False, previous=None)
             gain *= .9
     elif role == "Intro":
         gain = .83 + .12*i/max(1, bar.size-1)
-        if not carry and i < bar.size-2 and (i%2 or lean):
+        if not carry and not is_anthem and i < bar.size-2 and (i%2 or lean):
             notes = notes[:1]
     elif role == "Verse":
         if not carry and not sung and target and cfg.get("verse_lead") and country_lines.enabled(plan):
@@ -643,6 +669,8 @@ def reply(plan, bar, notes, target, parts, changed, lead, *, requested=False):
     """One response, with a rest before it. No rolls under a drum turn."""
     from . import interplay
     cfg = plan["design"]
+    if cfg.get("nashville_90s") == 1 and not requested:
+        return country.answer(plan, bar, target, lead)
     exposed = not parts & {"melody", "melody_soft", "chords", "bass", "drums"}
     if exposed or (not requested and not parts & {"melody", "melody_soft"} and not lead and "chords" not in parts):
         if notes:
@@ -652,6 +680,21 @@ def reply(plan, bar, notes, target, parts, changed, lead, *, requested=False):
         return []
     if requested:
         return _answer(plan, bar, target, lead)
+    is_anthem = (plan.get("rap") or {}).get("color") == "anthem"
+    rich_modern = (
+        cfg.get("musical_cohesion") == 1 and bool(plan.get("idea"))
+        and not cfg.get("open_hook") and not cfg.get("lean")
+        and plan.get("take") != "Space" and plan.get("density") != "open"
+        and (is_anthem or plan.get("style") in ("pop", "melodic_trap"))
+    )
+    if rich_modern and notes and bar.role in (*_CHORUS, "Pre-Hook"):
+        if not interplay.active(plan, "replies") and interplay.available(plan, "replies"):
+            return _fit(notes, target, 1., changed)
+        last = max((s + d for s, d, *_ in lead), default=-1)
+        gap_notes = [n for n in notes if n[0] >= last + 0.5]
+        if gap_notes:
+            return _fit(gap_notes[:3], target, 0.96, changed)
+        return []
     if not notes or bar.role not in _CHORUS:
         return []
     if not interplay.active(plan, "replies") and interplay.available(plan, "replies"):
@@ -689,6 +732,8 @@ def reply(plan, bar, notes, target, parts, changed, lead, *, requested=False):
 def trade(plan, bar, lead, parts):
     """Pass a complete answer to the named player instead of doubling it."""
     from . import songcraft
+    if plan["design"].get("nashville_90s") == 1 or (plan.get("rap") or {}).get("color") == "anthem":
+        return False
     if not (lead and "counter" in parts and bar.role in _CHORUS and bar.i % 4 == 3
             and not {"melody", "counter"}.intersection(plan.get("edited_parts", ()))):
         return False
@@ -733,9 +778,27 @@ def configure(plan, *, auto_emotion=True, manual_comp=False):
         color = character(plan)
         if color:
             cfg["expression"] = color
+    is_anthem = (plan.get("rap") or {}).get("color") == "anthem"
+    rich_modern = (
+        cfg.get("musical_cohesion") == 1 and bool(plan.get("idea"))
+        and not cfg.get("lean") and plan.get("density") != "open"
+        and (is_anthem or plan.get("style") in ("pop", "melodic_trap"))
+    )
     if cfg.get("nashville_lead") == 1 and plan["sounds"].get("melody") != "live:banjo":
         from . import cohesion
         plan["melody"] = cohesion.singing_country_melody(plan)
+        if cfg.get("nashville_90s") == 1:
+            plan["counter"] = cohesion.nashville_telecaster_counter(plan)
+        else:
+            plan["counter"] = answers(plan)
+    elif is_anthem and cfg.get("musical_cohesion") == 1:
+        from . import cohesion
+        plan["melody"] = cohesion.anthem_melody(plan)
+        plan["counter"] = cohesion.rich_answers(plan, anthem=True)
     else:
         plan["melody"] = write(plan)
-    plan["counter"] = answers(plan)
+        if rich_modern:
+            from . import cohesion
+            plan["counter"] = cohesion.rich_answers(plan, anthem=False) or answers(plan)
+        else:
+            plan["counter"] = answers(plan)

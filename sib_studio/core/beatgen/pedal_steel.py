@@ -15,10 +15,20 @@ def perform(plan, part, score, feel, strength):
         return score, swing, False
     config = plan["guitar"]
     from . import song_lead
-    picked = song_lead.active(plan) and plan["design"].get("phrase_dynamics") == 1
-    round_pickup = picked and plan["design"].get("country_performance") == 1
+    design = plan.get("design") or {}
+    e9_chordal = (
+        design.get("nashville_90s") == 1
+        or (design.get("nashville_strum") == 1 and plan.get("style") == "country")
+    ) and part in ("melody", "counter")
+    picked = song_lead.active(plan) and design.get("phrase_dynamics") == 1
+    round_pickup = picked and design.get("country_performance") == 1
     step = 15./plan["bpm"]
     scale = set(theory.scale_notes(plan["root"], plan["scale"]))
+    bar_chords = {}
+    if e9_chordal:
+        for ct, _, cm, *_ in plan.get("chords") or ():
+            bar_chords.setdefault(int(ct // 16), set()).add(int(cm) % 12)
+        loop_bars = max(1, int(plan.get("loop_bars") or 8))
     touch_at = performance.expression(plan, part, config["seed"] ^ (0x6F77 if part == "melody" else 0x189A))
     take = []
     last_slide = -16.
@@ -30,6 +40,29 @@ def perform(plan, part, score, feel, strength):
         drift = (feel[0]*.44 + rng.uniform(-6., 9.))*strength*.001
         start = max(0., drums.apply_swing(t, swing)+drift/step)
         seconds = d*step
+        if e9_chordal:
+            # Real Paul Franklin E9 Nashville Pedal Steel: keep take 1-to-1 with score
+            # while embedding the stationary harmonic partner string in Touch.partner
+            # so play() sounds BOTH strings simultaneously (stationary partner + A/B pedal bend)!
+            bar_idx = int(t // 16) % loop_bars
+            pcs = bar_chords.get(bar_idx) or scale
+            do_bend = config["bends"] and seconds >= 0.42
+            bend_from = (-2.0 if (m - 2) % 12 in scale else -1.0) if do_bend else 0.0
+            spd = min(0.32, max(0.16, seconds * 0.28)) if do_bend else 0.0
+            partner = 0
+            if seconds >= 0.32:
+                partners = [p for p in range(m - 7, m - 2) if p % 12 in pcs and p >= 55]
+                if partners:
+                    partner = min(partners, key=lambda p: (abs((m - p) - 4), abs((m - p) - 5)))
+            lead_touch = guitar.Touch(
+                1, "pedal" if do_bend else "steel", bend_from, spd,
+                0.042 if seconds >= 0.45 else 0.0, rng.uniform(4.4, 4.9),
+                soft=False, expressive=True, swell=0.105 if do_bend else 0.075,
+                contact=0.32, round_pickup=False, partner=partner,
+            )
+            vel = min(127, max(1, round(v * rng.uniform(0.96, 1.04))))
+            take.append((start, d, m, vel, lead_touch))
+            continue
         approach = speed = depth = 0.
         mode = "steel"
         linked = False
@@ -173,11 +206,17 @@ def play(events, sr, frames, index, stroke, sample, *, first=0):
             continue
         # Unbent written chords and piano roll edits can ring independently.
         touch = gesture if isinstance(gesture, guitar.Touch) else guitar.Touch(pitch, "steel", soft=True)
-        group = "twang_soft" if touch.soft and "twang_soft" in index else "twang"
+        e9_string = touch.string >= 0 and touch.expressive
+        group = "clean" if (e9_string and index.get("clean")) else (
+            "twang_soft" if touch.soft and "twang_soft" in index else "twang")
         if (touch.round_pickup and index.get("clean")) or group not in index:
             group = "clean"
         root = min(index[group], key=lambda k: (abs(k-pitch), k))
         file = stroke(group, root, velocity >= 98, counts, index)
+        p_root = p_file = None
+        if e9_string and touch.partner > 0:
+            p_root = min(index[group], key=lambda k: (abs(k - touch.partner), k))
+            p_file = stroke(group, p_root, False, counts, index)
         if i < first:
             continue
         wave = sample(file, pitch-root, sr)
@@ -186,13 +225,20 @@ def play(events, sr, frames, index, stroke, sample, *, first=0):
             levels[key] = guitar._calibrate(wave, pitch, sr)
         trim, level, cents = levels[key]
         wave = wave[trim:]
-        release = .245 if duration > .33 else .139
+        release = .32 if e9_string else (.245 if duration > .33 else .139)
         end = min(frames, at+len(wave), at+round((duration+release)*sr))
         slide = False
         if touch.string == -1 and i+1 < len(events):
             next_at, *_, following = events[i+1]
             slide = isinstance(following, guitar.Touch) and following.mode == "gliss"
             end = min(end, round((next_at+(.048 if slide else .016))*sr))
+        elif e9_string:
+            # Independent polyphonic strings: only choke the SAME string when it re-attacks.
+            for j in range(i + 1, len(events)):
+                next_at, *_, following = events[j]
+                if isinstance(following, guitar.Touch) and following.string == touch.string:
+                    end = min(end, round((next_at + 0.025) * sr))
+                    break
         n = end-at
         if n < 4:
             continue
@@ -200,7 +246,11 @@ def play(events, sr, frames, index, stroke, sample, *, first=0):
         age = np.arange(n, dtype=np.float32)/sr
         # Gently open the pedal through the recorded string's decay.
         # Keep the slow variation of the original pickup above that ride.
-        if touch.round_pickup:
+        if e9_string:
+            # Natural electric guitar string resonance with gentle Ernie Ball volume pedal bloom
+            # (no artificial organ/flute sustain boost!).
+            sustain = 1.0 + 0.28 * (1.0 - np.exp(-age * 1.05))
+        elif touch.round_pickup:
             wave = _pickup(wave, pitch, sr, n)
             sustain = 1.+1.04*(1.-np.exp(-age*1.2))
         else:
@@ -210,4 +260,25 @@ def play(events, sr, frames, index, stroke, sample, *, first=0):
         amp[-fade:] *= _swell(np.linspace(1, 0, fade, dtype=np.float32), 1.)
         played = guitar._warp(wave, touch, n, sr, cents)
         out[at:end] += played*amp[:, None]
+        if e9_string and touch.partner > 0 and p_file is not None:
+            # Sound the stationary E9 harmonic partner string right alongside the pedal bend!
+            p_at = min(frames - 4, at + round(0.012 * sr))
+            p_wave = sample(p_file, touch.partner - p_root, sr)
+            p_key = p_file, touch.partner
+            if p_key not in levels:
+                levels[p_key] = guitar._calibrate(p_wave, touch.partner, sr)
+            p_trim, p_level, p_cents = levels[p_key]
+            p_wave = p_wave[p_trim:]
+            p_end = min(end, p_at + len(p_wave))
+            p_n = p_end - p_at
+            if p_n >= 4:
+                p_age = np.arange(p_n, dtype=np.float32) / sr
+                p_sustain = 1.0 + 0.25 * (1.0 - np.exp(-p_age * 1.0))
+                p_vel = max(1, round(velocity * 0.84))
+                p_amp = p_level * (p_vel / 112.) ** 1.19 * _volume(p_age, max(attack, 0.115), 0.24) * p_sustain
+                p_fade = min(p_n // 2, max(2, round(0.03 * sr), p_n - round(duration * sr)))
+                p_amp[-p_fade:] *= _swell(np.linspace(1, 0, p_fade, dtype=np.float32), 1.)
+                p_touch = guitar.Touch(2, "steel", 0.0, 0.0, 0.022 if duration >= 0.5 else 0.0, touch.rate,
+                                       soft=True, expressive=True, swell=0.115, contact=0.24)
+                out[p_at:p_end] += guitar._warp(p_wave, p_touch, p_n, sr, p_cents) * p_amp[:, None]
     return out

@@ -1249,6 +1249,27 @@ class BeatMakerPanel(QScrollArea):
             option.setCheckable(True)
             option.triggered.connect(lambda _=False, mode=key: self.set_effect(mode))
             self.effect_actions[key] = option
+        self.finisher_menu = voicings.addMenu("Studio Finisher")
+        self.finisher_menu.setToolTipsVisible(True)
+        self.finisher_actions = {}
+        for key, (label, tip) in E.finisher.CHOICES.items():
+            option = self.finisher_menu.addAction(label)
+            option.setCheckable(True)
+            option.setToolTip(tip)
+            option.triggered.connect(lambda _=False, mode=key: self.set_finisher(profile=mode))
+            self.finisher_actions[key] = option
+        self.finisher_menu.addSeparator()
+        self.finisher_bloom = self.finisher_menu.addAction("Chorus bloom")
+        self.finisher_bloom.setCheckable(True)
+        self.finisher_bloom.setToolTip("Gently lift level and upper stereo width on Chorus / Hook sections.")
+        self.finisher_bloom.triggered.connect(lambda enabled: self.set_finisher(chorus_bloom=enabled))
+        self.finisher_unmask = self.finisher_menu.addAction("Lead & kick unmasking")
+        self.finisher_unmask.setCheckable(True)
+        self.finisher_unmask.setToolTip("Carve kick pocket in bass and Mid lead pocket in chords & counter.")
+        self.finisher_unmask.triggered.connect(lambda enabled: self.set_finisher(unmask=enabled))
+        self.finisher_menu.addSeparator()
+        self.finisher_report_action = self.finisher_menu.addAction("Inspect Finishing Report…", self.show_finisher_report)
+        self.finisher_report_action.setToolTip("View loudness (LUFS), true peak, punch, stereo width and 5-band tonal balance.")
         self.revoice_btn.setMenu(voicings)
         self.revoice_btn.setVisible(recorded)
         self.feel_btn = QPushButton("Feel")
@@ -2429,7 +2450,8 @@ class BeatMakerPanel(QScrollArea):
     def _finish_bundle(self, plan, raw_stems, unit_proc, mutes, progress):
         sps = 15. / plan["bpm"]
         if progress:
-            progress("Finishing transitions and mastering…", .92)
+            progress("Studio Finisher · spectral balance & mastering…" if E.finisher.active(plan)
+                     else "Finishing transitions and mastering…", .92)
         n = max(len(a) for a in unit_proc.values())
         secs = E.sections(plan)
         fx_stem = M.transition_track(plan, secs, sps, n, self.sr)
@@ -2713,6 +2735,45 @@ class BeatMakerPanel(QScrollArea):
         if mode != E.motion.effective(plan):
             label += " (bypassed)"
         self.effect_menu.setTitle("Instrument effect · " + label)
+        fin_cfg = E.finisher.config(plan)
+        fin_on = E.finisher.active(plan)
+        cur_prof = fin_cfg["profile"] if (fin_on or plan.get("finisher")) else "off"
+        for key, action in self.finisher_actions.items():
+            action.setChecked(key == cur_prof)
+        self.finisher_bloom.setChecked(fin_cfg["chorus_bloom"])
+        self.finisher_bloom.setEnabled(fin_on)
+        self.finisher_unmask.setChecked(fin_cfg["unmask"])
+        self.finisher_unmask.setEnabled(fin_on)
+        fin_lbl = E.finisher.CHOICES.get(cur_prof, ("Off", ""))[0]
+        if cur_prof == "auto" and fin_on:
+            fin_lbl = f"Auto ({E.finisher.resolve_profile(plan, 'auto').label})"
+        self.finisher_menu.setTitle("Studio Finisher · " + fin_lbl)
+
+    def set_finisher(self, *, profile=None, chorus_bloom=None, unmask=None):
+        if not self.plan:
+            return
+        self._sync_sends(self.plan)
+        if self._busy_now:
+            return
+        updated = E.finisher.change(self.plan, profile=profile, chorus_bloom=chorus_bloom, unmask=unmask)
+        if updated.get("finisher") == self.plan.get("finisher") and E.finisher.active(updated) == E.finisher.active(self.plan):
+            return
+        # Changing unmasking or toggling off/on re-polishes stems; changing profile/bloom only re-masters!
+        re_mix_stems = unmask is not None or (E.finisher.active(updated) != E.finisher.active(self.plan))
+        if re_mix_stems:
+            self._run_partial_update("Studio Finisher · polishing stems & mastering…", None,
+                                     lambda p: E.finisher.change(p, profile=profile, chorus_bloom=chorus_bloom, unmask=unmask), [])
+        else:
+            self.plan = updated
+            self._sync_sends(self.plan)
+            self._remix()
+
+    def show_finisher_report(self):
+        if not self.plan or self.mix is None or not len(self.mix):
+            QMessageBox.information(self, "Studio Finisher", "Generate a beat first to inspect its finishing report.")
+            return
+        report_txt = E.finisher.inspect_mix(self.plan, self.mix, self.sr)
+        QMessageBox.information(self, "Studio Finisher · Mastering Report", report_txt)
 
     def set_send_mask(self, name, part, enabled):
         parts = set(E.sends.controls(self.plan or {}).get(name, ()))

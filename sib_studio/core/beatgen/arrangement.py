@@ -446,6 +446,8 @@ def auto_form(plan):
     outro = ("Outro", 4, .34, {"chords", "melody"})
     d = plan.get("design")
     if plan.get("rap"):
+        if (plan["rap"] or {}).get("color") == "anthem":
+            hook[3].add("counter")
         base = rap.form(plan,intro,a,b,hook,chorus,bridge,lift,outro)
         return _structure(plan,base,lift)
     if plan.get("playing") and plan["style"] == "country":
@@ -456,10 +458,18 @@ def auto_form(plan):
             b[3].add("counter")
             bridge[3].add("drums")
             lift[3].add("bass")
+        if (d or {}).get("nashville_90s") == 1:
+            # 90s Neon Moon full-band Intro (Telecaster double-stop hook + full groove),
+            # spacious Verse with Telecaster replies, and full Hook 1 pedal-steel/Tele interplay!
+            intro = ("Intro", 4, .82, BAND | {"melody", "counter"})
+            a[3].add("counter")
+            hook[3].add("counter")
         if plan["playing"]["train"]:
             return _structure(plan,[intro, a, hook, b, chorus, bridge, chorus, outro],lift)
         return _structure(plan,[intro, a, lift, hook, b, chorus, bridge, chorus, outro],lift)
     if d:
+        if plan["style"] == "pop" and d.get("musical_cohesion") == 1 and plan.get("idea"):
+            hook[3].add("counter")
         intro = ("Intro", d["intro_bars"], .34, {"chords", "melody"})
         directed = production.structure(plan, intro, a, b, hook, chorus, bridge, lift, outro)
         if directed:

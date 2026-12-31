@@ -29,7 +29,7 @@ from . import genres, guitar, guitar_solo, rap, voices, singing, refrain, interp
 from . import beat_switch, country_player, recorded_tone, studio_depth, prompt, sub_bass, hi_hats, backbeat
 from . import credits, ensemble, pocket_mix, portable_kit
 from . import boom_pocket, cadences, chord_palette, country_trap, expression, harmonic_paths, pre_hook, sends, verse_theme
-from . import cohesion, voicings
+from . import cohesion, finisher, voicings
 
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 FLAT = {"Db": 1, "Eb": 3, "Gb": 6, "Ab": 8, "Bb": 10}
@@ -307,8 +307,8 @@ BEAT_PRESETS = [
          idea="Full sunlit pop-trap instrumental with clean electric guitar, Stage 73, soft vibraphone and round 808"),
     dict(name="Country · Neon pickup", style="country", mood="happy", bpm=120, humanize=34, swing=6,
          idea="Full country pop song with clean guitar, steel-string guitar, pedal steel, live sticks drums and electric bass"),
-    dict(name="Country · Neon two-step", style="country", mood="emotional", bpm=101, humanize=34, swing=6,
-         idea="90s country two-step in A major at 101 bpm, chords: A | A | E | E | D | E | D | A, pedal steel lead, strummed steel-string guitar, clean electric guitar replies, electric bass and live sticks drums"),
+    dict(name="Country · Neon two-step", style="country", mood="emotional", bpm=102, humanize=34, swing=6,
+         idea="90s country neon moon slow two-step in A major at 102 bpm, chords: A | A | D | D | E | E | A | A, pedal steel lead, strummed steel-string guitar, twang guitar replies, picked bass and live sticks drums"),
     dict(name="Trap · Cold iron", style="trap", mood="dark", bpm=146, humanize=24, glide=35,
          flow="push", chord_rhythm="stabs",
          idea="Full dark trap beat, tubular bells lead, C5 grand chords, cello replies, deep 808 and Night Wire drums"),
@@ -802,10 +802,13 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     if not (keep or ref or sketch or switching) and density != "original" and (sounds or {}).get("drums") != "kit:ref":
         design["musical_cohesion"] = 1
         design["studio_mix"] = 1
+        design["studio_finisher"] = 1
     elif keep and (keep.get("design") or {}).get("musical_cohesion") == 1 and density != "original" and not switching:
         design["musical_cohesion"] = 1
         if (keep.get("design") or {}).get("studio_mix") == 1:
             design["studio_mix"] = 1
+        if (keep.get("design") or {}).get("studio_finisher") == 1:
+            design["studio_finisher"] = 1
     if not (keep or ref or sketch) and p.get("omit_parts"):
         design["omit_parts"] = p["omit_parts"]
         design["reduced_band"] = 1
@@ -854,29 +857,34 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         elif direction and not ref and not learned_prog:
             prog = production.vamp(prog,direction,seed)
         elif style=="country" and not ref and not learned_prog:
-            prog = list(rng.choice(((0,3,0,4), (0,4,5,3), (0,0,3,4), (0,5,3,4), (3,0,4,0))
-                                    if scale=="major" else ((0,5,2,6), (0,6,5,6), (0,3,5,4))))
-            modal_country = scale in chord_palette.MODAL_TURNS and not custom_sections
-            if changes and not chord_qualities and (scale in ("major", "minor") or modal_country):
-                design["country_changes"] = changes
-            if (auto_country and changes != "country_classic" and not chord_qualities
-                    and (scale in ("major", "minor") or modal_country)
-                    and (not keep or (keep.get("design") or {}).get("country_harmony") == 1)):
-                # Use the same band for the chart and the performance. A
-                # reroll keeps the band's feel even if the new seed would
-                # ordinarily select a different drummer.
-                band_plan = dict(idea=idea, seed=seed, style=style, bpm=bpm)
-                country_band = country_band or (country.enabled(keep) if keep else "trap" if crossover else
-                                "shuffle" if shuffle else "radio" if radio else
-                                country.feel(band_plan, genres.choose(band_plan, chord_rhythm)["train"]))
-                design["country_harmony"] = 1
-                if modal_country:
-                    design["modal_turns"] = 1
-                bars = (keep or {}).get("loop_bars", 4 if length == "loop" else 8)
-                prog = country.chorus(prog, scale, seed, idea or "", radio=radio, band=country_band, bars=bars,
-                                      turnaround=changes == "country_turn")
-            elif not sketch and length != "loop" and density != "original" and (not keep or songcraft.active(keep)):
-                prog = country.chorus(prog, scale, seed, idea or "", radio=radio)
+            wants_90s_prog = bool(re.search(r"\b(?:90s country|neon moon|two[ -]step|classic country)\b", idea or "", re.I))
+            if wants_90s_prog and scale == "major" and not custom_sections and length != "loop":
+                # Classic 90s Brooks & Dunn / Alan Jackson slow two-step progression
+                prog = list(([0, 0, 3, 3, 4, 4, 0, 0], [0, 0, 4, 4, 3, 4, 3, 0])[seed % 2])
+            else:
+                prog = list(rng.choice(((0,3,0,4), (0,4,5,3), (0,0,3,4), (0,5,3,4), (3,0,4,0))
+                                        if scale=="major" else ((0,5,2,6), (0,6,5,6), (0,3,5,4))))
+                modal_country = scale in chord_palette.MODAL_TURNS and not custom_sections
+                if changes and not chord_qualities and (scale in ("major", "minor") or modal_country):
+                    design["country_changes"] = changes
+                if (auto_country and changes != "country_classic" and not chord_qualities
+                        and (scale in ("major", "minor") or modal_country)
+                        and (not keep or (keep.get("design") or {}).get("country_harmony") == 1)):
+                    # Use the same band for the chart and the performance. A
+                    # reroll keeps the band's feel even if the new seed would
+                    # ordinarily select a different drummer.
+                    band_plan = dict(idea=idea, seed=seed, style=style, bpm=bpm)
+                    country_band = country_band or (country.enabled(keep) if keep else "trap" if crossover else
+                                    "shuffle" if shuffle else "radio" if radio else
+                                    country.feel(band_plan, genres.choose(band_plan, chord_rhythm)["train"]))
+                    design["country_harmony"] = 1
+                    if modal_country:
+                        design["modal_turns"] = 1
+                    bars = (keep or {}).get("loop_bars", 4 if length == "loop" else 8)
+                    prog = country.chorus(prog, scale, seed, idea or "", radio=radio, band=country_band, bars=bars,
+                                          turnaround=changes == "country_turn")
+                elif not sketch and length != "loop" and density != "original" and (not keep or songcraft.active(keep)):
+                    prog = country.chorus(prog, scale, seed, idea or "", radio=radio)
         if (night and not (learned_prog or chord_qualities) and density != "original"
                 and length != "loop" and (not keep or keep["loop_bars"] == 8)):
             prog = after_hours.harmony(prog, scale, seed)
@@ -1156,6 +1164,18 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                     if learned and learned not in snd.values() and learned.startswith("live:") and S.available(learned):
                         snd[part] = learned
         pinned_players = set(snd)
+        if (style == "country" and not acoustic and not (ref or sketch or keep)
+                and re.search(r"\b(?:90s country|neon moon|two[ -]step|classic country)\b", idea or "", re.I)):
+            # Cast the authentic 90s Nashville studio dream band unless explicitly overridden:
+            # Live sticks, picked P-bass, steel-string acoustic, weeping E9 pedal steel & Telecaster!
+            if "drums" not in snd and S.session.kit_installed("livesticks"):
+                snd["drums"] = "kit:livesticks"
+            if "bass" not in snd and not re.search(r"\b(?:upright|808)\b", idea or "", re.I):
+                snd["bass"] = "live:pickbass"
+            if not roles:
+                snd.setdefault("melody", "live:pedalsteel")
+                snd.setdefault("chords", "live:steelgtr")
+                snd.setdefault("counter", "live:twang")
         if rap_plan:
             used = {"live:"+S.session.ROLE.get(role,role) for role in roles}
             trio = rap.band(rap_plan, atmosphere, hybrid=palette == "session" and not roles)
@@ -1304,6 +1324,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                 )
                 if wants_nashville:
                     plan["design"]["nashville_strum"] = 1
+                if wants_nashville and wants_90s:
+                    plan["design"]["nashville_90s"] = 1
                 wants_singing_lead = (
                     design.get("musical_cohesion") == 1 and not (keep or theme or ref)
                     and (wants_steel_lead or (wants_nashville and wants_90s))
@@ -1316,6 +1338,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                 elif (not sketch or not sketch.melody) and snd["melody"]!="live:banjo":
                     if wants_singing_lead:
                         plan["melody"] = cohesion.singing_country_melody(plan)
+                        if plan["design"].get("nashville_90s") == 1:
+                            plan["counter"] = cohesion.nashville_telecaster_counter(plan)
                     else:
                         plan["melody"] = country.theme(plan)
                     _fit_lines(plan, refit=False)
@@ -1669,7 +1693,7 @@ def _reroll(plan, part, brain, seed=None):
     new["title"] = plan["title"]
     for key in ("writing", "fixed_harmony", "arrangement_seed", "take", "design", "player_feel",
                 "direction", "rhythm", "treatment", "effect", "playing","guitar","rap","sketch",
-                "interplay", "density", "ambience", "kit_source", "embedded_kit", "mixer", "vocal_fit"):
+                "interplay", "density", "ambience", "kit_source", "embedded_kit", "mixer", "vocal_fit", "finisher"):
         if key in plan:
             new[key] = plan[key]
         else:
@@ -3231,6 +3255,8 @@ def process_stems(plan, stems, ev, sr, sps, apply_user_gains=True, progress=None
             vocal_backing.ride(out[part], sr, plan, part)
         if local:
             studio_depth.close_tails(out[part], sr, arrangement.section_rests(plan, mix_sections, part), sps*sr)
+        if finisher.active(plan):
+            out[part] = finisher.polish_stem(part, out[part], sr, plan, score=ev)
         if post_fader:
             out[part] *= fader
     return out
@@ -3289,7 +3315,10 @@ def render_mix(plan, sr=44100, progress=None, samples=None, *, mutes=None, recor
             _add_bus(mix, M._fit(fx, frames), float(levels.get("fx", 1.)))
         del fx
     if progress:
-        progress("Leaving 6 dB for recording" if recording else "Mastering the song", .94)
+        msg = ("Leaving 6 dB for recording" if recording
+               else "Studio Finisher · mixing & mastering…" if finisher.active(plan)
+               else "Mastering the song")
+        progress(msg, .94)
     with render_dsp.rendering():
         swept = M.apply_section_sweeps(mix, sr, plan, secs, sps, inplace=True)
         del mix

@@ -364,6 +364,17 @@ def settings(p, *, include_inactive=False):
     add(fx, "room", "Reverb", sends.get("room","auto"), E.sends.ROOMS)
     for k,label in E.sends.SWITCHES.items():
         add(fx, k, label, sends.get(k, k != "duck"))
+
+    fin_cfg = E.finisher.config(p)
+    fin_active = E.finisher.active(p)
+    fin_val = fin_cfg["profile"] if (fin_active or p.get("finisher")) else "off"
+    active_profiles = [k for k in E.finisher.CHOICES if k != "off"]
+    add("Mix & Master Finisher", "finisher_profile", "Mastering profile", fin_val,
+        _short(E.finisher.CHOICES))
+    add("Mix & Master Finisher", "finisher_bloom", "Chorus bloom", fin_cfg["chorus_bloom"],
+        when={"finisher_profile": active_profiles}, enabled=fin_active)
+    add("Mix & Master Finisher", "finisher_unmask", "Lead & kick unmasking", fin_cfg["unmask"],
+        when={"finisher_profile": active_profiles}, enabled=fin_active)
     return fields
 
 
@@ -421,7 +432,16 @@ def apply_settings(plan, changes):
     if "effect_amount" in changes or "effect_placement" in changes:
         p = E.motion.set_print(p, amount=changes.get("effect_amount"), placement=changes.get("effect_placement"))
     sends = {k:changes[k] for k in ("room", *E.sends.SWITCHES) if k in changes}
-    return E.sends.change(p,**sends) if sends else p
+    if sends:
+        p = E.sends.change(p,**sends)
+    if any(k in changes for k in ("finisher_profile", "finisher_bloom", "finisher_unmask")):
+        p = E.finisher.change(
+            p,
+            profile=changes.get("finisher_profile"),
+            chorus_bloom=changes.get("finisher_bloom"),
+            unmask=changes.get("finisher_unmask"),
+        )
+    return p
 
 
 def arrange(plan, sections):

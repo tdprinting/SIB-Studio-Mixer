@@ -282,10 +282,13 @@ def drums_bus(d, sr, plan, hits=()):
         bus += a * g
         del a
     if send.level:
-        decay = {"close": .47, "hall": 1.25}.get(send.room, .8)
-        return_level = .42 if road and send.room == "auto" else .25
-        bus += dsp.reverb(room_send, sr, decay_s=decay, predelay_ms=8, size=0.4, mix=1.0, wet_only=True,
-                          low_cut=300, high_cut=8000, partitioned=studio_depth.active(plan)) * (return_level*send.level)
+        decay = {"close": .47, "hall": 1.25}.get(send.room, .95 if nashville_mix else .8)
+        predelay = 14 if (nashville_mix and send.room == "auto") else 8
+        high_cut = 6800 if (nashville_mix and send.room == "auto") else 8000
+        return_level = .42 if road and send.room == "auto" else (.34 if nashville_mix and send.room == "auto" else .25)
+        bus += dsp.reverb(room_send, sr, decay_s=decay, predelay_ms=predelay, size=0.45 if nashville_mix else 0.4,
+                          mix=1.0, wet_only=True, low_cut=260 if nashville_mix else 300, high_cut=high_cut,
+                          partitioned=studio_depth.active(plan)) * (return_level*send.level)
     del room_send
     if modern and not natural:
         bus *= .68
@@ -370,11 +373,31 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
     pocket = plan.get("vocal_pocket", True)
     if kind == "chords":
         studio_mix_on = (plan.get("design") or {}).get("studio_mix") == 1
-        a = dsp.highpass(a, sr, (105 if studio_mix_on else 96) if natural else 142, order=4)
-        if natural and studio_mix_on and plan["sounds"].get("chords") in ("live:steelgtr", "live:guitar", "live:nylon"):
-            # Clear acoustic boxiness and add gentle pick sheen; trim hot strum headroom.
-            a = _eq(a, sr, ("peak", 280, -2.6, 1.1), ("highshelf", min(7500, sr * .36), 1.4, .7))
-            a = a * 0.68
+        is_anthem = (plan.get("rap") or {}).get("color") == "anthem"
+        is_pop = plan.get("style") == "pop"
+        is_melodic_trap = plan.get("style") == "melodic_trap"
+        a = dsp.highpass(a, sr, (110 if studio_mix_on else 96) if natural else 142, order=4)
+        double_tracked = False
+        if (studio_mix_on and plan["sounds"].get("chords") in ("live:steelgtr", "live:guitar", "live:nylon", "live:clean", "live:bridgegtr")
+                and (natural or is_anthem or is_pop)):
+            # Real Nashville / studio double-tracked stereo guitar bed:
+            # Clear acoustic boxiness, then split into warm Left and micro-delayed (+13 ms)
+            # subtly brighter Right takes so the center stays wide open for bass, snare, and lead!
+            a = _eq(a, sr, ("peak", 275, -3.0, 1.1), ("peak", 1900, -1.1, 1.0),
+                    ("highshelf", min(7200, sr * .36), 1.6, .7))
+            a = a * (0.62 if natural else 0.84)
+            mono_g = a.mean(axis=1, keepdims=True)
+            shift = max(1, round(sr * 0.013))
+            right_g = np.zeros_like(mono_g)
+            if shift < len(mono_g):
+                right_g[shift:] = mono_g[:-shift]
+            right_g = _eq(right_g, sr, ("peak", 295, 0.5, 1.0), ("highshelf", min(6500, sr * .35), 1.2, 0.7))
+            a = _pan(np.broadcast_to(mono_g, (len(a), 2)), -0.54) * 0.68 + _pan(np.broadcast_to(right_g, (len(a), 2)), 0.54) * 0.68
+            double_tracked = True
+        elif (studio_mix_on and (is_melodic_trap or is_pop or is_anthem)
+              and plan["sounds"].get("chords") in ("live:felt", "live:grand", "live:piano", "live:c5grand", "live:stage73", "live:cp80")):
+            # Studio piano/Rhodes sheen: clear low-mid mud and add silky air.
+            a = _eq(a, sr, ("peak", 280, -2.0, 1.1), ("highshelf", min(8500, sr * .38), 1.4, 0.7))
         if pocket:
             a = _ms_pocket_eq(
                 a, sr,
@@ -385,10 +408,11 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
             a = _eq(a, sr, ("peak", 350, -2.5, 1.0), ("highshelf", 9000, 1.0, 0.7))
         if not send.dry and any(k in plan["sounds"].get("chords", "") for k in ("pad", "choir", "rage", ":89", ":94", ":99", ":90")):
             a = dsp.chorus(a, sr, mix=0.2)
-        a = dsp.stereo_width(a, 1.35)
-        a = room(a, sr, decay_s=1.55 if recorded else 2.2, predelay_ms=20,
-                 mix=.22 if road or not recorded else .14)
-        if natural:
+        if not double_tracked:
+            a = dsp.stereo_width(a, 1.35)
+        a = room(a, sr, decay_s=1.25 if double_tracked else (1.55 if recorded else 2.2), predelay_ms=18 if double_tracked else 20,
+                 mix=.16 if double_tracked else (.22 if road or not recorded else .14))
+        if natural and not double_tracked:
             a = _pan(a,-.18)
         depth = .32 if production_mix.active(plan) else .6
         a = a * (1 - depth * (1 - duck))
@@ -435,12 +459,34 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
             )
         else:
             a = _eq(a, sr, ("peak", 2600, -1.0, 0.9), ("highshelf", 8000, 1.5, 0.7))
-        if not natural:
+        tele_slap = (natural and (plan.get("design") or {}).get("studio_mix") == 1
+                     and (plan.get("design") or {}).get("nashville_strum") == 1
+                     and plan["sounds"].get("counter") in ("live:twang", "live:clean", "live:bridgegtr"))
+        steel_counter = (natural and (plan.get("design") or {}).get("studio_mix") == 1
+                         and (plan.get("design") or {}).get("nashville_strum") == 1
+                         and plan["sounds"].get("counter") == "live:pedalsteel")
+        if tele_slap:
+            # Brent Mason Telecaster presence + authentic 90s Nashville 1/16 stereo slapback echo!
+            a = _eq(a, sr, ("peak", 450, 1.4, 1.0), ("peak", 2900, 1.8, 1.1),
+                    ("highshelf", min(6500, sr * .35), -1.2, 0.7))
+            a = send.delay(a, sr, bpm=plan["bpm"], division="1/16", feedback=0.14, mix=0.18, ping_pong=True)
+        elif steel_counter:
+            # Warm Fender Twin / Peavey Nashville amp tone + subtle chorus for country pedal-steel replies!
+            a = _eq(a, sr, ("peak", 420, 1.5, .9), ("peak", 2600, 0.6, 1.1),
+                    ("highshelf", min(6800, sr * .36), -1.6, .7))
+            if not send.dry:
+                a = dsp.chorus(a, sr, mix=0.14)
+        elif not natural:
             a = send.delay(a, sr, bpm=plan["bpm"], division="1/4", feedback=.15 if replying else .3,
                            mix=.09 if replying else .2, ping_pong=True)
-        a = room(a, sr, decay_s=1.35 if replying else 2., predelay_ms=25, mix=.17 if replying else .26)
-        a = dsp.stereo_width(a, 1.45)
-        a = _pan(a, .21 if natural else -0.15)
+        a = room(a, sr, decay_s=2.2 if steel_counter else (1.45 if tele_slap else (1.35 if replying else 2.)),
+                 predelay_ms=26 if steel_counter else (22 if tele_slap else 25),
+                 mix=.30 if steel_counter else (.22 if tele_slap else (.17 if replying else .26)))
+        a = dsp.stereo_width(a, 1.35 if tele_slap else 1.45)
+        modern_pan = ((plan.get("design") or {}).get("studio_mix") == 1
+                      and ((plan.get("rap") or {}).get("color") == "anthem"
+                           or plan.get("style") in ("pop", "melodic_trap")))
+        a = _pan(a, .30 if tele_slap else (.24 if modern_pan else (.21 if natural else -0.15)))
         a = a * (1 - 0.25 * (1 - duck))
     else:
         a = dsp.highpass(a, sr, 113 if natural else 185, order=4)
@@ -463,9 +509,11 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
         if natural:
             a = _eq(a,sr,("peak",2600,-1.8,1.1))
             if (plan.get("design") or {}).get("studio_mix") == 1 and plan["sounds"].get("melody") == "live:pedalsteel":
-                # Warm singing steel body, tame upper-mid nasality, add subtle top air.
-                a = _eq(a, sr, ("peak", 440, 1.2, .95), ("peak", 3100, -2.2, 1.2),
-                        ("highshelf", min(8500, sr * .38), 1.0, .7))
+                # Warm Fender Twin / Peavey Nashville amp curve + subtle chorus shimmer
+                a = _eq(a, sr, ("peak", 420, 1.6, .9), ("peak", 2600, 1.4, 1.1),
+                        ("highshelf", min(7000, sr * .36), -1.0, .7))
+                if not send.dry:
+                    a = dsp.chorus(a, sr, mix=0.14)
         else:
             # Keep the continuous delay's pitch stable. Let the scored throws
             # carry the groove and clear this quieter bed at the next pick.
@@ -478,10 +526,16 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
             del direct
         if (natural and (plan.get("design") or {}).get("studio_mix") == 1
                 and plan["sounds"].get("melody") == "live:pedalsteel" and send.room == "auto"):
-            a = room(a, sr, decay_s=2.15, predelay_ms=28, mix=.27)
+            a = _pan(a, -0.22)
+            a = room(a, sr, decay_s=2.35, predelay_ms=26, mix=.32)
         elif ((plan.get("rap") or {}).get("color") == "anthem"
                 and (plan.get("design") or {}).get("studio_mix") == 1 and send.room == "auto"):
-            a = room(a, sr, decay_s=2.3, predelay_ms=30, mix=.25)
+            if plan["sounds"].get("melody") in ("live:clean", "live:bridgegtr", "live:steelgtr", "live:nylon"):
+                a = _eq(a, sr, ("peak", 3200, 1.5, 1.0), ("highshelf", min(8500, sr * .38), 1.2, 0.7))
+                if not send.dry:
+                    a = dsp.chorus(a, sr, mix=0.14)
+            a = _pan(a, -0.12)
+            a = room(a, sr, decay_s=2.35, predelay_ms=28, mix=.27)
         elif focused and automatic and recorded and send.room == "auto":
             # A longer, quieter space behind held notes. Do not double
             # echoes or turn up an explicitly selected room.
@@ -1073,6 +1127,12 @@ def _true_peak_finish(x, sr, ceiling_db=-1.4):
 
 
 def master(x, sr, plan, sections, sps, target_lufs=None, sweeps_applied=False, return_gain=False):
+    from . import finisher
+    if finisher.active(plan):
+        return finisher.finish_master(
+            x, sr, plan, sections, sps,
+            target_lufs=target_lufs, sweeps_applied=sweeps_applied, return_gain=return_gain,
+        )
     modern = production_mix.active(plan)
     if target_lufs is None:
         target_lufs = -11.5 if modern else -10.

@@ -321,3 +321,145 @@ def test_new_presets_roundtrip_and_render_balanced_stereo(name):
         val = stems[key]
         arr = sum(val.values()) if isinstance(val, dict) else val
         assert float(np.sqrt(np.mean(arr ** 2))) > 1e-4
+
+
+# ── 1.33.1 Studio Realism: E9 Pedal Steel, Telecaster Double-Stops, Anthemic Comping ──
+
+def test_90s_neon_moon_casts_dream_band_and_plays_e9_steel_and_tele_double_stops():
+    from sib_studio.core.beatgen import pedal_steel, performance
+
+    for kw in (
+        dict(idea="90s country neon moon slow two-step", seed=1992, length="auto_song"),
+        dict(idea=next(p["idea"] for p in E.BEAT_PRESETS if p["name"] == "Country · Neon two-step"),
+             style="country", mood="emotional", bpm=102, seed=1992, length="auto_song"),
+    ):
+        p = workstation.compose(False, **kw)[0]
+        assert p["design"].get("nashville_90s") == 1
+        assert p["sounds"]["melody"] == "live:pedalsteel"
+        assert p["sounds"]["chords"] == "live:steelgtr"
+        assert p["sounds"]["counter"] == "live:twang"
+        assert p["sounds"]["bass"] == "live:pickbass"
+        assert p["sounds"]["drums"] == "kit:livesticks"
+
+        ev, _ = E.arrange(p)
+        # Active Brent Mason Telecaster double-stops across Intro, Verse & Hooks
+        assert len(ev["counter"]) >= 60
+        # Continuous double-tracked strumming acoustic guitar
+        assert len(ev["chords"]) >= 400
+        # Driving 90s walking P-bass (root + bounce + 5th + diatonic walk-ins)
+        assert len(ev["bass"]) >= 180
+
+        # E9 two-string chordal pedal steel keeps 1-to-1 length with score & populates Touch.partner
+        take, swing, expanded = performance.perform(p, "melody", ev["melody"][:6])
+        assert expanded and not swing
+        assert len(take) == len(ev["melody"][:6])
+        assert any(row[4].partner > 0 for row in take)
+
+        # Preview slicing (first > 0) stays bit-identical to full render on E9 steel
+        sr = 16000
+        touch = take[0][4]
+        events = [(i * 1.2, 73, 88, 0.85, touch) for i in range(3)]
+        bank = session._players()
+        full = pedal_steel.play(events, sr, 4 * sr, bank, session._stroke, session._wave, first=0)
+        start = round(1.2 * sr)
+        slc = pedal_steel.play([(t - 1.2, *r) for t, *r in events], sr, round(1.19 * sr),
+                               bank, session._stroke, session._wave, first=1)
+        np.testing.assert_array_equal(slc, full[start:start + len(slc)])
+
+
+def test_post_malone_anthem_keeps_stereo_guitar_chords_and_active_counter():
+    p = workstation.compose(False, idea="Post Malone type beat", seed=4444, length="auto_song")[0]
+    assert (p.get("rap") or {}).get("color") == "anthem"
+    assert p["sounds"]["chords"] in ("live:steelgtr", "live:nylon", "live:clean")
+    ev, _ = E.arrange(p)
+    # Rhythmic fingerpicked / strummed guitar accompaniment (never 1 block hit per bar!)
+    assert len(ev["chords"]) >= 180
+    # Active counter-melody answers in Hook 1 & Hook 2 (never 2 stray notes!)
+    assert len(ev["counter"]) >= 16
+    # Melody stays strictly non-overlapping & in-range
+    mel = p["melody"]
+    assert len(mel) >= 12
+    assert all(a[0] + a[1] <= b[0] + 0.01 for a, b in zip(mel, mel[1:]))
+
+
+@pytest.mark.parametrize("idea,style,bpm,crhythm", [
+    ("emotional melodic piano trap, rainy night", "melodic_trap", 144, "broken"),
+    ("upbeat sunlit pop instrumental with piano and acoustic guitar", "pop", 114, "auto"),
+])
+def test_modern_pop_and_melodic_trap_use_rhythmic_comping_and_active_counter(idea, style, bpm, crhythm):
+    p = workstation.compose(False, idea=idea, style=style, bpm=bpm, chord_rhythm=crhythm,
+                            seed=3030, length="auto_song")[0]
+    ev, _ = E.arrange(p)
+    assert len(ev["chords"]) >= 180
+    assert len(ev["counter"]) >= 12
+
+
+# ── Post-Generation Studio Finisher Pipeline Tests ───────────────────────────
+
+def test_studio_finisher_auto_profile_routing_and_legacy_gating():
+    from sib_studio.core.beatgen import finisher
+
+    p_country = E.make_plan("90s country neon moon slow two-step", seed=1992)
+    p_anthem = E.make_plan("Post Malone type beat", seed=4444)
+    p_trap = E.make_plan("dark trap beat", style="trap", seed=1001)
+    p_boom = E.make_plan("90s boom bap beat", style="boombap", seed=1002)
+
+    assert finisher.active(p_country)
+    assert finisher.resolve_profile(p_country, "auto").key == "nashville_warm"
+    assert finisher.resolve_profile(p_anthem, "auto").key == "radio_gloss"
+    assert finisher.resolve_profile(p_trap, "auto").key == "modern_punch"
+    assert finisher.resolve_profile(p_boom, "auto").key == "analog_tape"
+
+    # Legacy plans without studio_finisher flag stay untouched
+    legacy = dict(p_trap, design={k: v for k, v in p_trap["design"].items() if k != "studio_finisher"})
+    assert not finisher.active(legacy)
+
+    # Explicit bypass turns finisher off cleanly
+    bypassed = finisher.change(p_country, profile="off")
+    assert not finisher.active(bypassed)
+
+
+def test_studio_finisher_workstation_settings_and_render_parity(tmp_path):
+    from sib_studio.core import analysis
+    from sib_studio.core.beatgen import finisher
+
+    p = workstation.compose(False, idea="Post Malone type beat", seed=4444, length="loop")[0]
+    fields = {f["key"]: f for group in workstation.settings(p).values() for f in group}
+    assert {"finisher_profile", "finisher_bloom", "finisher_unmask"} <= set(fields)
+    assert fields["finisher_profile"]["value"] == "auto"
+
+    # Parking works when bypassed
+    off = workstation.apply_settings(p, {"finisher_profile": "off"})
+    off_keys = {f["key"] for group in workstation.settings(off).values() for f in group}
+    assert "finisher_bloom" not in off_keys and "finisher_unmask" not in off_keys
+
+    # Standalone finish_plan & render_mix match master_from_processed cleanly
+    sr = 16000
+    finished, report = finisher.finish_plan(p, sr=sr, profile="radio_gloss")
+    assert finished.ndim == 2 and finished.shape[1] == 2 and np.isfinite(finished).all()
+    assert analysis.true_peak_db(finished, sr) <= -1.35
+    assert "Radio Gloss" in report.summary()
+    assert "Studio Finisher" in finisher.inspect_mix(finisher.change(p, profile="radio_gloss"), finished, sr)
+
+    # Parity between render_mix and master_from_processed with Finisher active
+    p_rg = finisher.change(p, profile="radio_gloss")
+    mix_stream = E.render_mix(p_rg, sr=sr)
+    units = E.render_units(p_rg, sr=sr)
+    sps = 15.0 / p_rg["bpm"]
+    n = max(len(a) for a in units.values())
+    fx = E.mixing.transition_track(p_rg, E.sections(p_rg), sps, n, sr) if hasattr(E, "mixing") else None
+    from sib_studio.core.beatgen import mixing as M
+    fx = M.transition_track(p_rg, E.sections(p_rg), sps, n, sr)
+    mix_cached = E.master_from_processed(p_rg, units, fx, sr, sps)
+    np.testing.assert_allclose(mix_stream, mix_cached, atol=2e-6)
+
+    # Standalone WAV mastering tool works on raw WAV files
+    import soundfile as sf
+    raw_wav = tmp_path / "draft.wav"
+    sf.write(str(raw_wav), finished * 0.5, sr, subtype="PCM_16")
+    out_wav, wav_report = finisher.finish_wav(raw_wav, profile="vocal_ready")
+    assert out_wav.exists()
+    assert wav_report.profile == "vocal_ready"
+    assert wav_report.after.true_peak_db <= -1.35
+
+

@@ -159,11 +159,14 @@ def automatic(text, seed, bpm, mood, swing):
 def band(text, seed, roles, pinned, *, radio=False, acoustic=False, feel=None):
     """Choose a complementary front player, rhythm guitar and answer for each feel."""
     if not roles and not pinned.get("melody") and not pinned.get("chords"):
+        wants_90s = bool(re.search(r"\b(?:90s country|neon moon|two[ -]step|classic country)\b", text or "", re.I))
         if feel:
             # A direction named in the old brief should not recast an
             # explicitly selected band. Named players have precedence above.
             text = ""
-        if radio:
+        if wants_90s and not acoustic:
+            groups = (("pedalsteel", "steelgtr", "twang"),)
+        elif radio:
             # A steel-string rhythm part leaves the higher register open to
             # the electric hook. The second player fills between vocal lines.
             groups = (("solo", "steelgtr", "grand"), ("grand", "guitar", "solo"),
@@ -1231,9 +1234,12 @@ def kit(plan,bar,cut,rng):
                 and not (plan.get("sketch") or plan.get("instrument_clip") or plan.get("vocal_fit"))
                 and (not plan.get("custom_sections") or plan.get("_audition", {}).get("generated_form")))
         for t in (4,12):
-            voice="rim" if quiet and mode!="brushes" else "snare"
+            nash_90s = (plan.get("design") or {}).get("nashville_90s") == 1
+            voice="rim" if quiet and mode!="brushes" and not nash_90s else "snare"
             # Use the actual brush takes even on the stronger strokes.
-            v=(65 if quiet else 77 if mode=="brushes" else 82)+(3 if t==12 else 0)
+            v=(78 if (quiet and nash_90s) else 65 if quiet else 77 if mode=="brushes" else 82)+(3 if t==12 else 0)
+            if nash_90s and hook and not fill:
+                kit.append((t + 0.03, "perc", 52 if t == 4 else 58))
             if wire:
                 # Lean on two, answer on four, then back off before a
                 # turnaround. The rhythm and the drummer's timing stay put.
@@ -1404,6 +1410,28 @@ def low(plan,bar,kit,degree,dest,cut,shift):
     root=at(degree,36)
     fifth=at(degree+4,root-1)
     target=at(dest,36)
+    if (plan.get("design") or {}).get("nashville_90s") == 1 and cut >= 14:
+        # Iconic 90s Neon Moon driving Nashville bass pocket:
+        # Root on 1, anticipating bounce on & of 2 (step 6), fifth on 3 (step 8),
+        # and smooth diatonic 2-note walking lead-ins on beats 4 & 4.5 into every
+        # chord change (or sweet 3rd/5th bounce when holding the same chord).
+        v0 = 96 if bar.role != "Verse" else 88
+        b_notes = [(0, root, v0), (6, root, v0 - 14), (8, fifth, v0 - 6)]
+        if root != target:
+            sign = 1 if target > root else -1
+            p1 = at(dest - 2 * sign, target - sign * 4)
+            p2 = at(dest - sign, target - sign * 2)
+            b_notes.extend([(12, p1, v0 - 10), (14, p2, v0 - 8)])
+        else:
+            bounce = at(degree + 2, root + 4) if bar.i % 2 == 0 else fifth
+            b_notes.append((14, bounce, v0 - 12))
+        b_notes = [n for n in b_notes if n[0] < cut]
+        out = []
+        for j, (t, p, v) in enumerate(b_notes):
+            stop = b_notes[j + 1][0] if j + 1 < len(b_notes) else cut
+            gate = 0.92 if t >= 12 else 0.88
+            out.append((t, round((stop - t) * gate, 3), T.in_register(p + shift), v, None))
+        return out
     walk=((bar.last or bar.i%4==3) and root!=target and cut>=14
           and plan.get("take")!="Space" and plan["rhythm"]["fills"]!="off")
     # Re-enter the second verse with a third in place of the alternating
@@ -1504,6 +1532,46 @@ def low(plan,bar,kit,degree,dest,cut,shift):
 
 def answer(plan,bar,pcs,lead):
     """A second player finishes a line after the lead has stopped singing."""
+    if (plan.get("design") or {}).get("nashville_90s") == 1 and pcs and bar.cut >= 8:
+        # Brent Mason-style Telecaster double-stop 3rds/6ths trading with the pedal steel!
+        scale_pcs = set(T.scale_notes(plan["root"], plan["scale"]))
+        def dstop(step_pos, dur, target, pool, vel):
+            hi = phrases.nearest(target, pool or scale_pcs, 64, 76)
+            lo_cands = [p for p in range(hi - 5, hi - 2) if p % 12 in (pool or scale_pcs)]
+            if not lo_cands:
+                lo_cands = [p for p in range(hi - 5, hi - 2) if p % 12 in scale_pcs]
+            lo = lo_cands[-1] if lo_cands else hi - 4
+            return [(step_pos, min(dur, bar.cut - step_pos - 0.08), lo, max(50, vel - 4)),
+                    (round(step_pos + 0.06, 3), min(dur, bar.cut - step_pos - 0.14), hi, vel)]
+        if bar.role == "Intro":
+            # Iconic Telecaster double-stop opening hook!
+            hits = []
+            if bar.i % 4 == 0:
+                hits.extend(dstop(0.0, 2.4, 69, pcs, 86))
+                hits.extend(dstop(2.5, 1.4, 71, scale_pcs, 88))
+                hits.extend(dstop(4.0, 3.4, 69, pcs, 84))
+                hits.extend(dstop(10.0, 4.8, 69, pcs, 80))
+            elif bar.i % 4 == 3:
+                hits.extend(dstop(0.0, 1.9, 73, pcs, 86))
+                hits.extend(dstop(2.0, 1.9, 71, scale_pcs, 84))
+                hits.extend(dstop(4.0, 6.0, 69, pcs, 82))
+            else:
+                hits.extend(dstop(0.0, 3.4, 71, pcs, 86))
+                hits.extend(dstop(4.0, 3.4, 73, pcs, 88))
+                hits.extend(dstop(8.0, 5.8, 71, pcs, 82))
+            return [h for h in hits if h[0] < bar.cut - 0.5 and h[1] > 0.2]
+        if bar.role == "Verse":
+            # Spacious vocal verse: one tasteful Telecaster double-stop tag every other bar!
+            if bar.i % 2 == 0 and bar.cut >= 14:
+                return dstop(10.0, 4.2, 71 if bar.i % 4 else 69, pcs, 72)
+            return []
+        if bar.role in ("Hook", "Loop", "Loop A", "Loop B", "Pre-Hook") and bar.i % 2 == 1:
+            hits = []
+            hits.extend(dstop(8.0, 1.85, 69 if bar.i % 4 == 1 else 73, pcs, 84))
+            hits.extend(dstop(10.0, 1.85, 71, scale_pcs, 86))
+            hits.extend(dstop(12.0, 3.4, 73 if bar.i % 4 == 1 else 69, pcs, 84))
+            return [h for h in hits if h[0] < bar.cut - 0.5 and h[1] > 0.2]
+        return []
     if not pcs or bar.cut<8 or bar.role not in ("Verse","Hook","Pre-Hook","Loop B"):
         return []
     if bar.i%2==0 or (bar.role=="Verse" and bar.i%4!=1):

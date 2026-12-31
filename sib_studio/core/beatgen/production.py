@@ -75,10 +75,10 @@ COLORS = {
         ("clean", "cp80", "vibes"), ("grand", "nylon", "strings"),
         ("nylon", "pianet", "flute"), ("jazzgtr", "stage73", "harp"),
         ("cp80", "clean", "cello"), ("steelgtr", "wurli", "glass"))),
-    "anthem": Color("orbit", (118, 146), ("float", "swing", "late"), (
-        ("steelgtr", "clean", "glass"), ("clean", "steelgtr", "vibes"),
-        ("nylon", "felt", "clean"), ("bridgegtr", "stage73", "harp"),
-        ("steelgtr", "cp80", "clean"), ("clean", "felt", "strings"))),
+    "anthem": Color("orbit", (118, 138), ("float", "swing", "push"), (
+        ("vibes", "steelgtr", "stage73"), ("glass", "steelgtr", "strings"),
+        ("felt", "steelgtr", "vibes"), ("stage73", "steelgtr", "glass"),
+        ("cp80", "nylon", "vibes"), ("vibes", "clean", "strings"))),
 }
 
 _COLOR_WORDS = {

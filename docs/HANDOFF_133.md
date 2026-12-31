@@ -89,3 +89,35 @@ Four original presets were added to `engine.BEAT_PRESETS` (inserted before the f
 - **Regression suites**: All 4,176 previously passing repository tests plus all 46 initially affected regression cases (across `test_backing_band_120`, `test_beat_switch_129`, `test_country_kit_129`, `test_lead_register_129`, `test_modal_ensemble_129`, `test_phrasing_and_harmony_129`, `test_line_spacing_129`, `test_genre_playing`, `test_structure_114`, `test_coherence_131`, `test_phrase_returns_131`, `test_phrase_variety_129`, `test_song_lead`, `test_hook_harmony_129`, `test_rnb_bassist_129`) verified green.
 - **Audio listening audit**: Rendered and listened directly to 7 multi-genre WAV previews (`Country · Neon two-step` full intro→verse→chorus, *Neon Moon* prompt vs. editor benchmark, `Post Malone type beat`, `Post Malone country pop`, `Country · Neon pickup`, `guitar trap beat`, melodic piano trap, and smooth R&B Rhodes).
 - **Mobile bundle**: Rebuilt `build/phone/site` via `tools/build_mobile.py` (3,838 recorded samples; verified `cohesion.py` and `voicings.py` inside `engine.zip`).
+
+---
+
+## 7. What Changed in 1.33.1 · Studio Realism Overhaul (90s Country *Neon Moon* & Multi-Genre Non-Generic Polish)
+
+Following candid stem-by-stem audio auditing of `1.33.0`, `1.33.1` resolves the exact root causes that made generated instrumentals sound sparse or MIDI-like across Country, Post Malone (`anthem`), Melodic Trap, and Pop:
+
+1. **Authentic Two-String E9 Chordal Pedal Steel (`guitar.py`, `pedal_steel.py`, `mixing.py`)**:
+   - Added `partner: int = 0` to `guitar.Touch` so `pedal_steel.perform()` stays 1-to-1 with score events while sounding **two simultaneous strings** in `pedal_steel.play()`: a stationary harmonic partner string (staggered +12 ms) alongside the smoothly bending A/B-pedal lead string.
+   - Replaced the artificial organ/flute sustain boost (`1 + 1.36*(1 - exp(-age*1.45))`) with natural electric guitar string resonance (`1.0 + 0.28*(1 - exp(-age*1.05))`), routed through a warm Fender Twin / Peavey Nashville amp EQ curve, subtle chorus (`mix=0.14`), left pan (`-0.22`), and `2.35s` plate reverb (`mix=0.32`).
+   - Preserves deterministic `first > 0` preview slicing and legacy `round_pickup`/`gliss` behavior on slow `brushes` ballads.
+2. **Brent Mason Telecaster Double-Stop Interplay (`country.py`, `cohesion.py`, `arrangement.py`, `song_lead.py`, `mixing.py`)**:
+   - Added `nashville_telecaster_counter()` and upgraded `country.answer()` + `song_lead.reply()` to play genuine Telecaster double-stop 3rds/6ths (`live:twang`) in full-band Intros, sparse vocal-friendly Verse tags, and Hook 1/2 call-and-response through 1/16 stereo slapback delay (`+0.30` right).
+   - Opened Verses so weeping E9 pedal steel sits back on bars 0–2/4–6 and blooms full in Choruses (`song_lead.line()`).
+3. **Continuous Double-Tracked Stereo Guitar & 90s Driving P-Bass (`country_player.py`, `country.py`, `mixing.py`, `balance.py`)**:
+   - Continuous ringing Nashville strumming (zero mid-bar mute gaps) with crisp Verse-vs-Chorus dynamic lift and L/R studio double-tracking (`-0.54` / `+0.54`, `+13 ms` Haas micro-delay + complementary EQ tilt).
+   - Driving 90s *Neon Moon* P-bass pocket (root on 1, anticipating bounce on & of 2, fifth on 3, smooth diatonic 2-note walk-ins on beats 4 & 4.5 into chord changes), creamy 90s studio snare plate (`0.95s`), and chorus tambourine shimmer.
+   - Fixed `Country · Neon two-step` preset (`102 BPM`, A major, `"twang guitar replies"`) to cast the complete 90s Nashville dream band (`kit:livesticks`, `live:pickbass`, `live:steelgtr`, `live:pedalsteel`, `live:twang`).
+4. **Rhythmic Guitar/Piano Comping & Active Stereo Counters Across Post Malone, Pop & Melodic Trap (`song_bed.py`, `cohesion.py`, `song_lead.py`, `production.py`, `arrangement.py`, `mixing.py`)**:
+   - Eliminated 1-hit-per-bar static block chords in `song_bed.py` via `_modern_comp()`: Post Malone `anthem` now plays *Circles*/*Better Now*/*Sunflower* fingerpicked 8th-note guitar arpeggios and driving chorus strums (double-tracked in stereo!), Pop plays rhythmic piano/guitar comping, and Emotional Melodic Trap plays flowing rolling 8th-note piano arpeggios.
+   - Updated `production.COLORS["anthem"]` to 3-family guitar-forward trios so `ensemble.cast()` never swaps away the stereo guitar chord bed.
+   - Added `cohesion.anthem_melody()` and `cohesion.rich_answers()`, wiring `song_lead.reply()` and `arrangement.auto_form()` so `counter` plays active 2–3 note stereo call-and-response answers in Hook 1 & Hook 2 instead of staying silent.
+5. **Post-Generation Studio Finisher Mixing & Mastering Pipeline (`finisher.py`, `engine.py`, `mixing.py`, `workstation.py`, `beatmaker_panel.py`)**:
+   - Added a dedicated 5-stage post-generation finishing tool (`sib_studio/core/beatgen/finisher.py`) that runs automatically after beat generation (`design["studio_finisher"] == 1`) with 100% bit-identical parity across streaming `render_mix()`, cached `master_from_processed()`, and `mixdown()`:
+     1. **Inter-Stem Surgical Unmasking (`polish_stem`)**: Carves a subtle kick-fundamental pocket in `bass` (`56 Hz` for 808s / `68 Hz` for live kits) and a Mid-only lead frequency pocket in `chords`/`counter` derived from the arranged melody's pitch center.
+     2. **Dynamic Section Bloom (`apply_section_bloom`)**: Smooth `180 ms` cosine-ramped macro-dynamics giving `Hook`/`Chorus` sections `+0.65` to `+1.25 dB` lift and `+8%` to `+18%` upper-band (`> 280 Hz`) stereo bloom relative to intimate `Verse` pockets.
+     3. **Per-Octave Adaptive 5-Band Spectral Balance EQ (`_adaptive_spectral_eq`)**: Pink-noise-calibrated per-octave energy analysis across Sub, Low-Mid, Mid, Presence, and Air with bounded (`±2.0 dB`) studio reference curves.
+     4. **Analog Bus Polish**: Phase-coherent mono bass (`< 115 Hz`), 3-band light multiband glue compression, profile-tuned tape/tube console saturation, micro-exciter/sub-enhancer, and M/S upper width polish.
+     5. **Commercial Loudness & True-Peak Protection**: Hook-weighted LUFS calibration (`-10.4` to `-13.2 LUFS`) with `-1.4 dBTP` true-peak ceiling and structured `FinishingReport`.
+   - Profiles: `auto` (genre-matched), `nashville_warm`, `radio_gloss`, `modern_punch`, `analog_tape`, `vocal_ready`, and `off` (bypass).
+   - Exposed in Desktop Beat Maker (`Studio Finisher` submenu + `Inspect Finishing Report…` dialog), Mobile Studio (`Mix & Master Finisher` in `workstation.settings()`), Python APIs (`finish_plan`, `finish_audio`, `finish_wav`), and CLI (`python -m sib_studio.core.beatgen.finisher`).
+6. **Verification**: Expanded `tests/test_voicings_cohesion_133.py` (**51 passed**), verified core beatgen, render parity, desktop UI, and print-dynamics regression suites green, auditioned Before vs. After Studio Finisher WAVs by ear across 4 genres, and rebuilt `build/phone/site`.

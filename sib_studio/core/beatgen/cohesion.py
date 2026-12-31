@@ -408,10 +408,38 @@ def singing_country_melody(plan: dict) -> list[tuple]:
     dominant_pc = scale_notes[4]
 
     steel = plan["sounds"].get("melody") == "live:pedalsteel"
+    is_90s = (plan.get("design") or {}).get("nashville_90s") == 1
     rng = random.Random(plan["seed"] ^ 0x9E04C0)
-    # Sweet singing tessitura cleanly above acoustic guitar chords (E4–F#5).
-    low, high = (64, 76) if steel else (64, 79)
-    home_center = 69 if steel else rng.randint(67, 72)
+    # Sweet singing tessitura cleanly above acoustic guitar chords (E4–E5 for 90s E9 steel).
+    low, high = (64, 76) if (steel and is_90s) else (64, 76) if steel else (64, 79)
+    home_center = 72 if (steel and is_90s) else 69 if steel else rng.randint(67, 72)
+
+    if steel and is_90s:
+        # Paul Franklin 90s Nashville E9 Pedal Steel phrasing:
+        # Spacious, soaring sustained pedal-steel swells on the main bars (0, 2, 4, 6)
+        # leaving bars 1, 3, 5, 7 wide open for Brent Mason Telecaster double-stop
+        # answers and vocal breathing space!
+        out: list[tuple] = []
+        for b in range(bars):
+            pcs = chord_pcs[b] or scale_pcs
+            bar0 = b * 16
+            pos = b % 8
+            if pos in (0, 2, 4, 6):
+                target_hi = home_center + (4 if pos == 4 else 2 if pos == 2 else 1 if pos == 0 else 0)
+                lead1 = _nearest_in_set(target_hi, pcs, low, high)
+                settle_pool = (pcs - {lead1 % 12}) or pcs
+                lead2 = _nearest_in_set(lead1 - 4, settle_pool, low, high)
+                out.append((bar0 + 0.0, 9.5, lead1, 88 + (3 if pos == 4 else 0)))
+                out.append((bar0 + 10.0, 5.5, lead2, 80))
+            elif pos == 3:
+                q_pool = ({dominant_pc, supertonic_pc} & pcs) or (pcs - {tonic_pc}) or pcs
+                q_note = _nearest_in_set(home_center + 1, q_pool, low, high)
+                out.append((bar0 + 0.0, 6.5, q_note, 82))
+            elif pos == 7:
+                r_pool = ({tonic_pc} & pcs) or ({mediant_pc} & pcs) or pcs
+                r_note = _nearest_in_set(home_center - 3, r_pool, low, high)
+                out.append((bar0 + 0.0, 7.5, r_note, 84))
+        return out
 
     if steel:
         # Weeping, sustained pedal-steel phrasing with space to let bends & swells bloom.
@@ -522,3 +550,247 @@ def singing_country_melody(plan: dict) -> list[tuple]:
         out.extend(_sanitize_bar(bar_notes, b, pcs, low, high))
 
     return phrases.swing_releases(out, drums.swing_for(plan)) or plan.get("melody") or []
+
+
+def nashville_telecaster_counter(plan: dict) -> list[tuple]:
+    """Write Brent Mason-style Telecaster double-stop 3rds/6ths trading with the pedal steel."""
+    bars = plan["loop_bars"]
+    chords = plan.get("chords") or []
+    chord_pcs = _chord_pcs_by_bar(chords, bars)
+    if not any(chord_pcs):
+        return []
+    root = int(plan["root"])
+    scale = plan["scale"]
+    scale_notes = T.scale_notes(root, scale)
+    scale_pcs = set(scale_notes)
+    out: list[tuple] = []
+
+    def double_stop(bar_idx: int, step_pos: float, dur: float, target: int, pcs: set[int], vel: int):
+        hi = _nearest_in_set(target, pcs or scale_pcs, 64, 76)
+        lo_cands = [p for p in range(hi - 5, hi - 2) if p % 12 in (pcs or scale_pcs)]
+        if not lo_cands:
+            lo_cands = [p for p in range(hi - 5, hi - 2) if p % 12 in scale_pcs]
+        lo = lo_cands[-1] if lo_cands else hi - 4
+        t0 = bar_idx * 16 + step_pos
+        out.append((t0, dur, lo, max(50, vel - 4)))
+        out.append((round(t0 + 0.06, 3), dur, hi, vel))
+
+    for b in range(bars):
+        pcs = chord_pcs[b] or scale_pcs
+        pos = b % 8
+        if pos in (1, 5):
+            double_stop(b, 8.0, 1.85, 69, pcs, 82)
+            double_stop(b, 10.0, 1.85, 71, scale_pcs, 84)
+            double_stop(b, 12.0, 3.4, 73, pcs, 82)
+        elif pos == 3:
+            double_stop(b, 8.0, 2.3, 71, pcs, 82)
+            double_stop(b, 10.5, 4.4, 73, pcs, 80)
+        elif pos == 7:
+            double_stop(b, 8.0, 1.85, 73, pcs, 82)
+            double_stop(b, 10.0, 1.85, 71, scale_pcs, 80)
+            double_stop(b, 12.0, 3.5, 69, pcs, 82)
+    return sorted(out, key=lambda x: (x[0], x[2]))
+
+
+def anthem_melody(plan: dict) -> list[tuple]:
+    """Write a singable, syncopated Post Malone guitar-trap / pop-trap lead hook.
+
+    Features an infectious syncopated call motif on bars 0 & 2, breathing vocal
+    replies ending cleanly by step 11.5 on odd bars, a soaring emotional chorus
+    lift on bar 4, an open half-cadence at bar 3, and a warm tonic landing at bar 7.
+    """
+    from . import drums, phrases, registers
+
+    bars = int(plan["loop_bars"])
+    chords = plan.get("chords") or []
+    chord_pcs = _chord_pcs_by_bar(chords, bars)
+    if not any(chord_pcs):
+        return plan.get("melody") or []
+
+    root = int(plan["root"])
+    scale = plan["scale"]
+    scale_notes = T.scale_notes(root, scale)
+    scale_pcs = set(scale_notes)
+    pent_idx = (0, 1, 2, 4, 5) if scale == "major" else (0, 2, 3, 4, 6)
+    pent_pcs = {scale_notes[i % len(scale_notes)] for i in pent_idx}
+
+    tonic_pc = scale_notes[0]
+    supertonic_pc = scale_notes[1]
+    mediant_pc = scale_notes[2]
+    dominant_pc = scale_notes[4]
+
+    lo, hi = registers.lead_bounds(plan["sounds"]["melody"])
+    low = max(lo, 62)
+    high = min(hi, 81)
+    if high - low < 8:
+        low, high = lo, hi
+
+    rng = random.Random(plan["seed"] ^ 0x9057E1)
+    # Infectious Circles / Better Now / Sunflower syncopated vocal-hook cells:
+    # Bar 0 & Bar 2 share exact onsets for instant hook recall!
+    call_pat, reply_pat = rng.choice((
+        ((0, 3, 6, 10), (0, 4, 8)),
+        ((0, 6, 10), (0, 3, 6)),
+        ((0, 4, 6, 10), (2, 6)),
+        ((0, 3, 6, 12), (0, 6)),
+    ))
+    contour = rng.choice((
+        (0, 2, 4, 2),   # soaring anthemic arch
+        (4, 2, 0, 2),   # yearning sigh & rise
+        (0, 3, 2, 5),   # uplifting Circles hook climb
+        (2, 0, -2, 0),  # warm nostalgic sway
+    ))
+    center = rng.randint(max(low + 3, 68), min(high - 3, 73))
+    out: list[tuple] = []
+    prev_pitch = _nearest_in_set(center, chord_pcs[0] or pent_pcs, low, high)
+
+    for b in range(bars):
+        pcs = chord_pcs[b] or scale_pcs
+        bar0 = b * 16
+        pos = b % 8
+        if pos in (0, 2):
+            times = call_pat
+            bar_center = center + (2 if pos == 2 else 0)
+            rel = contour
+            bar_end = 15.2
+        elif pos == 4:
+            # Anthemic second-half chorus lift!
+            times = call_pat
+            bar_center = min(high - 2, center + 4)
+            rel = tuple(r + (1 if j == 1 else 0) for j, r in enumerate(contour))
+            bar_end = 15.2
+        elif pos == 6:
+            times = call_pat[:3]
+            bar_center = center + 2
+            rel = contour
+            bar_end = 15.0
+        elif pos == 1:
+            times = reply_pat
+            bar_center = center
+            rel = (2, 0, -2)
+            bar_end = 11.6  # Clean gap for counter-melody answer!
+        elif pos == 3:
+            times = reply_pat[:2]
+            bar_center = center + 1
+            rel = (0, 2)
+            bar_end = 11.4
+        elif pos == 5:
+            times = reply_pat
+            bar_center = center + 2
+            rel = (3, 1, 0)
+            bar_end = 11.6
+        else:
+            # Bar 7: warm tonic arrival with generous breathing tail
+            times = (0, 4) if len(reply_pat) >= 2 else (0,)
+            bar_center = center
+            rel = (2, 0)
+            bar_end = 11.8
+
+        anchor = _nearest_in_set(bar_center, pcs, low, high)
+        bar_notes: list[tuple] = []
+        for j, t in enumerate(times):
+            last = j == len(times) - 1
+            strong = (j == 0 or last or t % 4 == 0)
+            pool = pcs if strong else (pent_pcs & scale_pcs) or pcs
+
+            if pos == 3 and last:
+                q_pool = ({dominant_pc, supertonic_pc} & pcs) or (pcs - {tonic_pc}) or pcs
+                pitch = _nearest_in_set(prev_pitch + 2, q_pool, low, high)
+            elif pos == 7 and last:
+                r_pool = ({tonic_pc} & pcs) or ({mediant_pc} & pcs) or pcs
+                pitch = _nearest_in_set(center, r_pool, low, high)
+            else:
+                target = anchor + rel[j % len(rel)]
+                if prev_pitch is not None and abs(target - prev_pitch) > 7:
+                    target = prev_pitch + max(-5, min(5, target - prev_pitch))
+                pitch = _nearest_in_set(target, pool, low, high)
+                if j > 0 and bar_notes[-1][2] == pitch and len(pool) > 1:
+                    alt = pool - {pitch % 12}
+                    pitch = _nearest_in_set(pitch + (2 if pos in (0, 4) else -2), alt, low, high)
+
+            nxt = times[j + 1] if not last else bar_end
+            gap = max(0.5, nxt - t)
+            hold = min(gap * (0.94 if last else 0.88), 6.2 if last else 4.2)
+            vel = (92 if j == 0 else 88 if last else 80) + rng.randint(-3, 3)
+            if pos == 4:
+                vel += 4
+            bar_notes.append((bar0 + t, round(hold, 3), pitch, max(58, min(115, vel))))
+            prev_pitch = pitch
+
+        out.extend(_sanitize_bar(bar_notes, b, pcs, low, high))
+
+    return phrases.swing_releases(out, drums.swing_for(plan)) or plan.get("melody") or []
+
+
+def rich_answers(plan: dict, *, anthem: bool = False) -> list[tuple]:
+    """Write a lush, active 2–3 note call-and-response counter melody in every odd bar's gap.
+
+    Cleanly separated in register from the lead so Hook 1, Hook 2, and Loops
+    sound like layered multi-instrument studio productions rather than empty sketches.
+    """
+    from . import registers
+
+    melody = plan.get("melody") or []
+    bars = int(plan["loop_bars"])
+    chords = plan.get("chords") or []
+    chord_pcs = _chord_pcs_by_bar(chords, bars)
+    if not any(chord_pcs):
+        return []
+
+    root = int(plan["root"])
+    scale = plan["scale"]
+    scale_notes = T.scale_notes(root, scale)
+    scale_pcs = set(scale_notes)
+    pent_idx = (0, 1, 2, 4, 5) if scale == "major" else (0, 2, 3, 4, 6)
+    pent_pcs = {scale_notes[i % len(scale_notes)] for i in pent_idx}
+
+    lo, hi = registers.bounds(plan["sounds"]["counter"], (58, 84))
+    mel_med = _median_pitch(melody) or 70.0
+    # Sit tastefully above the lead (sparkle) for bells/vibes/glass/harp, or warmly mid-high for guitar/strings
+    csound = plan["sounds"].get("counter", "")
+    sparkle = csound in ("live:vibes", "live:glass", "live:harp", "live:chimes", "live:handpan", "synth:bell", "synth:arp")
+    target_center = min(hi - 3, int(mel_med + (6 if sparkle else 2)))
+    target_center = max(lo + 3, target_center)
+
+    rng = random.Random(plan["seed"] ^ (0xA47E55 if anthem else 0x57D10C))
+    motifs = ((0, 3, 5), (4, 2, 0), (0, 4, 2), (2, 5, 3))
+    shape = rng.choice(motifs)
+    out: list[tuple] = []
+
+    for b in range(bars):
+        pcs = chord_pcs[b] or scale_pcs
+        bar0 = b * 16
+        # Answer in every odd bar (1, 3, 5, 7) where the lead leaves breathing space!
+        if b % 2 == 1:
+            in_bar = [n for n in melody if bar0 <= n[0] < bar0 + 16]
+            lead_end = max((n[0] + n[1] - bar0 for n in in_bar), default=6.0)
+            # Start cleanly right after the lead finishes (around step 8, 10, or 12)
+            start_step = max(8.0, float(int(lead_end + 1.5) // 2 * 2))
+            if start_step > 12.0:
+                start_step = 12.0
+            steps = [s for s in (start_step, start_step + 2.0, start_step + 4.0) if s <= 14.5]
+            if not steps:
+                steps = [12.0]
+            anchor = _nearest_in_set(target_center + (2 if b % 4 == 1 else 0), pcs, lo, hi)
+            prev = None
+            for idx, st in enumerate(steps):
+                last = idx == len(steps) - 1
+                pool = pcs if (idx == 0 or last) else (pent_pcs | pcs)
+                goal = anchor + shape[idx % len(shape)]
+                pitch = _nearest_in_set(goal, pool, lo, hi)
+                if prev is not None and pitch == prev and len(pool) > 1:
+                    pitch = _nearest_in_set(goal + (3 if idx % 2 else -2), pool - {prev % 12}, lo, hi)
+                nxt = steps[idx + 1] if not last else 15.6
+                dur = round(min(nxt - st - 0.1, 3.6 if last else 1.85), 3)
+                vel = (78 if anthem else 74) - idx * 3 + rng.randint(-2, 2)
+                out.append((bar0 + st, max(0.4, dur), pitch, max(52, min(100, vel))))
+                prev = pitch
+        elif anthem and b % 4 == 2:
+            # Subtle anthemic mid-phrase sparkle / harmonic chime on bar 2 & bar 6!
+            in_bar = [n for n in melody if bar0 <= n[0] < bar0 + 16]
+            clashes = {n[2] % 12 for n in in_bar}
+            pool = (pcs - clashes) or pcs
+            pitch = _nearest_in_set(target_center + 3, pool, lo, hi)
+            out.append((bar0 + 12.0, 3.4, pitch, 72))
+
+    return sorted(out, key=lambda x: (x[0], x[2]))

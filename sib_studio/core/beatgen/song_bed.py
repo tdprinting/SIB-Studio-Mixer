@@ -321,6 +321,151 @@ def _two_guitars(bar, start, stop, grip, answer, front, low, swing, play):
     return True
 
 
+def _modern_comp(plan, bar, grip, strings, play, stop):
+    """Rhythmic guitar strumming / fingerpicking and rolling keys comping for modern studio tracks.
+
+    Eliminates static 1-hit-per-bar block chords on Post Malone `anthem`, Pop,
+    and emotional Melodic Trap while keeping legacy/unit-test tracks untouched.
+    """
+    if len(grip) < 2 or bar.cut < 12 or (bar.role == "Outro" and bar.last):
+        return False
+    design = plan.get("design") or {}
+    if design.get("musical_cohesion") != 1 or design.get("lean") or plan.get("take") == "Space":
+        return False
+    if plan.get("vocal_hook") or plan.get("chord_rhythm") == "stabs":
+        return False
+    is_anthem = (plan.get("rap") or {}).get("color") == "anthem"
+    style = plan.get("style")
+    sound = plan["sounds"].get("chords", "")
+    is_guitar = bool(strings) or sound in ("live:steelgtr", "live:guitar", "live:nylon", "live:clean", "live:bridgegtr")
+    is_piano = sound in _PIANO
+    if not (is_guitar or is_piano):
+        return False
+    if not is_anthem and not (plan.get("idea") and style in ("pop", "melodic_trap")):
+        return False
+
+    hook = bar.role in ("Hook", "Loop", "Loop A", "Loop B")
+    verse = bar.role == "Verse"
+    seed = plan.get("arrangement_seed", plan.get("seed", 0))
+    lo, mid, hi = grip[0], grip[len(grip) // 2], grip[-1]
+    upper = grip[1:] if len(grip) > 2 else grip[-1:]
+    lim = min(float(bar.cut), 15.85)
+
+    if is_anthem:
+        if is_guitar:
+            # Post Malone guitar-trap / pop-trap grooves:
+            # Groove 0 (Circles / Better Now): fingerpicked verse -> wide driving strummed hook!
+            # Groove 1 (Sunflower / Stay): shimmering 8th-note ringing arpeggio -> strum + arp lift!
+            if seed % 2 == 0 and hook:
+                # Continuous ringing driving pop-trap guitar strum!
+                play(grip, 0.0, min(lim, 4.15), -2)
+                play(grip, 4.0, min(lim, 6.15), 2)
+                play(upper, 6.0, min(lim, 8.15), -9, up=True)
+                play(grip, 8.0, min(lim, 10.15), -4)
+                play(upper, 10.0, min(lim, 12.15), -8, up=True)
+                play(grip, 12.0, min(lim, 14.25), 1)
+                if not bar.last and lim >= 15.5:
+                    play(upper, 14.0, lim, -11, up=True)
+                return True
+            # Hypnotic ringing 8th-note fingerpicked guitar arpeggio (Circles/Stay/Sunflower pocket)
+            ring_root = min(lim, 7.8)
+            play((lo,), 0.0, ring_root, 2 if hook else -2)
+            play((mid,), 2.0, min(lim, 7.6), -6 if hook else -10)
+            play((hi,), 4.0, min(lim, 9.6), -2 if hook else -6)
+            play((mid,), 6.0, min(lim, 10.5), -8 if hook else -12)
+            if hook:
+                play(grip, 8.0, min(lim, 13.8), 1)
+                play((hi,), 10.0, min(lim, 14.8), -5)
+                play((mid,), 12.0, min(lim, 15.4), -6)
+                if lim >= 15.5:
+                    play((hi,), 14.0, lim, -9)
+            else:
+                play((lo,), 8.0, min(lim, 15.2), -4)
+                play((hi,), 10.0, min(lim, 14.8), -8)
+                play((mid,), 12.0, min(lim, 15.4), -9)
+                if bar.i % 4 != 3 and lim >= 15.5:
+                    play((hi,), 14.0, lim, -12)
+            return True
+        if is_piano:
+            # Anthemic warm piano/Rhodes rhythmic comping (never 1 dead whole note!)
+            if hook:
+                play(grip, 0.0, min(lim, 5.8), 2)
+                play(upper, 3.0, min(lim, 6.2), -7)
+                play(upper, 6.0, min(lim, 8.2), -5)
+                play(grip, 8.0, min(lim, 13.6), 0)
+                play(upper, 11.0, min(lim, 14.4), -7)
+                if lim >= 15.4:
+                    play((hi,), 14.0, lim, -9)
+            else:
+                play(grip[:2], 0.0, min(lim, 7.6), -3)
+                play((hi,), 4.0, min(lim, 8.4), -7)
+                play(upper, 6.0, min(lim, 10.4), -9)
+                play(grip[:2], 8.0, min(lim, 14.8), -5)
+                if bar.i % 4 != 3:
+                    play((hi,), 12.0, min(lim, 15.2), -8)
+            return True
+
+    if style == "pop":
+        if is_guitar:
+            if hook:
+                play(grip, 0.0, min(lim, 4.1), 0)
+                play(grip, 4.0, min(lim, 6.1), 2)
+                play(upper, 6.0, min(lim, 8.1), -8, up=True)
+                play(grip, 8.0, min(lim, 10.1), -2)
+                play(upper, 10.0, min(lim, 12.1), -8, up=True)
+                play(grip, 12.0, min(lim, 14.2), 2)
+                if lim >= 15.5:
+                    play(upper, 14.0, lim, -10, up=True)
+            else:
+                play(grip, 0.0, min(lim, 4.2), -5)
+                play(upper, 4.0, min(lim, 7.8), -7)
+                play(grip, 8.0, min(lim, 10.2), -6)
+                play(upper, 10.0, min(lim, 12.2), -11, up=True)
+                play(upper, 12.0, min(lim, 14.8), -7)
+            return True
+        if is_piano:
+            if hook:
+                play(grip, 0.0, min(lim, 3.85), 2)
+                play(upper, 4.0, min(lim, 6.0), -4)
+                play(upper, 6.0, min(lim, 8.0), -6)
+                play(grip, 8.0, min(lim, 11.85), 0)
+                play(upper, 12.0, min(lim, 14.1), -4)
+                if lim >= 15.5:
+                    play((hi,), 14.0, lim, -9)
+            else:
+                play((lo, mid), 0.0, min(lim, 7.5), -4)
+                play((hi,), 4.0, min(lim, 8.2), -7)
+                play(upper, 8.0, min(lim, 11.8), -5)
+                if bar.i % 4 != 3:
+                    play((hi,), 12.0, min(lim, 15.0), -8)
+            return True
+
+    if style == "melodic_trap" and plan.get("chord_rhythm", "auto") in ("broken", "arp", "auto"):
+        # Emotional Juice WRLD / Rod Wave rolling 8th-note piano / guitar arpeggio!
+        if hook or bar.role == "Intro":
+            play((lo, mid), 0.0, min(lim, 7.8), 1)
+            play((hi,), 2.0, min(lim, 6.5), -6)
+            play((mid,), 4.0, min(lim, 8.5), -7)
+            play((hi,), 6.0, min(lim, 10.5), -4)
+            play((lo, mid), 8.0, min(lim, 14.8), -1)
+            play((hi,), 10.0, min(lim, 14.6), -6)
+            play((mid,), 12.0, min(lim, 15.2), -7)
+            if bar.i % 4 != 3 and lim >= 15.5:
+                play((hi,), 14.0, lim, -9)
+        elif verse:
+            play((lo, mid), 0.0, min(lim, 7.6), -4)
+            play((hi,), 2.0, min(lim, 7.2), -9)
+            play((mid,), 4.0, min(lim, 8.2), -10)
+            play((lo,), 8.0, min(lim, 14.2), -6)
+            play((hi,), 10.0, min(lim, 14.6), -9)
+        else:
+            play((lo, mid), 0.0, min(lim, 9.5), -5)
+            play((hi,), 4.0, min(lim, 11.5), -8)
+            play((mid,), 8.0, min(lim, 14.2), -9)
+        return True
+    return False
+
+
 def arrange(plan, output, chart, *, gestures=None):
     """Replace only automatic chord notes. The chart and stored source loop are immutable."""
     if not active(plan) or "chords" not in output or not chart or not plan.get("chords", True):
@@ -472,6 +617,8 @@ def arrange(plan, output, chart, *, gestures=None):
             stop = max(stop, max(row[2] for row in strokes))
             for stroke in strokes:
                 play(*stroke, ring=country_player.treble_release(plan, bar, stroke, front[i]))
+            continue
+        if i not in solos and _modern_comp(plan, bar, grip, strings, play, stop):
             continue
         # A swelling steel line leaves the attack free for a real picking
         # pattern. The two-guitar rule can otherwise silence both fingers.

@@ -245,6 +245,7 @@ class Touch:
     release: float = 0.
     contact: float = 0.
     steel_layer: int = -1
+    partner: int = 0
 
 
 def perform(plan,part,score,feel,strength):

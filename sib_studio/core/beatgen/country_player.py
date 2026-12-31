@@ -415,29 +415,28 @@ def backbeat(plan, bar, strings, grip, low, front, swing):
             strokes.append((shape, at, end, accent-weight, up))
 
     if (plan.get("design") or {}).get("nashville_strum") == 1 and band in ("porch", "radio"):
-        # Authentic Nashville rolling acoustic guitar strumming (D - D U - U D U):
-        # Root bass on 1, full backbeat downstroke on 2, treble upstroke on & of 2,
-        # alternating bass 5th on 3, syncopated treble upstroke on & of 3, full
-        # backbeat downstroke on 4, and light pickup upstroke on & of 4.
-        thumb(0)
+        # Authentic continuous Nashville rolling acoustic guitar strumming (D - D U - U D U):
+        # Every stroke rings smoothly into the next stroke (zero robotic mid-bar mute gaps!),
+        # with crisp Verse-vs-Chorus dynamic bloom so the Chorus jumps wider & fuller!
         if full:
-            brush(4, 5.9, -2)
-            brush(6, 8.2, -13, up=True, light=True)
-            thumb(8, alternate=True)
-            brush(10, 12.1, -12, up=True, light=True)
-            brush(12, 15.6 if not turn else 14.4, -3)
+            brush(0, 4.15, -4)
+            brush(4, 6.15, 0)
+            brush(6, 8.15, -10, up=True, light=True)
+            brush(8, 10.15, -6)
+            brush(10, 12.15, -10, up=True, light=True)
+            brush(12, 14.25 if not turn else 14.8, -1)
             if not turn and not bar.last:
-                brush(14, 15.8, -15, up=True, light=True)
+                brush(14, 15.9, -12, up=True, light=True)
         else:
-            # Palm-guided boom-chick verse leaving warm vocal space.
-            brush(4, 6.2, -6)
-            if phase % 2 == 0 or bar.visit:
-                brush(6, 8.1, -16, up=True, light=True)
-            thumb(8, alternate=True)
-            if bar.visit or phase == 2:
-                brush(10, 12.0, -16, up=True, light=True)
-            if not (turn and not bar.visit):
-                brush(12, 15.2, -8)
+            # Lighter, palm-guided verse strumming leaving warm open space for vocals.
+            brush(0, 4.15, -10)
+            brush(4, 6.15, -6)
+            brush(6, 8.15, -16, up=True, light=True)
+            brush(8, 10.15, -12)
+            brush(10, 12.15, -15, up=True, light=True)
+            brush(12, 14.25 if not turn else 14.8, -7)
+            if not turn and not bar.last and bar.i % 4 != 3:
+                brush(14, 15.85, -18, up=True, light=True)
         if set(bar.guides).issubset({m % 12 for shape, *_ in strokes for m in shape}) and len(strokes) >= 3:
             return sorted(strokes, key=lambda stroke: stroke[1])
         strokes = []

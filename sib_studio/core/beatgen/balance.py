@@ -132,7 +132,10 @@ def calibrate(audio, sr, plan, part):
     natural = plan["style"] == "country" and not country_trap.rhythm_bus(plan, part)
     nashville_mix = natural and (plan.get("design") or {}).get("studio_mix") == 1 and (
         (plan.get("playing") or {}).get("country") not in ("brushes", "train"))
-    if nashville_mix:
+    nashville_90s = nashville_mix and (plan.get("design") or {}).get("nashville_90s") == 1
+    if nashville_90s:
+        target = {"drums": -17.0, "bass": -18.2, "chords": -22.2, "melody": -20.5, "counter": -22.5}[part]
+    elif nashville_mix:
         target = {"drums": -17.2, "bass": -18.5, "chords": -22.8, "melody": -19.5, "counter": -25.0}[part]
     else:
         target = {"drums": -20 if natural else -15.5, "bass": -21 if natural else -17,
