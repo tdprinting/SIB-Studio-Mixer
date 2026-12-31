@@ -2,11 +2,12 @@
 from dataclasses import replace
 from itertools import pairwise
 
+import numpy as np
 import pytest
 
 from sib_studio.core.beatgen import (
     arrangement, country, country_lines, country_trap, drums, engine as E,
-    songcraft, theory, workstation,
+    session, songcraft, theory, workstation,
 )
 
 
@@ -75,6 +76,29 @@ def test_acoustic_only_keeps_the_selected_pulse_and_named_players(feel):
     choice = {"melody": "live:clean", "bass": "live:bass"}
     q = song(feel, palette="acoustic", sounds=choice)
     assert q["sounds"].items() >= choice.items()
+
+
+@pytest.mark.parametrize("feel", country.TEMPOS)
+def test_all_sampled_country_kit_selects_the_full_snare_part_and_prints_the_hook(feel):
+    from sib_studio.core.beatgen import compare
+    p, = workstation.compose(False, style="country", country_feel=feel, idea="Country instrumental",
+                             seed=62980473, length="auto_song", flow="auto", palette="acoustic",
+                             environment="off", beat_vocals=False)
+    assert p["sounds"]["drums"] == "kit:country"
+    score, _ = E.arrange(p)
+    assert E._drum_options(p)["country_feel"] == feel
+    assert any(k == "snare" for t, k, v in score["drums"])
+    counts = {}
+    for t, k, v in score["drums"]:
+        if k == "snare":
+            assert session.kit_file("country", k, v, counts, country_feel=feel)
+    if feel == "trap":
+        assert session.kit_file("country", "snare", 51, {}, country_feel=feel) == "shortSnare/0.flac"
+        assert session.kit_file("country", "snare", 96, {}, country_feel=feel) == "clubSnare/2.flac"
+    region = compare.passages(p)["Hook"]
+    raw, _ = E.render_raw(p, 12000, region=region, parts=["drums"])
+    assert raw["drums"] and all(np.isfinite(x).all() for x in raw["drums"].values())
+    assert any(float(np.max(np.abs(x))) > .01 for x in raw["drums"].values())
 
 
 def test_slow_band_sustains_the_fifth_and_protects_a_real_walk():

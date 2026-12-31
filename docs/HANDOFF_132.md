@@ -1,4 +1,4 @@
-# SIB Studio Mixer 1.32.0 · Country
+# SIB Studio Mixer 1.32.1 · Country
 
 ## Make a beat
 
@@ -31,6 +31,12 @@ for the exact sound of a print. To move the score between devices, share the
 - The feel control is for a new arrangement. Imported sources, Songbook timing, manual
   parts and the **Original** arrangement keep their own controls. **Full** remains
   available for requests with more layers and fills.
+
+## Acoustic kit fix in 1.32.1
+
+**Country rap** now plays with the sampled **Country · Back porch** kit, including when
+**All sampled** selects it. The kit uses a short snare for pickups and a stronger
+center strike on the backbeat. Scores made in 1.32.0 work without conversion.
 
 ## What changed in the band
 

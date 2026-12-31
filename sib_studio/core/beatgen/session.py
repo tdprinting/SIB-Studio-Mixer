@@ -518,11 +518,15 @@ def kit_file(style, voice, velocity, counts, *, country_feel=None, inside_kick=F
         # hard threshold. Give the brush roll both of its recorded layers
         # and let a stick on a rock backbeat bring out the center mic.
         if voice == "snare":
-            if country_feel in ("highway", "radio"):
+            if country_feel in ("highway", "radio", "trap"):
+                # A country rap backbeat can use the acoustic kit too.
+                # Give soft pickups the short stick and save the center
+                # microphone for the main snare, even on a grid edit.
                 group = "clubSnare" if velocity >= 71 else "shortSnare"
                 threshold = 84
             else:
-                threshold = {"brushes": 78, "porch": 81, "train": 72, "shuffle": 79}[country_feel]
+                layers = {"brushes": 78, "porch": 81, "train": 72, "shuffle": 79}
+                threshold = layers.get(country_feel, threshold)
         elif voice == "kick":
             # The inside mic has a shorter decay. Leave room between the
             # four quarter-note kicks underneath the rolling snare.
