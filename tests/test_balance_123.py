@@ -125,6 +125,51 @@ def test_scene_recall_level_and_automatic_space(scene, tmp_path):
     assert E.reroll(p,"bass")["ambience"] == p["ambience"]
 
 
+def test_lofi_keeps_tape_color_without_automatic_surface_noise(tmp_path):
+    from sib_studio.core.beatgen import workstation
+    p = workstation.compose(False, idea="lo-fi piano with vinyl", style="lofi", length="loop", seed=310)[0]
+    assert p["lofi"] and p["ambience"]["scene"] == "off"
+    assert "vinyl" in workstation.catalog()["createScenes"]
+
+    def track(plan, sr=24000):
+        return mixing.transition_track(plan, E.sections(plan), 15 / plan["bpm"], sr*4, sr)
+
+    assert track(p) is None
+    q = ambience.change(p, "vinyl")
+    assert E.arrange(q) == E.arrange(p)
+    surface = track(q)
+    assert 0 < abs(surface).max() < .025
+    # Same dust pattern and level when switching from preview to master.
+    master = track(q, 44100)
+    assert master.std() == pytest.approx(surface.std(), rel=.01)
+    assert np.corrcoef(master[::147, 0], surface[::80, 0])[0, 1] > .99
+    assert track(ambience.change(q, "off")) is None
+    path = tmp_path/"vinyl.sibbeat.json"
+    E.save_plan_json(q, path)
+    np.testing.assert_array_equal(track(E.load_plan_json(path)), surface)
+    assert not E.voices.vocal_parts(q)
+
+
+def test_pre_switch_lofi_preserves_existing_surface_until_scene_edit(tmp_path):
+    p = E.make_plan(style="lofi", length="loop", seed=19, environment="off")
+    p["ambience"].pop("surface_control")
+    path = tmp_path/"record.sibbeat.json"
+    E.save_plan_json(p, path)
+    old = E.load_plan_json(path)
+    sections = E.sections(old)
+
+    def sound(plan):
+        return mixing.transition_track(plan, sections, 15 / plan["bpm"], 48000, 24000)
+
+    before = sound(old)
+    assert np.max(abs(before)) > .04
+    np.testing.assert_array_equal(before, sound(ambience.change(old, level="low")))
+    np.testing.assert_array_equal(before, sound(ambience.change(old, shuffle=True)))
+    assert sound(ambience.change(old, scene="off")) is None
+    assert np.max(abs(sound(ambience.change(old, scene="vinyl")))) < .025
+    np.testing.assert_array_equal(before, sound(old))
+
+
 def test_scene_prompt_overrides_auto_but_respects_explicit_selection():
     p = E.make_plan("rainy dark trap",seed=21)
     assert p["ambience"]["scene"]=="rain"

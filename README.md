@@ -36,13 +36,18 @@ Open Lyrics online once to cache its dictionary before working offline.
 Mobile runs the 1.31 beat engine locally. For travel, open **Offline** and download the instruments
 over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.
 
-## New in 1.31.1
+## New in 1.31.2
 
 **New beats start instrumental.** On Windows, open **Beat Maker**. On iPhone, choose **Create**.
 Turn on **Synthetic singing** if you want a generated voice for this idea and its retries. It starts
 off again for a new idea or preset. Opening an existing song keeps its saved performance.
 **Atmospheric FX** on Windows and **Ambience** on iPhone control a separate background layer.
 You can still record, import or write over the beat with both switches off.
+
+The **Restore instrumental reply** button on iPhone brings back the part a singer replaced.
+The singing switch still mutes and unmutes a saved performance. For lo-fi, turn on **Ambience**
+and choose **Vinyl surface** for record noise. The warm tone stays when ambience is off.
+Listen for the top note of a chord answering the bass in slower R&B and West Coast verses.
 
 In **1.31.1**, a sparse hook can settle on a softer final note. Listen for quieter closed
 hats in melodic trap and a clearer pick before the steel-style guitar swells. On Windows,

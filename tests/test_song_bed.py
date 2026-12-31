@@ -30,6 +30,89 @@ def _bar(score, i):
     return [(round(t-i*16, 5), d, key, vel) for t, d, key, vel in score["chords"] if int(t//16) == i]
 
 
+@pytest.mark.parametrize("style,answer", [("lofi", 6), ("rnb", 8), ("westcoast", 6), ("boombap", 6)])
+def test_empty_verse_moves_one_upper_voice_without_adding_notes(style, answer):
+    p = dict(_plan("pulse", "live:clavi"), style=style, density="balanced")
+    p["design"]["verse_support"] = 1
+    score, chart = _bars(8, role="Verse", size=8)
+    chart = [(replace(bar, i=i, visit=0), pcs, parts) for i, (bar, pcs, parts) in enumerate(chart)]
+    score["melody"] = []
+    score["bass"] = [(i*16, 6, 36, 100, None) for i in range(8)]
+    # The bass player anticipates beat three in the fourth bar.
+    score["bass"].append((48+7, 2, 36, 90, None))
+    old = deepcopy(score)
+    song_bed.arrange(dict(p, design={"song_pocket": 1}), old, chart)
+    song_bed.arrange(p, score, chart)
+    assert {k: v for k, v in old.items() if k != "chords"} == {
+        k: v for k, v in score.items() if k != "chords"}
+    for i in range(8):
+        a, b = _bar(old, i), _bar(score, i)
+        assert [m for _, _, m, _ in a] == [m for _, _, m, _ in b]
+        assert all(d > 0 and drums.apply_swing(t, p["swing"])+d <= 16 for t, d, *_ in b)
+        assert {t for t, *_ in a} == {0}
+        if i == 7:
+            assert a == b
+        elif i % 2:
+            assert b[:-1] == a[:-1]
+            assert b[-1][0] == (8 if i == 3 else answer)
+            assert b[-1][3] < b[0][3]
+        else:
+            assert b[:-1] == a[:-1]
+            assert b[-1][0] == 0 and b[-1][1] > a[-1][1]
+
+
+@pytest.mark.parametrize("guard", ["front", "sustain", "Space", "lean", "written", "cut", "singer", "open"])
+def test_short_verse_reply_leaves_other_parts_space(guard):
+    p = dict(_plan("pulse", "live:clavi"), style="westcoast", density="balanced")
+    score, chart = _bars(4, role="Verse")
+    if guard != "front":
+        score["melody"] = []
+    if guard != "sustain":
+        score["bass"] = [(i*16, 5, 36, 100, None) for i in range(4)]
+    if guard == "Space":
+        p["take"] = "Space"
+    if guard == "lean":
+        p["design"]["lean"] = 1
+    if guard == "written":
+        p["design"]["manual_comp"] = 1
+    if guard == "cut":
+        chart = [(replace(bar, cut=10), pcs, parts) for bar, pcs, parts in chart]
+    if guard == "singer":
+        p["vocal_hook"] = {"mode": "duet"}
+    if guard == "open":
+        p["density"] = "open"
+    old = deepcopy(score)
+    song_bed.arrange(p, old, chart)
+    p["design"]["verse_support"] = 1
+    song_bed.arrange(p, score, chart)
+    assert score == old
+
+
+def test_empty_verse_guitar_keeps_strum_travel_fingers_and_local_note_lengths():
+    p = dict(_plan("pulse", "live:jazzgtr", guitar={"mode": "auto", "comp": True}),
+             style="rnb", density="balanced", bpm=72)
+    score, chart = _bars(6, role="Verse", size=8)
+    score["melody"] = []
+    score["bass"] = [(16*i, 6, 40, 97, None) for i in range(6)]
+    track = score["chords"] = guitar.Notes()
+    grip = {40: 0, 47: 1, 52: 2, 56: 3, 59: 4, 64: 5}
+    for i, (bar, _, parts) in enumerate(chart):
+        chart[i] = replace(bar, i=i, root_pc=4), {4, 8, 11}, parts
+        for m, string in grip.items():
+            track.append((i*16, 6, m, 80))
+            track.fingers[i*16, m] = string
+    old = deepcopy(score)
+    song_bed.arrange(p, old, chart)
+    p["design"]["verse_support"] = 1
+    song_bed.arrange(p, score, chart)
+    assert track.fingers == {(t, m): grip[m] for t, _, m, _ in track}
+    assert all(0 < d < 16 for _, d, *_ in track)
+    a, b = _bar(old, 4), _bar(score, 4)
+    assert [t for t, *_ in a] == [t for t, *_ in b] and a[-1][0] > 0
+    assert b[-1][1] > a[-1][1]
+    assert _bar(score, 5)[-1][0] == 8
+
+
 def test_middle_hook_can_leave_one_octave_to_the_lead_and_return_together():
     p = _plan("sustain", "live:strings", arrangement_seed=9)
     p["design"]["phrase_dynamics"] = 1

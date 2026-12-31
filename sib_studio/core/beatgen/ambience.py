@@ -8,7 +8,7 @@ from scipy import signal
 
 SCENES = {"auto": "Auto", "off": "Off", "rain": "Window rain", "surf": "Shoreline",
           "night": "Night insects", "city": "Passing traffic", "wind": "Hill wind",
-          "fire": "Wood fire"}
+          "fire": "Wood fire", "vinyl": "Vinyl surface"}
 LEVELS = {"low": "Subtle", "normal": "Present", "high": "Featured"}
 WORDS = {
     "off": r"no (?:ambience|atmosphere|environmental sounds|rain)",
@@ -18,6 +18,7 @@ WORDS = {
     "city": r"traffic|city lights|passing cars|city street",
     "wind": r"wind(?:y)?|breeze|gusts?",
     "fire": r"campfire|wood fire|fireplace|bonfire",
+    "vinyl": r"vinyl|record crackle|record noise",
 }
 
 
@@ -42,13 +43,20 @@ def configure(plan, scene="auto", level="normal", variation=0):
             scene = palette[(seed//19) % len(palette)] if not reduced and (requested or allow and seed % 5 == 0) else "off"
             if not requested and scene != "off":
                 level = "low"
-    return {"scene": scene, "level": level, "seed": (seed + int(variation)*18041) % 2**32}
+    config = {"scene": scene, "level": level, "seed": (seed + int(variation)*18041) % 2**32}
+    if plan.get("lofi"):
+        # Older mixes printed surface noise on the transition stem. New
+        # mixes keep the tape color while the listener controls the noise.
+        config["surface_control"] = 1
+    return config
 
 
 def change(plan, scene=None, level=None, shuffle=False):
     old = plan.get("ambience") or configure(plan, "off")
     config = configure(plan, scene or old["scene"], level or old["level"])
     config["seed"] = (old["seed"] + 18041 * int(shuffle)) % 2**32
+    if not scene and not old.get("surface_control"):
+        config.pop("surface_control", None)
     return dict(plan, ambience=config)
 
 
@@ -106,6 +114,15 @@ def _field(scene, n, rng):
             rain = scene == "rain"
             y[:] = _noise(rng, n, rate, 380 if rain else 170, 4400 if rain else 970) * (.26 + .29*slow)
             _detail(y, rate, rng, scene)
+        elif scene == "vinyl":
+            # Band-limit the needle transients at the field's fixed sample
+            # rate, so an export doesn't have twice the clicks of a preview.
+            y[:] = _noise(rng, n, rate, 270, 3650) * (.063 + .032*slow)
+            dust = np.zeros(n, np.float32)
+            count = round(11*n/rate)
+            dust[rng.integers(0, n, count)] = rng.uniform(-1., 1., count)**3
+            sos = signal.butter(2, (520, 3950), fs=rate, btype="bandpass", output="sos")
+            y += 5 * signal.sosfilt(sos.astype(np.float32), dust)
         elif scene == "surf":
             cycle = rng.uniform(6., 10.)
             phase = np.arange(n, dtype=np.float32) * (2*np.pi / (cycle*rate))
@@ -155,6 +172,8 @@ def add(out, plan, sections, sps, sr):
     gain = {"low": .014, "normal": .028, "high": .052}.get(cfg.get("level"), .028)
     if scene == "night":
         gain *= .55
+    elif scene == "vinyl":
+        gain *= .42
     points, values, elapsed = [0], [0.], 0.
     for role, bars, _, parts in sections:
         length = bars*16*sps

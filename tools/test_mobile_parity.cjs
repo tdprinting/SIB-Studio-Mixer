@@ -62,6 +62,8 @@ const wk=process.argv.includes('--webkit')
   })
   cases.push(['Vocal loop with ambience',{idea:'dark melodic trap with a sung hook',style:'melodic_trap',
    length:'loop',seed:704,flow:'auto',bpm:136,beat_vocals:true,environment:'rain'}])
+  cases.push(['Lo-fi instrumental with Vinyl',{idea:'quiet jazz guitar',style:'lofi',
+   length:'loop',seed:310,flow:'auto',bpm:86,beat_vocals:false,environment:'vinyl'}])
   assert.equal(catalog.songbook.length,7)
   const themes=process.argv.includes('--all') ?
    catalog.songbook.flatMap(s=>Object.keys(catalog.themeModes).map(mode=>[s.id,mode])) :
@@ -83,6 +85,8 @@ const wk=process.argv.includes('--webkit')
     ['Drill','Verse',{style:'drill',idea:'UK drill with sliding 808s and icy piano',seed:8392,bpm:142,root:6}],
     ['Guitar','Hook',{style:'country',idea:'fingerpicked country ballad with fiddle and brush room drums',seed:73019,bpm:87,root:4}],
     ['Slow verse','Verse',{style:'boombap',idea:'Reflective boom bap beat. Dusty upright piano and double bass, with a little guitar answering the hook.',mood:'emotional',seed:75393,bpm:87,root:0}],
+    ['West Coast reply','Verse',{idea:'low key west coast rap beat',style:'westcoast',mood:'chill',seed:70416,bpm:97,sounds:{chords:'live:clavi'}}],
+    ['R&B guitar','Verse',{idea:'hushed electric piano and a warm bass groove',style:'rnb',mood:'romantic',seed:13057,bpm:67,sounds:{chords:'live:jazzgtr'}}],
     ['Singer','Hook',{style:'melodic_trap',idea:'female vocals, strings and soft keys',seed:73192,bpm:148,root:0,beat_vocals:true}]
    ])cases.push(['Auto Producer '+label,{scale:'minor',length:'auto_song',flow:'auto',environment:'off',beat_vocals:false,...options},part])
   }

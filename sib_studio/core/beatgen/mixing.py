@@ -637,7 +637,10 @@ def _transitions(plan, sections, sps, n, sr):
     cfg = sends.controls(plan)
     if set(sends.PARTS) <= set(cfg.get("dry", ())):
         return None
-    lofi = bool(plan.get("lofi")) and plan.get("palette") != "acoustic"
+    # Preserve the transition stem on projects saved before vinyl became
+    # an optional ambience scene. New lo-fi beats have no built-in hiss.
+    lofi = (bool(plan.get("lofi")) and plan.get("palette") != "acoustic"
+            and not (plan.get("ambience") or {}).get("surface_control"))
     if plan.get("length", "loop") == "loop" and not lofi and not plan.get("custom_sections"):
         return None
     kit = plan["sounds"]["drums"].partition(":")[2]

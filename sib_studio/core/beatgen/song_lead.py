@@ -675,6 +675,7 @@ def configure(plan, *, auto_emotion=True, manual_comp=False):
     # Saved charts without this marker keep their original phrase endings,
     # guitar attacks and cymbal balance.
     cfg["phrase_dynamics"] = 1
+    cfg["verse_support"] = 1
     cfg["piano_roll"] = 1
     if sparse(plan.get("idea")):
         cfg["lean"] = 1

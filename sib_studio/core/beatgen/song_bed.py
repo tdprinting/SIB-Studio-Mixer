@@ -7,6 +7,7 @@ from itertools import combinations
 
 from . import drums, fretboard, interplay, registers
 
+_TWO_FOUR = ("boombap", "westcoast", "lofi", "rnb")
 _BOWS = ("live:strings", "live:cello", "live:horn", "live:solo", "live:choir")
 _PADS = ("synth:pad", "synth:choir", "surge:pad", "live:organ", "live:drawbar",
          "sf:0:48", "sf:0:49", "sf:0:50", "sf:0:52", "sf:0:89", "sf:0:91", "sf:0:94")
@@ -144,7 +145,7 @@ def _cell(plan, bar, exposed, strings):
         return "roll", 0, ring, 4 if odd else 2
     if family in ("stabs", "syncopated", "pulse"):
         answer = 8 if family == "pulse" and not strings else 6
-        if style in ("westcoast", "rnb", "lofi", "boombap"):
+        if style in _TWO_FOUR:
             answer = 7 if late else 9
         if exposed:
             return "pulse", 0, ring, answer if not odd else None
@@ -153,6 +154,28 @@ def _cell(plan, bar, exposed, strings):
             return "pulse", 3 if odd and family != "pulse" else 0, duration, None
         return "pulse", 0, max(answer+2, 9.5) if lean else 11, answer
     return "hold", 0, ring, None
+
+
+def _verse_support(plan, bar, grip, bass, start, stop):
+    """Let one chord tone carry an empty second half of a slow verse bar."""
+    if (plan["design"].get("verse_support") != 1 or bar.role != "Verse"
+            or plan.get("style") not in _TWO_FOUR or bar.cut < 16 or bar.last
+            or plan.get("density") != "balanced" or plan.get("take") == "Space"
+            or plan["design"].get("lean") or plan.get("custom_sections") or plan.get("vocal_hook")
+            or plan.get("direction") == "switch" or len(grip) < 2 or not bass
+            or any(a <= 6 and b > 11 for a, b, _ in bass)):
+        return None
+    end = (10.75, 12.5, 11.5, 11.25)[bar.i % 4]
+    if stop >= end or _cost(grip[-1], (), bass, stop, end):
+        return None
+    # First let the whole grip sound. In the answering bar, save the
+    # top note for beat three if the bass has already anticipated it.
+    # Otherwise the chord player can lead the bass by an eighth.
+    delay = None
+    if bar.i % 2:
+        early = any(5.5 < a < 8 for a, _, _ in bass)
+        delay = 8 if start or early or plan["style"] == "rnb" else 6
+    return delay, end
 
 
 def _sustain(plan, bar, family, front, exposed):
@@ -225,7 +248,7 @@ def _join(notes, first, offset, front, bottom, i, swing):
                 notes[j] = entry, round(d+offset-drums.apply_swing(entry, swing), 5), m, v
 
 
-def _stroke(notes, keys, start, stop, velocity, swing, strings, fingers, bpm, front, up=False):
+def _stroke(notes, keys, start, stop, velocity, swing, strings, fingers, bpm, front, up=False, ring=None):
     """One attack, including the pick's actual travel across a guitar grip."""
     if not keys:
         return
@@ -238,7 +261,7 @@ def _stroke(notes, keys, start, stop, velocity, swing, strings, fingers, bpm, fr
             travel = min(.42, (6 if up else 10)*bpm/15000*width)
         t = round(start+travel, 5)
         onset = drums.apply_swing(t, swing)
-        end = stop
+        end = ring if ring is not None and m == keys[-1] else stop
         # A required suspension may have nowhere else to go. Let it sound,
         # then lift just that finger before the singer's resolving note.
         for a, _, lead in front:
@@ -352,7 +375,7 @@ def arrange(plan, output, chart, *, gestures=None):
             answer = None
         if (strings and family == "pick" and answer and not front[i] and i not in solos
                 and bar.role == "Verse" and bar.cut >= 16 and not bar.last
-                and plan["style"] in ("boombap", "westcoast", "lofi", "rnb")
+                and plan["style"] in _TWO_FOUR
                 and plan.get("density") == "balanced" and not plan.get("vocal_hook")
                 and not any(b > 10 for _, b, _ in bottom[i])):
             # A short bass note and a picked chord used to lift together
@@ -368,9 +391,10 @@ def arrange(plan, output, chart, *, gestures=None):
             level -= 4
         offset = i*16
 
-        def play(pitches, attack, end, accent=0, up=False):
+        def play(pitches, attack, end, accent=0, up=False, ring=None):
             _stroke(notes, pitches, offset+attack, offset+min(stop, end), level+accent,
-                    swing, strings, fingers, plan["bpm"], front[i], up)
+                    swing, strings, fingers, plan["bpm"], front[i], up,
+                    offset+ring if ring is not None else None)
 
         # Vary the returning hook after choosing the grip. Its last answer
         # must not change the next inversion or undermine a featured solo.
@@ -381,6 +405,19 @@ def arrange(plan, output, chart, *, gestures=None):
         echo = None
         if pulse and i not in solos and not strings and len(grip) > 1:
             echo = _answer(pulse, bar, grip[-1], start, upper if sustain else stop, front[i], swing, slow)
+        if (not front[i] and not (sustain or echo or gesture) and i not in solos
+                and answer is None and family in ("hold", "pulse")):
+            support = _verse_support(plan, bar, grip, bottom[i], start, stop)
+            if support:
+                damp = stop
+                delay, stop = support
+                if delay is None:
+                    # Preserve the pick's travel across the strings.
+                    play(grip, start, damp, ring=stop)
+                else:
+                    play(grip[:-1], start, damp)
+                    play(grip[-1:], delay, stop, -10)
+                continue
         if (duet and strings and len(front[i]) >= 2 and not gesture
                 and family in ("pick", "pulse")
                 and _two_guitars(bar, start, stop, grip, answer, front[i], bottom[i], swing, play)):

@@ -124,6 +124,17 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate,takes=[in
    }
    voiceBox.append(voiceFields)
   }
+  // The switch mutes the singer. Removing a hook brings back the
+  // instrument and notes it replaced, including after a save and reopen.
+  if(p.vocal_hook?.sound&&!voiceIds.includes(p.vocal_hook.sound)&&!p.edited_parts?.includes('counter')){
+   const restore=btn('Restore instrumental reply',()=>{
+    const edit={voice:'off'}
+    if(p.mixer?.muted?.includes('counter'))edit.muted=p.mixer.muted.filter(k=>k!=='counter')
+    apply(edit,part,'Instrumental reply restored')
+   },'text')
+   restore.id='restoreReply'
+   voiceBox.append(restore)
+  }
  }
  const scene=p.ambience?.scene||'off'
  const scenes={...catalog.ambience}

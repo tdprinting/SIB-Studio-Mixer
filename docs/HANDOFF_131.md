@@ -1,4 +1,4 @@
-# SIB Studio Mixer 1.31.1
+# SIB Studio Mixer 1.31.2
 
 [Studio for iPhone](https://tdprinting.github.io/SIB-Studio-Mixer/) · [Windows builds](https://github.com/tdprinting/SIB-Studio-Mixer/actions/workflows/build-windows.yml) · [Previous handoff](HANDOFF_130.md)
 
@@ -47,6 +47,18 @@ The musical references behind this work include [Berklee on connecting chords](h
 and [Witek and colleagues on syncopation and groove](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0094446).
 The timing and mix choices here were evaluated on SIB performances. The references
 informed the arrangements.
+
+## Changes in 1.31.2
+
+- In a quiet R&B, West Coast, lo-fi or boom bap verse a player can hold the top note
+  through beat three, then pick it separately in the answering bar. The same hand plays
+  the same notes. The change is for new Balanced arrangements with space in the lead.
+- Lo-fi keeps the filter and tape motion. To add record noise, choose **Vinyl surface**
+  in the ambience controls. New arrangements can turn it fully off. Earlier files retain
+  the original noise until the user chooses a new scene.
+- On the phone, **Restore instrumental reply** recovers the player and notes replaced by
+  a synthetic hook, even after saving, reloading and muting the singer. Try the new
+  phone layer test with capture blocked. It compares the actual WAV before and after.
 
 ## Changes in 1.31.1
 
@@ -136,6 +148,8 @@ In a second terminal with the same `SIB_PYTHON` setting, run the following check
 node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ --all
 node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ --all --webkit
 node tools/test_mobile_singing131.cjs
+node tools/test_mobile_layers.cjs http://127.0.0.1:8766/
+node tools/test_mobile_layers.cjs http://127.0.0.1:8766/ --webkit
 node --expose-gc tools/test_mobile_zip131.cjs
 ```
 
