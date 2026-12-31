@@ -1465,7 +1465,7 @@ class MainWindow(FeatureMixin, QMainWindow):
 
     def _prepare(self, then, record=False):
         p = self.state.project
-        self._balance_playback()
+        self._balance_playback(record=record)
         want_master = self.a_master_prev.isChecked() and not self.ab_dry
         stale, stale_sends = self._stale_work()
         if not stale and not stale_sends and not want_master:

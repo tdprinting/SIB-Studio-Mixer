@@ -251,6 +251,7 @@ class PConv:
         self.spectra = None    # dense IR spectra are reversed to pair with the contiguous history slice
         self.idx = None        # their partition numbers
         self.dense = False
+        self.span = None
         self.P = 0
         self.fdl = None        # frequency-domain delay line of input spectra, 2P long (doubled ring)
         self.pos = 0
@@ -272,6 +273,12 @@ class PConv:
             self.fdl = None
         self.ir, self.start, self.stop = impulse, start, stop
         self.P, self.dense, self.idx, self.spectra = count, dense, indices, spectra
+        # Pre-delay often leaves just the first few partitions silent.
+        # Keep the original summation order even when the active region
+        # starts after block zero (its spectra are in ascending order).
+        self.span = None
+        if not dense and int(indices[-1]-indices[0])+1 == len(indices):
+            self.span = count-int(indices[0]), count-int(indices[-1])-1
 
     def reset(self):
         if self.fdl is not None:
@@ -304,6 +311,9 @@ class PConv:
                 # X(t-j) lives at pos+P-j, so the newest P spectra are fdl[pos+1 : pos+P+1] (oldest first),
                 # which pair with H reversed: one contiguous read, no gather
                 sel = self.fdl[pos + 1:pos + P + 1]
+            elif self.span is not None:
+                first, stop = self.span
+                sel = self.fdl[pos+first:pos+stop:-1]
             else:
                 sel = self.fdl[(pos - self.idx) % P]
             acc = np.einsum("kfc,kfc->fc", sel, self.spectra) if same_ch else (sel * self.spectra).sum(axis=0)
@@ -866,6 +876,7 @@ class DeEsser(Proc):
     whole track when one is available), since a live stream has no 'whole file' to measure."""
     analysis = True
     HIST_S = 30.0
+    MIN_WINDOWS = 50
 
     def init_state(self):
         self.hp, self.sm, self.ex = SOS(), Smooth(), Expand()
@@ -886,6 +897,9 @@ class DeEsser(Proc):
         self.p, self.thr_user = c["p"], c["thr_user"]
         self.hp.set(c["sos"])
         if new_f:
+            # The old band's levels cannot set a threshold for the new one.
+            self._history_pos = self._history_size = self._since = 0
+            self._primed = None
             self.thr_auto = None
 
     def clear(self):
@@ -893,9 +907,9 @@ class DeEsser(Proc):
         self.sm.g = None
         self.ex.prev = None
 
-    @staticmethod
-    def _auto_thr(lv, full):
-        if len(lv) < 50:
+    @classmethod
+    def _auto_thr(cls, lv, full):
+        if len(lv) < cls.MIN_WINDOWS:
             return None
         active = lv[full > np.percentile(full, 40)] if np.any(full > -60) else lv
         return float(np.percentile(active, 85)) if len(active) else None
@@ -903,9 +917,10 @@ class DeEsser(Proc):
     def prime(self, x):
         """Measure a representative stretch of the input (called off the audio thread)."""
         x = _stereo(x)
-        hi = dsp.sosfilt(dsp.biquad_sos("highpass", self.p["freq"], self.sr, order=4), x)
+        freq = self.p["freq"]
+        hi = dsp.sosfilt(dsp.biquad_sos("highpass", freq, self.sr, order=4), x)
         lv, full = _levels(hi), _levels(x)
-        self._primed = (lv, full, self._auto_thr(lv, full))
+        self._primed = (freq, lv, full, self._auto_thr(lv, full))
 
     def _remember(self, lv, full):
         capacity = self._history.shape[1]
@@ -927,16 +942,21 @@ class DeEsser(Proc):
         primed = self._primed
         if primed is not None:
             self._primed = None
-            primed_lv, primed_full, self.thr_auto = primed
-            self._history_pos = self._history_size = 0
-            self._remember(primed_lv, primed_full)
-            self._since = self.analysis_offset
+            # A background measurement may finish after a frequency edit.
+            if primed[0] == p["freq"]:
+                _, primed_lv, primed_full, self.thr_auto = primed
+                self._history_pos = self._history_size = 0
+                self._remember(primed_lv, primed_full)
+                self._since = self.analysis_offset
         high = self.hp(x)
         lv, full = _levels(high), _levels(x)
         if p["auto"]:
+            warming = self._history_size < self.MIN_WINDOWS
             self._remember(lv, full)
             self._since += len(x)
-            if self.thr_auto is None or self._since > self.sr // 4:
+            # Analyze as soon as we have enough data. A steady signal can
+            # yield no active windows, so retry at the regular cadence.
+            if self._history_size >= self.MIN_WINDOWS and (warming or self._since > self.sr // 4):
                 self._since = 0
                 t = self._auto_thr(*self._history[:, :self._history_size])
                 if t is not None:
@@ -1860,16 +1880,15 @@ class _ProcessorPlan:
     config: dict | None = None
 
 
-def live_budget(chains, focus=None, armed=(), sr=48000):
-    """Return tracks to play from wet renders. Count only active live inserts."""
-    costs = {}
-    for tid,chain in chains:
-        cost = sum(3 if e["id"] in {"reverb","vst3","chorus","doubler","deesser"}
-                   else 1 for e in chain if e.get("enabled",True) and is_live(e["id"]))
-        if cost:
-            costs[tid] = cost
-    budget = 22 if sr <= 48000 else 11
-    if sum(costs.values())<=budget:
+def live_budget(chains, focus=None, armed=(), sr=48000, *, shared=()):
+    """Choose wet renders after reserving work on shared buses and monitored inputs."""
+    def cost(chain):
+        return sum(3 if e["id"] in {"reverb", "vst3", "chorus", "doubler", "deesser"} else 1
+                   for e in chain if e.get("enabled", True) and is_live(e["id"]))
+
+    costs = {tid: weight for tid, chain in chains if (weight := cost(chain))}
+    budget = (22 if sr <= 48000 else 11) - sum(cost(chain) for chain in shared)
+    if sum(costs.values()) <= budget:
         return frozenset()
     keep = set()
     for tid in sorted(costs,key=lambda k:(k!=focus,k not in armed)):

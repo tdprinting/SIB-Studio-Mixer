@@ -1583,8 +1583,10 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
                 if booked:
                     lead = songbook.line(plan, bar, tracks["melody"][src], target)
                 elif focused and not feature and "melody" not in plan.get("edited_parts", ()):
+                    played = output["melody"]
+                    previous_lead = played[-1][2] if played and played[-1][0] >= offset-16 else None
                     lead = song_lead.line(plan, bar, tracks["melody"][src], target, parts, changed,
-                                          sung=voices.active(plan))
+                                          sung=voices.active(plan), previous=previous_lead)
                     if not voices.active(plan) and song_lead.trade(plan, bar, lead, parts):
                         handover, lead = song_lead.handover(plan, lead), []
                 else:

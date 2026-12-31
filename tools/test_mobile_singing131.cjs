@@ -8,16 +8,20 @@ const toggle=html.match(/<input id="beatVocals"[^>]+>/)[0]
 assert.match(toggle,/aria-label="Add synthetic singing to this beat"/)
 assert.doesNotMatch(toggle,/\bchecked\b/)
 const controls={}
-const $=id=>controls[id]??={value:'',checked:false,options:[],parentElement:{},onchange(){}}
+const $=id=>controls[id]??={value:'',checked:false,options:[],parentElement:{},onchange(){},pause(){},replaceChildren(){}}
 const C={defaults:{seed:'',bpm:''},presets:[
  {idea:'Piano',vocalIdea:'Piano and a vocal duet'},{idea:'Fiddle'}],
  vocalSounds:['live:voxair','sf:0:85','sf:0:121','synth:choir']}
 for(const key of ['#lead','#harmony','#reply'])$(key).options=['live:grand',...C.vocalSounds].map(value=>({value}))
-const env={$,C,all:()=>[],metadata(){},clearTheme(){},resetGuide(){},val:id=>$('#'+id).value}
-const api=new Function(...Object.keys(env),'let initialPreset=true;\n'+
- grab('let inherited=','function clearTheme(')+grab('function values()','const submit=guard(')+
- grab('function resetSinger()','function clearTransport(')+
- '\nreturn {preset,values,resetSinger,resetLayers}')(...Object.values(env))
+const sent=[]
+const env={$,C,all:()=>[],metadata(){},clearTheme(){$('#themeId').value=''},val:id=>$('#'+id).value,
+ audioSource(){},Option:class{},guard:f=>f,leaveEditor:()=>true,attachWriting(){},takeTitle(){},playResult(){},
+ async request(data){sent.push(data);return {takes:[{plan:{bpm:100}}]}}}
+const api=new Function(...Object.keys(env),
+ 'let initialPreset=true,clip,drumClip,pads=[],phraseRevision=0,rec,micPending,busy=false,history=[];\n'+
+ grab('let inherited=','function clearTheme(')+grab('function values()',"$('#compose').onsubmit=")+
+ grab('function resetSinger()','function clearTransport(')+grab('function resetGuide()','async function phraseData()')+
+ '\nreturn {preset,values,resetSinger,resetLayers,submit,attach,setPads(v){pads=v;captureFields()}}')(...Object.values(env))
 const singing=on=>{$('#beatVocals').checked=on;$('#beatVocals').onchange()}
 api.preset('');api.preset('0');api.resetLayers()
 assert.equal(api.values().options.beat_vocals,false)
@@ -59,4 +63,69 @@ singing(true)
 api.resetLayers()
 assert.equal(api.values().options.beat_vocals,false)
 assert.equal(api.values().options.environment,'off')
-console.log('PASS instrumental startup, voice-only choices, opt-in duet, vocal styles and independent ambience')
+async function retries(){
+ async function sameIdea(){
+  singing(true)
+  $('#voice').value='duet'
+  $('#atmosphere').checked=true
+  await api.submit()
+  await api.submit()
+  const [first,retry]=sent.slice(-2)
+  assert.equal(first.options.environment,'rain')
+  assert.equal(retry.options.environment,'off')
+  assert.equal(retry.options.beat_vocals,true)
+  assert.equal(retry.edit.voice,'duet')
+  assert.ok(!Object.hasOwn(retry,'brief'))
+ }
+ for(const seed of ['0','500']){
+  api.preset('')
+  $('#seed').value=seed
+  $('#takes').checked=seed==='0'
+  await sameIdea()
+  assert.equal(sent.at(-1).options.seed,+seed)
+  assert.equal(sent.at(-1).takes,seed==='0')
+  $('#seed').value=seed==='0'?'':'501'
+  assert.equal(api.values().options.beat_vocals,false)
+  assert.equal(api.values().edit.voice,undefined)
+ }
+ api.preset('')
+ $('#style').value='trap'
+ $('#mood').value='dark'
+ singing(true)
+ await api.submit()
+ assert.equal(sent.at(-1).options.beat_vocals,true)
+ await api.submit()
+ assert.equal(sent.at(-1).options.beat_vocals,false)
+ $('#seed').value='500'
+ await sameIdea()
+ $('#style').value='country'
+ assert.equal(api.values().options.beat_vocals,false)
+ await sameIdea()
+ $('#mood').value='bright'
+ assert.equal(api.values().options.beat_vocals,false)
+ await sameIdea()
+ $('#idea').value='New song'
+ assert.equal(api.values().options.beat_vocals,false)
+ $('#idea').value=''
+ singing(true)
+ const pending=api.submit()
+ $('#seed').value='501'
+ await pending
+ assert.equal($('#beatVocals').checked,false)
+
+ api.preset('')
+ $('#source').value='replay'
+ api.attach({name:'melody.wav'})
+ await sameIdea()
+ api.attach({name:'melody.wav'}) // a replacement can have the same filename
+ assert.equal($('#beatVocals').checked,false)
+ await sameIdea()
+ api.attach(null)
+ assert.equal(api.values().options.beat_vocals,false)
+ api.setPads([[0,'kick',108]])
+ await sameIdea()
+ api.setPads([])
+ assert.equal(api.values().options.beat_vocals,false)
+}
+retries().then(()=>console.log('PASS instrumental startup, explicit singing, seed and recording retries, independent ambience'))
+ .catch(error=>{console.error(error);process.exitCode=1})

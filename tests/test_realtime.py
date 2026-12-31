@@ -81,6 +81,82 @@ def test_settings_change_is_heard_on_the_next_block():
     assert np.allclose(a, 0.25) and np.allclose(b, 0.25 * 10 ** (-6 / 20), atol=1e-4)
 
 
+@pytest.mark.parametrize("prime", ["none", "pending", "late"])
+def test_deesser_frequency_change_measures_only_the_new_band(prime):
+    inst = new_instance("deesser", freq=3500)
+    rack = rt.LiveRack(SR, [inst], CTX)
+    x = _voice(.20, f=530)
+    rack.process(x[:4096])
+    detector = rack.revision[0].processor
+    low = detector.thr_auto
+    assert low is not None
+    inst["params"]["threshold_db"] = -3
+    rack.update([inst], CTX)
+    rack.process(x[4096:4352])
+    assert detector.thr_auto == low
+    if prime != "none":
+        rack.prime(x)
+        measured = detector._primed
+        assert measured is not None
+    inst["params"]["freq"] = 11000
+    rack.update([inst], CTX)
+    if prime == "late":
+        # Simulate an old-band measurement finishing just after the edit.
+        rack.prepare_block()
+        detector._primed = measured
+    quiet = np.zeros((256, 2), np.float32)
+    rack.process(quiet)
+    assert detector.thr_auto is None
+    rack.process(x[:2048])
+    fresh = rt.LiveRack(SR, [inst], CTX)
+    fresh.process(quiet)
+    fresh.process(x[:2048])
+    assert detector.thr_auto == pytest.approx(fresh.revision[0].processor.thr_auto, abs=.01)
+    assert detector.thr_auto < low - 12
+
+
+def test_deesser_rate_limits_empty_percentile_retries_then_recovers(monkeypatch):
+    rack = rt.LiveRack(SR, [new_instance("deesser")], CTX, mode="input")
+    detector = rack.revision[0].processor
+    analyze = detector._auto_thr
+    calls = []
+
+    def count(levels, full):
+        calls.append(len(full))
+        return analyze(levels, full)
+
+    monkeypatch.setattr(detector, "_auto_thr", count)
+    steady = np.full((256, 2), .05, np.float32)
+    for _ in range(24):
+        rack.process(steady)
+    assert detector.thr_auto is None and len(calls) == 1
+    for block in np.split(_voice(.3)[:48 * 256], 48):
+        rack.process(block)
+    assert detector.thr_auto is not None and len(calls) == 2
+
+
+@pytest.mark.parametrize("active", [(2, 3, 4, 5, 6), (0, 1, 2), (3,), (1, 4, 6), (), tuple(range(7))])
+def test_predelayed_partition_history_wraps_without_changing_the_sound(active):
+    from scipy.signal import fftconvolve
+
+    rng = np.random.default_rng(1537)
+    block = 32
+    ir = np.zeros((7, block, 2), np.float32)
+    for index in active:
+        ir[index] = rng.standard_normal((block, 2)) * .02
+    ir = ir.reshape(-1, 2)[:-5]
+    x = rng.standard_normal((block*41, 2)).astype(np.float32)
+    conv = rt.PConv(block)
+    conv.set_ir(ir)
+    if active:
+        contiguous = active[-1]-active[0]+1 == len(active)
+        assert (conv.dense or conv.span is not None) == contiguous
+    actual = np.concatenate([conv(x[i:i+block]) for i in range(0, len(x), block)])
+    np.testing.assert_allclose(actual, fftconvolve(x, ir, axes=0)[:len(x)], atol=2e-6)
+    conv.reset()
+    assert not conv(np.zeros((block, 2), np.float32)).any()
+
+
 def test_convolution_shares_partitions_but_keeps_independent_resettable_histories():
     from scipy.signal import fftconvolve
 

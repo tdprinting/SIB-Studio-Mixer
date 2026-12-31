@@ -222,6 +222,11 @@ def drums_bus(d, sr, plan, hits=()):
                     g *= .79
             elif v in ("hat", "openhat"):
                 g *= .77 if soft or plan["design"].get("lean") else .84
+                if (v == "hat" and plan["design"].get("phrase_dynamics") == 1
+                        and plan["style"] == "melodic_trap" and plan["sounds"]["drums"] == "kit:melodic_trap"):
+                    # This kit's short closed hat cuts through a held guitar
+                    # even after matching the attack level. Keep open lifts.
+                    g *= .84
             elif v == "rim":
                 g *= .86
         bus += a * g

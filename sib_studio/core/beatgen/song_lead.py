@@ -496,7 +496,24 @@ def _verse(plan, bar, notes, lean):
     return [], .81
 
 
-def line(plan, bar, notes, target, parts, changed, *, sung=False):
+def _landing(plan, line, target, previous):
+    """Settle a long, exposed leap on a nearby tonic in the closing chord."""
+    s, d, pitch, v = line[0]
+    home = plan["root"] % 12
+    gap = abs(pitch-previous)
+    if home not in target or pitch % 12 == home or gap < 4:
+        return line
+    low, high = registers.lead_bounds(plan["sounds"]["melody"])
+    note = phrases.nearest(previous, {home}, low, high)
+    # A lift belongs on a build. A release or fade should come to rest.
+    rising = note > previous
+    if (not low <= note <= high or not 0 < abs(note-previous) < min(6, gap)
+            or rising and expression.settings(plan)[1] != "build"):
+        return line
+    return [(s, d, note, max(1, round(v * (.96 if rising else .87))))]
+
+
+def line(plan, bar, notes, target, parts, changed, *, sung=False, previous=None):
     """State, answer, withdraw, return. No dependence on later score events."""
     if not notes or not bar.cut:
         return []
@@ -564,6 +581,11 @@ def line(plan, bar, notes, target, parts, changed, *, sung=False):
             notes = notes[:1]
     line = _fit(notes, target, gain, changed or len(notes) == 1 and notes[0][1] >= 3.,
                 registers.lead_bounds(plan["sounds"]["melody"]))
+    if (bar.final_hook and bar.last and bar.size >= 8 and bar.size % 4 == 0 and bar.cut == 16
+            and develop and cfg.get("phrase_dynamics") == 1 and plan.get("take") == "Space"
+            and not (sung or carry or cfg.get("open_hook") or plan.get("custom_sections"))
+            and previous is not None and len(line) == 1 and "chords" not in plan.get("edited_parts", ())):
+        line = _landing(plan, line, target, previous)
     if len(line) > 1 and cfg.get("continuity") and not sung:
         from . import continuity
         if continuity.active(plan):
@@ -650,6 +672,9 @@ def configure(plan, *, auto_emotion=True, manual_comp=False):
     """Commit material before casting the singer or selecting a take."""
     cfg = plan["design"]
     cfg["song_pocket"] = 1
+    # Saved charts without this marker keep their original phrase endings,
+    # guitar attacks and cymbal balance.
+    cfg["phrase_dynamics"] = 1
     cfg["piano_roll"] = 1
     if sparse(plan.get("idea")):
         cfg["lean"] = 1

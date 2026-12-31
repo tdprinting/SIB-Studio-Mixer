@@ -420,6 +420,16 @@ def arrange(plan, output, chart, *, gestures=None):
                              for a, b, lead in front[i]):
                 delay = 0
             play(grip[:-1], 0, lower, -3 if bar.i % 4 == 1 else 0)
+            # On the middle return the lead can finish the harmony. Lift
+            # only its octave double. Both bows return for the last chorus.
+            if (bows and bar.role == "Hook" and bar.visit and not bar.final_hook and bar.last
+                    and bar.size >= 8 and plan["design"].get("phrase_dynamics") == 1
+                    and not (delay or gesture or bar.guides or plan.get("custom_sections")
+                             or plan.get("vocal_hook") or plan.get("edited_parts"))
+                    and i not in solos and bottom[i] and len(front[i]) == 1):
+                onset, end, top = front[i][0]
+                if onset < .5 and end >= 5 and top-grip[-1] == 12:
+                    continue
             play(grip[-1:], delay, upper, -4)
             if (bar.i % 4 == 1 and bar.size % 2 == 0 and i and not gesture and
                     chart[i-1][0].cut == 16 and i not in solos and i-1 not in solos):

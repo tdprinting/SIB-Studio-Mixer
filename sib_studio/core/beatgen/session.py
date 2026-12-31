@@ -138,13 +138,35 @@ for _id, _title, _decay, _thresholds, _other in (
     ROOM_KIT_GROUPS.update(dict.fromkeys(_groups, _id))
 
 
+_ALTERNATE_KIT = {"brushroom": "country", "crossstick": "boombap", "dustcut": "boombap",
+                  "nightwire": "trap", "flashpop": "pop"}
+
+
 def kit_installed(key):
-    if key in ("brushroom", "crossstick"):
-        return all(group in _zones() for group, kit in ROOM_KIT_GROUPS.items() if kit == key)
-    return installed()
+    kit = KITS.get(key)
+    if not kit or not installed():
+        return False
+    zones = _zones()
+    return all(group in zones for group in
+               (kit.kick, kit.snare, kit.hat, kit.openhat, kit.clap, kit.rim, kit.perc))
+
+
+def playback_kit(key):
+    """Use one related recorded kit if a saved song needs an absent expansion."""
+    if kit_installed(key):
+        return key
+    alternate = _ALTERNATE_KIT.get(key)
+    return alternate if alternate and kit_installed(alternate) else "sib"
 
 
 def kit_choices(style, feel, *, focused=False):
+    # Keep the weighting of the remaining candidates. Never propose an
+    # expansion solely because the core studio bank was installed.
+    choices = _kit_choices(style, feel, focused=focused)
+    return tuple(key for key in choices if key == style or kit_installed(key)) or (style,)
+
+
+def _kit_choices(style, feel, *, focused=False):
     """Complement the requested pocket without changing the written pattern."""
     if style == "country":
         if feel == "trap":

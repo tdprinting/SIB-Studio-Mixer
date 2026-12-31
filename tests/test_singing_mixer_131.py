@@ -29,6 +29,32 @@ def panel(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.parametrize("style,seed", [(None, ""), ("trap", ""), ("trap", "0"), (None, "7")])
+def test_only_a_fixed_blank_brief_keeps_the_singer_for_retry(panel, monkeypatch, style, seed):
+    from sib_studio.gui import beatmaker_panel as ui
+
+    rendered = []
+    monkeypatch.setattr(panel, "_render_session", lambda *args: ())
+    monkeypatch.setattr(panel, "_show", lambda result: rendered.append(result[1]))
+    monkeypatch.setattr(panel.brain, "remember_song", lambda *args: None)
+    monkeypatch.setattr(ui, "run_task", lambda fn, done, *_: done(fn(SimpleNamespace(report=lambda *args: None))))
+    panel.auto_pick.setChecked(False)
+    panel.idea.clear()
+    panel.style.setCurrentIndex(panel.style.findData(style) if style else 0)
+    panel.seed_box.setText(seed)
+    panel.include_voice.setChecked(True)
+    panel.include_atmosphere.setChecked(True)
+    panel._generate()
+    assert E.voices.active(rendered[0])
+    assert not panel.include_atmosphere.isChecked()
+    assert panel.include_voice.isChecked() == bool(seed)
+    if seed:
+        assert panel._options()["beat_vocals"]
+        panel.seed_box.setText("122")
+        assert not panel.include_voice.isChecked()
+    assert E.voices.active(rendered[0])
+
+
 def test_singer_mute_does_not_silence_the_next_generation_or_comparison(panel, monkeypatch):
     from sib_studio.gui import beat_comparison, beatmaker_panel as ui
 

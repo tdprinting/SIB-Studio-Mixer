@@ -287,8 +287,8 @@ def portable_sound(sound_id, part):
         name = sound_id.partition(":")[2]
         if name in session.PATCHES:
             return sound_id if available(sound_id) else "synth:" + session.PATCHES[name][3]
-    if sound_id.startswith("kit:") and sound_id[4:] in session.KITS and session.installed():
-        return sound_id
+    if sound_id.startswith("kit:") and sound_id[4:] in session.KITS:
+        return "kit:" + session.playback_kit(sound_id[4:])
     if sound_id.startswith("synth:") and available(sound_id) or sound_id in ("kit:sib", "kit:ref"):
         return sound_id
     if part == "drums":
@@ -1004,6 +1004,8 @@ def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None
                  treatment=None, acoustic=False, *, window=None, country_feel=None, inside_kick=False,
                  hand_mic="written", hat_pitch="flat", pad=None, studio_bank=False):
     """events: (step, voice, vel). kit: sib | 808 | standard | … | ref (samples cut from a beat)."""
+    if kit in session.KITS and session.installed():
+        kit = session.playback_kit(kit)
     n_out = int((total_s + 2.5) * sr)
     stems = {}
     history = ()

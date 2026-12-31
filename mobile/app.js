@@ -345,7 +345,7 @@ async function init(){
   }
   replaceIdea=false
  }
- $('#compose').oninput=metadata
+ $('#compose').oninput=()=>{checkSingerRetry();metadata()}
  for(const field of ['#idea','#bpm'])$(field).addEventListener('input',resetGuide)
  preset('');preset('0');initialPreset=true
  $('#generate').disabled=busy
@@ -360,6 +360,7 @@ show('make')
 $('#retryCatalog').onclick=guard(init)
 init().catch(error)
 function values(){
+ checkSingerRetry()
  const options={}
  if(val('themeId'))Object.assign(options,{theme_id:val('themeId'),theme_mode:val('themeMode')})
  for(const k of ['idea','flow','style','mood','emotion','arc','length','scale','density','environment','progression','chord_rhythm','palette','direction'])if(val(k))options[k]=val(k)
@@ -376,9 +377,21 @@ function values(){
  if(vocals.checked&&spec?.vocalIdea&&options.idea===spec.idea&&!val('voice'))options.idea=spec.vocalIdea
  options.environment=atmosphere.checked?val('environment')||'rain':'off'
  if(vocals.checked&&val('voice'))edit.voice=val('voice')
- return {options,edit}
+ return {options,edit,brief:singerBrief()}
 }
 const vocals=$('#beatVocals'),atmosphere=$('#atmosphere')
+let singerRetry
+function singerBrief(){
+ // Text and themes already reset singing on replacement. A blank idea
+ // needs a specific seed or the same captured phrase to count as a retry.
+ if(val('idea').trim()||val('themeId'))return true
+ const capture=clip||pads.length?phraseRevision:null
+ if(val('seed')===''&&capture===null)return false
+ return JSON.stringify([val('seed'),val('style'),val('mood'),capture])
+}
+function checkSingerRetry(){
+ if(singerRetry&&singerRetry!==singerBrief())resetSinger()
+}
 function showLayers(){
  if(!C||!$('#voice'))return
  $('#singerHint').hidden=!vocals.checked
@@ -391,18 +404,20 @@ function showLayers(){
   if(!vocals.checked&&C.vocalSounds?.includes(select.value)){select.value='';select.onchange()}
  }
 }
-function resetLayers(keepSinger=false){
- if(!keepSinger)resetSinger()
+function resetLayers(brief=false){
+ if(!brief||brief!==singerBrief())resetSinger()
+ singerRetry=vocals.checked&&brief
  atmosphere.checked=false
  showLayers()
 }
-vocals.onchange=atmosphere.onchange=showLayers
+vocals.onchange=()=>{singerRetry=false;showLayers()}
+atmosphere.onchange=showLayers
 const submit=guard(async()=>{
  if(rec||micPending)return toast('Finish recording before generating a beat.')
  if(!busy&&C&&!leaveEditor())return
- const input=values()
+ const {brief,...input}=values()
  const data=await request({action:'compose',...input,takes:$('#takes').checked,part:'Hook'})
- resetLayers(!!(input.options.idea?.trim()||input.options.theme_id))
+ resetLayers(brief)
  attachWriting(takeTitle(data.takes[0].plan),data.takes[0].plan.bpm)
  history=[];playResult(data,0,'Hook')
 })
@@ -909,6 +924,7 @@ function audioSource(id,file){
 }
 function resetGuide(){
  phraseRevision++
+ checkSingerRetry()
  audioSource('#phraseAudio',null)
  $('#phraseInfo').textContent=''
 }

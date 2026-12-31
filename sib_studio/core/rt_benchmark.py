@@ -56,9 +56,12 @@ def benchmark(tracks, frames, sr, seconds, dsp_frames=None, tracking=False, prep
         e.runner.MIN_CHUNK = dsp_frames
         e.runner.fixed_dsp_frames = dsp_frames
     held = set(range(prepared_tracks))
+    monitor_fx = [new_instance(fx) for fx in ("eq", "compressor", "deesser", "reverb")] if tracking else []
+    sends = {name: [new_instance(name, mix=100.0, wet_only=True)] for name in ("reverb", "delay")} if tracking else {}
     if balance:
         demo = [new_instance(fx) for fx in CHAIN]
-        held = live_budget(((i,demo) for i in range(tracks)),focus=tracks-1,sr=sr)
+        held = live_budget(((i, demo) for i in range(tracks)), focus=tracks-1, sr=sr,
+                           shared=[monitor_fx, *sends.values()])
     prepare_s = 0.
     sample_count = int((seconds + 1.0) * sr)
     t = np.arange(sample_count, dtype=np.float64) / sr
@@ -89,12 +92,11 @@ def benchmark(tracks, frames, sr, seconds, dsp_frames=None, tracking=False, prep
         beat = (np.sin(2 * np.pi * 56.0 * t) * np.exp(-12.0 * np.mod(t, 60.0 / CONTEXT["bpm"]))).astype(np.float32)
         entries.append(dict(id="beat", off=0, data=np.repeat(beat[:, None], 2, axis=1), volume_db=-18.0,
                             pan=0, audible=True))
-        for name in ("reverb", "delay"):
-            bus = LiveRack(sr, [new_instance(name, mix=100.0, wet_only=True)], CONTEXT)
+        for name, chain in sends.items():
+            bus = LiveRack(sr, chain, CONTEXT)
             entries.append(dict(id=f"__send_{name}__", off=0, data=np.empty((0, 2), np.float32),
                                 volume_db=-5.0, pan=0, audible=True, bus_rack=bus))
-        monitor = LiveRack(sr, [new_instance(fx) for fx in ("eq", "compressor", "deesser", "reverb")],
-                           CONTEXT, mode="input")
+        monitor = LiveRack(sr, monitor_fx, CONTEXT, mode="input")
         mic = (0.15 * np.sin(2 * np.pi * 201.0 * t)).astype(np.float32)[:, None]
         monitor.process(np.repeat(mic[:frames], 2, axis=1))
         monitor.reset()

@@ -809,6 +809,13 @@ class BeatMakerPanel(QScrollArea):
         self.seed_box.setClearButtonEnabled(True)
         self.seed_box.setValidator(QRegularExpressionValidator(QRegularExpression("[0-9]{0,9}"), self.seed_box))
         self.seed_box.setAccessibleName("Beat seed")
+        self._voice_retry = self._voice_suggestion = None
+        self.include_voice.toggled.connect(self._voice_check_retry)
+        self.seed_box.textChanged.connect(self._voice_check_retry)
+        self.style.currentIndexChanged.connect(self._voice_check_retry)
+        self.mood.currentIndexChanged.connect(self._voice_check_retry)
+        self.idea.textChanged.connect(self._voice_check_retry)
+        self.theme_picker.currentIndexChanged.connect(self._voice_check_retry)
         self.seed_box.setToolTip("Repeat a phone or desktop session with the same settings. "
                                  "A number ignores ratings and history. Clear for new ideas.")
         ag.addWidget(QLabel("Direction"), 5, 0)
@@ -1745,6 +1752,30 @@ class BeatMakerPanel(QScrollArea):
             self.pianoroll.setVisible(self.pr_btn.isChecked())
             dlg.deleteLater()
 
+    def _voice_brief(self):
+        """Remember a deliberate retry without retaining the source audio."""
+        if self.theme_picker.currentData():
+            return ("theme", self.theme_picker.currentData())
+        if self.idea.text().strip() and self.idea.text() != self._voice_suggestion:
+            return ("idea",)
+        if self.seed_box.text() or self.ref:
+            return ("fixed", self.seed_box.text(), self.style.currentData(), self.mood.currentData(),
+                    id(self.ref))
+        return None
+
+    def _voice_check_retry(self):
+        if not self.include_voice.isChecked():
+            self._voice_retry = None
+        elif self._voice_retry is not None and self._voice_retry != self._voice_brief():
+            self.include_voice.setChecked(False)
+
+    def _voice_after_generation(self, brief):
+        # The playback mute belongs to the finished take. This switch
+        # only controls whether to request a singer on the next take.
+        if brief is None or brief != self._voice_brief():
+            self.include_voice.setChecked(False)
+        self._voice_retry = brief if self.include_voice.isChecked() else None
+
     def _voice_project_changed(self):
         # Restoring a version of this same song also emits project_replaced.
         if self.state.project is not self._voice_project:
@@ -1782,6 +1813,7 @@ class BeatMakerPanel(QScrollArea):
         self._replacing_idea = self.idea.hasSelectedText() and self.idea.selectedText() == self.idea.text()
 
     def _edit_idea(self, text):
+        self._voice_suggestion = None
         self.preset_picker.setCurrentIndex(0)
         # Adding an instrument to the preset keeps its groove. Replacing the
         # entire brief releases its overrides, including those below the fold.
@@ -1798,6 +1830,7 @@ class BeatMakerPanel(QScrollArea):
         self._replacing_idea = False
 
     def _fill_preset(self, spec):
+        self._voice_suggestion = None
         self.include_voice.setChecked(False)
         self.theme_picker.setCurrentIndex(0)
         controls = dict(style=self.style, mood=self.mood, emotion=self.emotion_combo, arc=self.arc_combo,
@@ -2237,6 +2270,7 @@ class BeatMakerPanel(QScrollArea):
             self._busy(False)
             self.theme_picker.setCurrentIndex(0)
             self.ref = (feats, samples, nm)
+            self._voice_check_retry()
             kit = ", ".join(feats["kit"]) or "none clean enough"
             self.ref_lbl.setText(
                 f"<b>{nm}</b><br>{D.STYLES[feats['style']]['name']} · {feats['bpm']:.0f} BPM · {feats['key_name']}"
@@ -2255,6 +2289,7 @@ class BeatMakerPanel(QScrollArea):
 
     def clear_reference(self):
         self.ref = None
+        self._voice_check_retry()
         self.ref_lbl.setVisible(False)
         self.ref_clear.setVisible(False)
         for w in self._ref_opts:
@@ -2336,6 +2371,7 @@ class BeatMakerPanel(QScrollArea):
         return raw_stems, unit_proc, fx_stem, mix
 
     def surprise(self):
+        self._voice_suggestion = None
         self.include_voice.setChecked(False)
         self.theme_picker.setCurrentIndex(0)
         self._preset_controls = ()
@@ -2942,7 +2978,8 @@ class BeatMakerPanel(QScrollArea):
         if (not self.idea.text().strip() and self.style.currentData() is None
                 and not self.mood.currentData() and not self.ref and not self.theme_picker.currentData()):
             seed = int(self.seed_box.text() or "-1")
-            self.idea.setText(random.Random(seed if seed >= 0 else None).choice(IDEAS))
+            self._voice_suggestion = random.Random(seed if seed >= 0 else None).choice(IDEAS)
+            self.idea.setText(self._voice_suggestion)
 
     def compare_takes(self):
         if self._busy_now or not self.auto_pick.isChecked():
@@ -2968,6 +3005,8 @@ class BeatMakerPanel(QScrollArea):
     def _generate(self, sketch=None, *, selection=None):
         if self._busy_now:
             return
+        # Capture the brief before the UI fills a blank with a random suggestion.
+        voice_brief = self._voice_brief() if sketch is None else None
         if sketch is None:
             self._fill_blank_idea()
         else:
@@ -3014,6 +3053,7 @@ class BeatMakerPanel(QScrollArea):
                 # Reopening a file and switching to another take also use _show.
                 if result[1].get("design"):
                     self.brain.remember_song(result[1])
+                self._voice_after_generation(voice_brief)
                 if not selection:
                     self.include_atmosphere.setChecked(False)
             self._show(result)

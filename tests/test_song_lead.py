@@ -172,6 +172,45 @@ def test_open_hook_keeps_a_cadence_after_the_artist_space():
     assert not any(16 <= t < 22 for t in lead)
 
 
+@pytest.mark.parametrize("seed, direction", [(21, -1), (12, 1)])
+def test_space_closes_a_leap_on_the_last_chord_without_an_extra_attack(seed, direction, tmp_path):
+    draft = _take(seed=seed)
+    p = producer._take(draft, "Space")
+    original = deepcopy(p)
+    assert original["design"].pop("phrase_dynamics") == 1
+    a, b = E.arrange(original)[0], E.arrange(p)[0]
+    assert a["drums"] == b["drums"] and a["bass"] == b["bass"]
+    assert [row[:2] for row in a["melody"]] == [row[:2] for row in b["melody"]]
+    changed, = [i for i, pair in enumerate(zip(a["melody"], b["melody"])) if pair[0] != pair[1]]
+    t, _, m, velocity = b["melody"][changed]
+    last = compare.passages(p)["Final hook ending"][0]+48
+    assert last <= t < last+16 and m % 12 == p["root"]
+    prior = b["melody"][changed-1][2]
+    assert 0 < direction*(m-prior) <= 5
+    assert abs(m-prior) < abs(a["melody"][changed][2]-prior)
+    assert velocity < a["melody"][changed][3]
+    for i, song in enumerate((original, p)):
+        path = tmp_path / f"landing-{i}.sibbeat.json"
+        E.save_plan_json(song, path)
+        assert E.arrange(E.load_plan_json(path)) == E.arrange(song)
+
+
+@pytest.mark.parametrize("keep", ["open_hook", "no_development", "edited_lead", "edited_chords", "fade"])
+def test_manual_hooks_and_written_parts_keep_their_ending(keep):
+    p = producer._take(_take(seed=12), "Space")
+    if keep == "open_hook":
+        p["design"]["open_hook"] = 1
+    elif keep == "no_development":
+        p["design"].pop("hook_dynamics")
+    elif keep == "fade":
+        p = E.expression.change(p, arc="fade")
+    else:
+        p["edited_parts"] = ["chords" if keep == "edited_chords" else "melody"]
+    expected = E.arrange(p)
+    p["design"].pop("phrase_dynamics")
+    assert E.arrange(p) == expected
+
+
 def test_guitar_articulation_is_performed_without_new_attacks():
     p = _take(idea="minimal atmospheric melodic trap beat", seed=122603037, bpm=132,
               style="melodic_trap", sounds={"melody": "live:clean"})

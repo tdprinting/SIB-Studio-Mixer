@@ -30,6 +30,26 @@ def _bar(score, i):
     return [(round(t-i*16, 5), d, key, vel) for t, d, key, vel in score["chords"] if int(t//16) == i]
 
 
+def test_middle_hook_can_leave_one_octave_to_the_lead_and_return_together():
+    p = _plan("sustain", "live:strings", arrangement_seed=9)
+    p["design"]["phrase_dynamics"] = 1
+
+    def last_bar(visit=1, final=False, pitch=71, held=8, settings=p):
+        state = Bar("Hook", visit, 7, 8, final, False, 1., 16, root_pc=8)
+        out = dict(chords=[(0, 9, m, 72) for m in (56, 59)], bass=[(0, 12, 32, 92)],
+                   counter=[(0, held, pitch, 79)], melody=[], drums=[])
+        song_bed.arrange(settings, out, [(state, {8, 11}, set(out))])
+        return out["chords"]
+
+    opening = last_bar(visit=0)
+    assert [m for _, _, m, _ in opening] == [56, 59]
+    assert last_bar() == opening[:1]
+    assert last_bar(visit=2, final=True) == opening
+    assert len(last_bar(pitch=73)) == len(last_bar(held=2)) == 2
+    assert last_bar(settings=dict(p, design={"song_pocket": 1})) == opening
+    assert last_bar(settings=dict(p, edited_parts=["melody"])) == opening
+
+
 @pytest.mark.parametrize("family", ["sustain", "broken", "arp", "pulse", "syncopated", "stabs"])
 def test_hook_repeats_a_quiet_cell_clear_of_lead_and_sub(family):
     plan = _plan(family)

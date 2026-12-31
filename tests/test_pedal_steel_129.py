@@ -109,6 +109,29 @@ def test_audible_swell_pitch_and_release_at_multiple_rates(monkeypatch):
     assert np.std(sounds.audition_sound("live:pedalsteel", 12000)) > .02
 
 
+def test_new_steel_attacks_retain_the_pick_and_use_the_same_pedal_in_midi():
+    p = plan(focused=True, density="balanced")
+    assert p["design"]["phrase_dynamics"] == 1
+    prior = deepcopy(p)
+    prior["design"].pop("phrase_dynamics")
+    notes = [(0, 3.93, 64, 85), (4., 3.86, 67, 81), (8., 6., 69, 78)]
+    current = performance.perform(p, "melody", notes)[0]
+    old = performance.perform(prior, "melody", notes)[0]
+    assert [r[:4] for r in current] == [r[:4] for r in old]
+    touch, slide = current[0][-1], current[1][-1]
+    assert 0 < touch.contact < 1 and not touch.soft
+    assert slide.mode == "gliss" and slide.contact == 0
+    assert all(not r[-1].contact for r in old)
+    age = np.arange(0, 40, 8)/1000.
+    pedal = pedal_steel._volume(age, touch.swell, touch.contact)
+    assert pedal[0] == 0 and pedal[1] > .20
+    assert pedal[2] > pedal_steel._swell(age[2], touch.swell)
+    msgs = []
+    pedal_steel.midi_swell(msgs, 1, 0, 800, touch, 1000)
+    assert [msg[2][-1] for msg in msgs[:5]] == list(np.rint(pedal*127))
+    assert msgs[-1][2][-1] == 127
+
+
 def test_chords_ring_independently_and_saved_take_recalls_the_same_performance(tmp_path):
     sr = 12000
     chord = [(0., m, 83, .75, None) for m in (62, 66, 69)]

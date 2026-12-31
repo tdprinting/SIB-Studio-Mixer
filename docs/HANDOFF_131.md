@@ -1,4 +1,4 @@
-# SIB Studio Mixer 1.31.0
+# SIB Studio Mixer 1.31.1
 
 [Studio for iPhone](https://tdprinting.github.io/SIB-Studio-Mixer/) · [Windows builds](https://github.com/tdprinting/SIB-Studio-Mixer/actions/workflows/build-windows.yml) · [Previous handoff](HANDOFF_130.md)
 
@@ -47,6 +47,26 @@ The musical references behind this work include [Berklee on connecting chords](h
 and [Witek and colleagues on syncopation and groove](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0094446).
 The timing and mix choices here were evaluated on SIB performances. The references
 informed the arrangements.
+
+## Changes in 1.31.1
+
+- Synthetic singing stays off for each new idea. An explicit choice survives a retry of the same fixed seed or captured rhythm
+  on the phone. A new blank idea starts fresh even if the genre is unchanged.
+- A long final leap in a Space take can settle on a nearby tonic already in the chord.
+  A held reply can take the place of a doubled string on the middle return. Both changes
+  keep the lead rhythm intact. On the melodic trap kit, the closed hat sits about 1.5 dB lower.
+- Steel-style guitar uses the electric guitar recordings. Some picked notes now come through
+  the volume swell. A connected slide keeps one attack. The MIDI expression curve follows
+  the same motion. [Steel Guitar Academy](https://steelguitaracademy.com/instruction/techniques/)
+  and [Splice's player interviews](https://splice.com/blog/keeping-pedal-steel-guitar-alive/)
+  describe the use of the volume pedal for sustain and phrasing.
+- New arrangements store `phrase_dynamics` in their design. Existing plans retain their
+  original timing, attacks and balance. A missing expansion kit can use a related recording
+  while preserving the requested kit in the editable file. Restore the bank and reopen it.
+- Auto balance on Windows reserves processing time for live send effects, monitored microphones
+  and effects printed during recording. The selected track has priority. Preparing more tracks
+  ahead of playback can take longer the first time. The de-esser discards old frequency
+  measurements after an edit. Pre-delayed reverb reads its recent audio without copying it.
 
 ## What changed
 

@@ -113,6 +113,38 @@ def test_room_kit_requests_exclusions_edits_and_playback_survive_recall(key, lab
         np.testing.assert_array_equal(x[sr*2:cut], full[voice][cut+sr*2:2*cut])
 
 
+@pytest.mark.parametrize("kit, alternate, style", [
+    ("brushroom", "country", "country"), ("crossstick", "boombap", "boombap"),
+    ("dustcut", "boombap", "drill"), ("nightwire", "trap", "melodic_trap"),
+    ("flashpop", "pop", "pop"),
+])
+def test_missing_microphone_swaps_only_playback_and_recovers_after_install(kit, alternate, style, monkeypatch):
+    from sib_studio.core.beatgen import workstation
+
+    sid = "kit:" + kit
+    p = E.make_plan(style=style, seed=49, sounds={"drums": sid})
+    saved = deepcopy(p)
+    assert p["sounds"]["drums"] == sid and sounds.available(sid)
+    zones = dict(session._zones())
+    zones.pop(session.KITS[kit].hat)
+    with monkeypatch.context() as mp:
+        mp.setattr(session, "_zones", lambda: zones)
+        assert not sounds.available(sid)
+        assert kit not in session.kit_choices(style, "brushes" if style == "country" else "late")
+        heard = workstation.playback_plan(p, desktop=True)
+        assert heard["sounds"]["drums"] == "kit:" + alternate
+        assert heard["_fallbacks"]["drums"] == (sid, "kit:" + alternate)
+        restored = workstation.exchange_plan(heard)
+        assert restored["sounds"] == saved["sounds"] and "_fallbacks" not in restored
+        events = [(0, "kick", 95), (2, "hat", 76), (4, "snare", 92)]
+        actual, expected = [sounds.render_drums(k, events, .12, 1., 12000) for k in (kit, alternate)]
+        assert actual.keys() == expected.keys()
+        for voice in expected:
+            np.testing.assert_array_equal(actual[voice], expected[voice])
+    assert p == saved
+    assert workstation.playback_plan(restored, desktop=True)["sounds"]["drums"] == sid
+
+
 def test_automatic_kit_has_to_be_installed_and_user_locks_take_priority(monkeypatch):
     for style, feel, id_ in (("rnb", "swing", "crossstick"), ("country", "brushes", "brushroom"),
                              ("trap", "late", "crossstick"), ("boombap", "swing", "crossstick")):

@@ -320,7 +320,7 @@ class FeatureMixin:
         return a, b, round(p.samples_per_beat() * p.time_sig)
 
     # ------------------------------------------------------------------ engine track list and sends
-    def _balance_playback(self, focus=None):
+    def _balance_playback(self, focus=None, *, record=False):
         """Choose foreground inserts on the UI thread before preparing other lanes."""
         from ..core.realtime import live_budget, split_chain
         p = self.state.project
@@ -328,9 +328,21 @@ class FeatureMixin:
             self._prepared_fx = frozenset()
             return
         tracks = [t for t in p.mix_tracks() if t.clips and not t.fx_bypass and p.prefers_live(t)]
-        self._prepared_fx = live_budget(((t.id,t.fx[split_chain(t.fx):]) for t in tracks),
+        # Compute the same input selection as the engine without resolving
+        # devices. A printed monitor still runs when headphone monitoring is off.
+        shared = [p.sends[name]["fx"] for name in self._live_send_names()]
+        people = (q for q in getattr(self.engine, "people", ()) if q.get("enabled", True))
+        selected = getattr(self.engine, "record_people", None)
+        toggle = getattr(self, "a_monitor", None)
+        monitor = toggle.isChecked() if toggle is not None else getattr(self.engine, "monitor", False)
+        for i, person in enumerate(people):
+            printing = record and person.get("print_fx") and (
+                i == 0 if selected is None else person["id"] in selected)
+            if printing or person.get("monitor") or (i == 0 and monitor):
+                shared.append(person.get("rack") or [])
+        self._prepared_fx = live_budget(((t.id, t.fx[split_chain(t.fx):]) for t in tracks),
                                         focus or self.state.current_track,
-                                        {t.id for t in tracks if t.armed},p.sr)
+                                        {t.id for t in tracks if t.armed}, p.sr, shared=shared)
 
     def _live_send_names(self):
         if not self._live_mode():

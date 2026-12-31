@@ -15,6 +15,23 @@ def old(plan):
     return dict(plan, design={k: v for k, v in plan["design"].items() if k != "stick_motion"})
 
 
+def test_closed_hat_trim_is_specific_to_the_melodic_kit_and_new_automatic_parts():
+    p = E.make_plan(style="melodic_trap", seed=572881454, length="auto_song", density="balanced",
+                    focused=True, beat_vocals=False, sounds={"drums": "kit:melodic_trap"})
+    assert p["design"]["phrase_dynamics"] == 1
+    x = np.random.default_rng(8).normal(0., .012, (12000, 2)).astype(np.float32)
+    def compare(q, voice):
+        prior = dict(q, design={k: v for k, v in q["design"].items() if k != "phrase_dynamics"})
+        return [mixing.drums_bus({voice: x.copy()}, 24000, doc, []) for doc in (q, prior)]
+    a, b = compare(p, "hat")
+    assert .76 < np.linalg.norm(a)/np.linalg.norm(b) < .94
+    for other in ("openhat", "clap", "kick"):
+        np.testing.assert_array_equal(*compare(p, other))
+    np.testing.assert_array_equal(*compare(dict(p, edited_parts=["drums"]), "hat"))
+    other = dict(p, sounds=dict(p["sounds"], drums="kit:trap"))
+    np.testing.assert_array_equal(*compare(other, "hat"))
+
+
 def test_double_time_phrases_keep_their_clock_and_hand_edits():
     p = track()
     before, after = [E.arrange(q)[0] for q in (old(p), p)]
