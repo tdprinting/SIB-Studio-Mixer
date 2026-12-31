@@ -24,6 +24,7 @@ KIT_BANK = BANK.with_name("studio-kits.zip")
 ROOM_BANK = BANK.with_name("room-kits.zip")
 BOW_BANK = BANK.with_name("country-bows.zip")
 STRING_BANK = BANK.with_name("country-strings.zip")
+UPRIGHT_BANK = BANK.with_name("country-upright.zip")
 
 # Display name, GM program for MIDI export, release in seconds, synth fallback.
 INSTRUMENTS = {
@@ -340,6 +341,7 @@ def _zones():
         zones.update(_load_zones(ROOM_BANK))
         zones.update(_load_zones(BOW_BANK))
         zones.update(_load_zones(STRING_BANK))
+        zones.update(_load_zones(UPRIGHT_BANK))
     return zones
 
 
@@ -458,6 +460,8 @@ def _sample_bytes(file):
         path = BOW_BANK
     elif file.startswith("frets/"):
         path = STRING_BANK
+    elif file.startswith("plucks/"):
+        path = UPRIGHT_BANK
     scope = _open_banks.get()
     if scope is None:
         # A one-shot audition has no owning render.
@@ -479,6 +483,22 @@ def _wave(file, semitones, sr):
         data = signal.resample_poly(data, ratio.numerator, ratio.denominator, axis=0).astype(np.float32)
     data.setflags(write=False)
     return data
+
+
+def _upright_ready(index):
+    # Never change bass halfway through a part on an incomplete installation.
+    keys = index.get("upright_pluck", {})
+    return all(keys.get(key, {}).get(layer) for key in range(21, 61, 3) for layer in range(3))
+
+
+def _upright_take(note, velocity, counts, index):
+    keys = index["upright_pluck"]
+    key = min(keys, key=lambda k: (abs(k - note), k))
+    level = 0 if velocity < 70 else 1 if velocity < 91 else 2
+    files = keys[key][level]
+    n = counts.get((key, level), 0)
+    counts[key, level] = n + 1
+    return key, files[n % len(files)]
 
 
 def _stroke(group, root, hard, counts, index=None):
@@ -756,7 +776,8 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
     line = align == 3 and expressive and name == "strings"
     backing = (name == "strings" and expressive
                and align in (recorded_tone.SECTION_BOW, recorded_tone.SECTION_BOW_PLAIN))
-    aligned = align and align != recorded_tone.SECTION_BOW_PLAIN
+    upright = name == "upright" and align == recorded_tone.COUNTRY_UPRIGHT and _upright_ready(index)
+    aligned = align and align not in (recorded_tone.SECTION_BOW_PLAIN, recorded_tone.COUNTRY_UPRIGHT)
     resonant = natural and name in ("grand", "piano", "stage73", "fmkeys", "harp", "dantranh", "vibes", "kalimba", "c5grand")
     if resonant:
         release += round(sr*(.24 if name in ("harp", "vibes", "dantranh") else .11))
@@ -788,6 +809,8 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             group, joined = recorded_tone.bow_stroke(events, i, group, index)
         if name in studio_players.INSTRUMENTS:
             root, file = studio_players.take(name, note, velocity, counts, index)
+        elif upright:
+            root, file = _upright_take(note, velocity, counts, index)
         else:
             root = min(index[group], key=lambda k: (abs(k - note), k))
         if expressive and name in ("grand", "piano") and not steady_keys:
@@ -800,7 +823,7 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
                 if neighbor:
                     root = min(neighbor, key=lambda k: (abs(k - note), k))
             counts[strike] = counts.get(strike, 0) + 1
-        if name not in studio_players.INSTRUMENTS:
+        if name not in studio_players.INSTRUMENTS and not upright:
             threshold = {"fmkeys": 108, "solo": 99, "clavi": 99, "stage73": 96, "twang": 88, "bridgegtr": 88}.get(name, 86)
             hard = not felt and (steady_keys or velocity >= threshold) and not (held and group == "cello")
             file = _stroke(group, root, hard, counts, index)

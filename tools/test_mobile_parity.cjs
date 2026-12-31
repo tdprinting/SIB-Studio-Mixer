@@ -87,6 +87,10 @@ const wk=process.argv.includes('--webkit')
     cases.push(['Country · '+catalog.countryFeels[feel],{style:'country',country_feel:feel,
      idea:'Full country instrumental',seed:8510+i,length:'auto_song',flow:'auto',environment:'off',beat_vocals:false}])
    }
+   cases.push(['Country · June Hill',{style:'country',country_feel:'porch',seed:465298576,bpm:88,
+    mood:'happy',root:2,scale:'major',length:'auto_song',flow:'auto',environment:'off',beat_vocals:false}])
+   cases.push(['Auto Producer · Brush ballad',{style:'country',country_feel:'brushes',seed:1323,
+    length:'auto_song',flow:'auto',environment:'off',beat_vocals:false},'Hook'])
    for(const feel of ['brushes','highway','trap']){
     cases.push(['Acoustic country · '+catalog.countryFeels[feel],{style:'country',country_feel:feel,
      idea:'Country instrumental',palette:'acoustic',seed:62980473,length:'auto_song',flow:'auto',
@@ -143,6 +147,10 @@ const wk=process.argv.includes('--webkit')
     const {plan,substitutions}=first.takes[0]
     if(Object.keys(substitutions).length)throw Error(JSON.stringify(substitutions))
     if(options.country_feel&&plan.playing?.country!==options.country_feel)throw Error('Wrong country band')
+    if(options.country_feel==='porch'&&options.seed===465298576){
+     if(plan.title!=='June Hill'||plan.sounds.bass!=='live:upright'||plan.sounds.melody!=='live:banjo'||
+        plan.design.country_plucks!==1||plan.design.country_release!==1)throw Error('Wrong porch performance')
+    }
     const midi=await workerRequest({action:'midi',plan})
     return {options,plan,part:first.part,midi:b64(midi.bytes),wav:b64(first.bytes)}
    },{options,rankedPart})

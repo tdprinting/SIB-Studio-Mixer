@@ -2922,7 +2922,15 @@ def performance_changes(old, new):
     if country_player.doubles(old) != country_player.doubles(new) or (
             country_player.doubles(new) and sections(old) != sections(new)):
         dirty.add("chords")
-    for part in ("melody", "counter", "chords"):
+    if ((old.get("design") or {}).get("country_plucks") != (new.get("design") or {}).get("country_plucks")
+            and new["sounds"].get("melody") == "live:banjo"):
+        dirty.add("melody")
+    if (old.get("design") or {}).get("country_release") != (new.get("design") or {}).get("country_release"):
+        if new["sounds"].get("chords") == "live:guitar":
+            dirty.add("chords")
+        if (new.get("playing") or {}).get("country") == "brushes":
+            dirty.update(part for part in ("melody", "counter") if new["sounds"].get(part) == "live:solo")
+    for part in ("melody", "counter", "chords", "bass"):
         if recorded_tone.alignment(old, part) != recorded_tone.alignment(new, part):
             dirty.add(part)
         if new["sounds"].get(part) in ("live:solo", "live:harmonica") and (

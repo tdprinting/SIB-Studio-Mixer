@@ -80,6 +80,14 @@ const wk=process.argv.includes('--webkit'),all=process.argv.includes('--all')
    const options={sounds,style:'rnb',idea:'R&B instrumental',length:'loop',emotion:'nostalgia',arc:'build',bpm:96,seed:43}
    const {takes:[a],bytes}=await playReq({action:'compose',options})
    const {takes:[b]}=await playReq({action:'inspect',plan:a.plan,edit:{settings:{emotion:'hope',arc:'recover'}}})
+   // The new upright is chosen by saved song design. Auditioning live:upright
+   // alone deliberately uses the original patch for older arrangements.
+   const take=await playReq({action:'compose',options:{style:'country',country_feel:'train',
+    length:'loop',seed:35562,sounds:{bass:'live:upright'},beat_vocals:false},part:'full'})
+   const plan=take.takes[0].plan
+   if(plan.design?.country_plucks!==1||plan.sounds.bass!=='live:upright')throw Error('Missing Country upright')
+   window.wavHash=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data))).join(',')
+   window.train={plan,digest:await wavHash(take.bytes)}
    endPlayer()
    return {picks:a.plan.sounds,expected:sounds,substitutions:a.substitutions,signal:checkAudio(bytes),
     first:a.plan.design.expression,second:b.plan.design.expression,changed:JSON.stringify(a.notes)!==JSON.stringify(b.notes)}
@@ -89,6 +97,7 @@ const wk=process.argv.includes('--webkit'),all=process.argv.includes('--all')
   assert.equal(compare.first.emotion,'nostalgia')
   assert.equal(compare.second.arc,'recover')
   assert.equal(compare.changed,true)
+  assert.ok([...packs].some(p=>p.endsWith('/packs/country-upright_pluck.zip')), 'Missing upright pack')
   await page.evaluate(async()=>{
    if(!navigator.serviceWorker.controller)throw Error('Page has no active service worker')
    for(const file of ['worker.js','engine.zip']){
@@ -102,11 +111,13 @@ const wk=process.argv.includes('--webkit'),all=process.argv.includes('--all')
     const {bytes}=await playReq({action:'audition',sound,root:2})
     if(String(checkAudio(bytes))!==String(measures[sound]))throw Error('Offline mismatch: '+sound)
    }
+   const {bytes}=await playReq({action:'render',plan:train.plan,part:'full'})
+   if(await wavHash(bytes)!==train.digest)throw Error('Saved Country bass changed offline')
    endPlayer()
    return true
   })
   assert.ok(res)
   assert.deepEqual(errors,[])
-  console.log('All sampled banks, MIDI choices, reinterpretation and fresh offline worker passed.')
+  console.log('All sampled banks, MIDI choices, reinterpretation and offline worker including saved upright passed.')
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

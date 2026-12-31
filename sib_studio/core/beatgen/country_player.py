@@ -125,7 +125,13 @@ def inflect(plan, part, notes, strength):
             # just a little movement when the bow changes direction.
             depth *= .24
             bend *= .58
-            if seconds < detached and (not linked or seconds < .25):
+            if (feel == "brushes" and plan["design"].get("country_release") == 1
+                    and .225 <= seconds < detached and not linked
+                    and (i+1 == len(notes) or (notes[i+1][0]-t)*step >= .54)):
+                # A detached bow in a slow ballad has time to speak. Keep
+                # its written length and leave the next quick pickup short.
+                v = max(1, v-4)
+            elif seconds < detached and (not linked or seconds < .25):
                 mode = "spiccato"
                 bend = speed = depth = 0.
                 pressure = ()
@@ -320,6 +326,9 @@ def _brush_strings(strings, chord, grip, available, count):
     return chosen
 
 
+_PORCH_DOWNSTROKE_END = 8.35
+
+
 def backbeat(plan, bar, strings, grip, low, front, swing):
     """Share beats one and three with the bass. Give a fill the end of the phrase."""
     from . import drums
@@ -421,7 +430,7 @@ def backbeat(plan, bar, strings, grip, low, front, swing):
         # One soft return stroke in the second bar when there is room.
         # The train snare is already playing those subdivisions.
         tuck = phase == 1 and full and band != "train" and len(front) < 3
-        hold = 8.35 if band == "porch" else 7.5
+        hold = _PORCH_DOWNSTROKE_END if band == "porch" else 7.5
         brush(4, 5.8 if tuck else hold, -4 if full else -7)
         if tuck:
             brush(6, 8.7, -18, up=True, light=True)
@@ -476,6 +485,23 @@ def backbeat(plan, bar, strings, grip, low, front, swing):
     if not set(bar.guides).issubset({m % 12 for shape, *_ in strokes for m in shape}):
         return []
     return strokes
+
+
+def treble_release(plan, bar, stroke, front):
+    """Keep the last string ringing over beat three of a relaxed porch strum."""
+    shape, beat, end, _, up = stroke
+    if (plan["design"].get("country_release") != 1 or (plan.get("playing") or {}).get("country") != "porch"
+            or up or beat != 4 or end != _PORCH_DOWNSTROKE_END or len(shape) < 2 or bar.cut < 16
+            or not guitar.country_acoustic(plan)):
+        return None
+    # Only the normal downstroke can ring. Shortened strums make space
+    # for the returning pick. Stop early when a lead shares the register.
+    top = shape[-1]
+    stop = (11.4, 10.1, 10.8, 9.7)[bar.i % 4]
+    for a, b, key in front:
+        if b > end and a < stop and abs(top-key) in (0, 1, 11, 12, 13):
+            stop = min(stop, a-.5)
+    return stop if stop > end else None
 
 
 def crosspick(bar, strokes, low, front, swing):

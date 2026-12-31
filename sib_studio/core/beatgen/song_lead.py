@@ -715,6 +715,10 @@ def configure(plan, *, auto_emotion=True, manual_comp=False):
     if country.enabled(plan) and active(plan) and not plan.get("custom_sections"):
         cfg["country_performance"] = 1
         cfg["country_strings"] = 1
+        if country.enabled(plan) != "trap":
+            cfg["country_plucks"] = 1
+        if country.enabled(plan) in ("brushes", "porch", "train"):
+            cfg["country_release"] = 1
         if country.enabled(plan) in ("highway", "radio", "porch", "shuffle"):
             cfg["country_groove"] = 1
         from . import hook_comp

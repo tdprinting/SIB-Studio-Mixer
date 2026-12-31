@@ -970,6 +970,9 @@ def ride(audio, sr, plan, part, sections, sps, *, score=None):
                 trim -= .55
             else:
                 trim -= float(np.clip(.6*(reference+trim+25.), .7, 1.95))
+                if country and source == "live:upright" and plan["design"].get("country_plucks") == 1:
+                    # The pluck has a stronger low-mid body than the older bass.
+                    trim -= 1.1
         elif part == "chords" and source in ("live:strings", "live:horn", "live:brass", "live:drawbar"):
             # A dark registration can already be several dB behind the
             # melody after filtering. Only pull down a prominent bed.
@@ -981,6 +984,11 @@ def ride(audio, sr, plan, part, sections, sps, *, score=None):
                 trim -= .85
             elif source == "live:felt":
                 trim += .95
+            elif (country_lead and source == "live:banjo" and plan["design"].get("country_plucks") == 1
+                  and not plan.get("vocal_hook")):
+                # Let a short roll speak through the acoustic guitar. Retain
+                # the section and peak limits and leave supporting banjo alone.
+                trim += 1.75
             elif country_lead and source == "live:harmonica":
                 # The harmonica can sustain a loud upper partial throughout
                 # a quiet bar. Leave a soft draw alone.

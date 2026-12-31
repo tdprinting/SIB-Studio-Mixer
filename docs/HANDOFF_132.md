@@ -1,4 +1,4 @@
-# SIB Studio Mixer 1.32.3 · Country
+# SIB Studio Mixer 1.32.4 · Country
 
 ## Make a beat
 
@@ -31,6 +31,31 @@ for the exact sound of a print. To move the score between devices, share the
 - The feel control is for a new arrangement. Imported sources, Songbook timing, manual
   parts and the **Original** arrangement keep their own controls. **Full** remains
   available for requests with more layers and fills.
+
+## Acoustic set in 1.32.4
+
+Start with **Country**, an empty idea and the default **Balanced** setting.
+Set the seed in the producer controls. With three takes, listen to the first one.
+
+| Song | Feel | Take selection | Session settings |
+| --- | --- | --- | --- |
+| June Hill | Back porch | One take | Happy, 88 BPM, D major, seed 465298576 |
+| Cedar Bridge | Train beat | Three takes | Automatic tempo and key, seed 1323 |
+| Maple Falls | Brush ballad | Three takes | Automatic tempo and key, seed 1323 |
+| Maple Motel | Honky-tonk shuffle | Three takes | Automatic tempo and key, seed 1323 |
+
+New automatic performances save their bass selection with the song. **Plucked
+double bass** alternates two or three recordings per pitch and strength, with
+separate soft, medium and strong plucks. A passage preview counts earlier plucks
+so that it opens on the same take. Grid edits keep the instrument. The automatic
+mix leaves room for the kick and brings up a featured banjo. Country rap keeps
+its own bass and drum treatment.
+
+On Back porch, the last string of a downstroke can ring over the bass change on
+beat three. A quick return stroke or a nearby lead shortens the ring. The archtop
+guitar can use a brighter pick on its middle strings. An isolated Brush ballad
+fiddle note can keep its written length instead of bouncing off the string. Short
+shuffle pickups keep the bouncing bow.
 
 ## Live sticks and guitar phrasing in 1.32.3
 
@@ -133,6 +158,14 @@ and regularly leaves a complete bar to the rhythm section.
 
 ## Instrument sources
 
+The new upright uses individual recordings from [Karoryfer Meatbass](https://shop.karoryfer.com/pages/free-meatbass).
+Drogomir Smolken played the 1958 Otto Rubner bass, recorded by Ludwik Zamenhof.
+The [CC0 source](https://github.com/sfzinstruments/karoryfer.meatbass/tree/ac9e859564bda286ab5ec672d00ff1aa2fef2895)
+and [manifest](../tools/country-upright-sources.json) pin the recordings and
+pitch corrections. Rebuild with `python tools/build_country_upright.py`.
+The desktop archive and mobile instrument pack both include the source mapping,
+license and credits. The phone downloads the samples when a song uses the new bass.
+
 The short bow bank uses 44 isolated notes from [VSCO 2 Community Edition](https://versilian-studios.com/vsco-community/),
 covering 11 pitches, two strengths and two takes. The source manifest is
 [`tools/country-bow-sources.json`](../tools/country-bow-sources.json).
@@ -165,12 +198,15 @@ They do not score artistic quality.
 | Melody and reply notes per verse bar | 1.84 | 1.15 |
 | Melody and reply notes per hook bar | 1.93 | 1.91 |
 
-The local **Country Sessions 1.32** listening set has 15 full instrumentals.
+The local **Country Sessions 1.32** listening set has 19 full instrumentals.
+**Acoustic set** covers tracks 16–19. All four have a level-matched earlier
+performance. Switch during the verse to hear the bass or try the opening of
+**Maple Falls** for the difference in bow length.
 Select **Live sticks** for tracks 12–15. Switch between Roadhouse and Live sticks
 on **June Turnpike**, hear the fiddle leave room for a fill on **June Tavern**,
 or follow the quieter shuffle on **Cedar Hall**. **Guitar takes** compares three
 1.32.2 guitar performances at 104 BPM. Five other pairs compare arrangement changes.
-The 11 pairs are matched to −16 LUFS for switching. Downloads use the full-level
+The 15 pairs are matched to −16 LUFS for switching. Downloads use the full-level
 revised mix. The listening files are separate from the app and repository.
 
 For a development checkout, pull Git LFS, install the project dependencies and pytest,

@@ -470,8 +470,8 @@ def arrange(plan, output, chart, *, gestures=None):
             strokes = country_trap.fingerstyle(plan, bar, grip, strings, bottom[i], front[i], swing)
         if strokes:
             stop = max(stop, max(row[2] for row in strokes))
-            for shape, onset, end, change, up in strokes:
-                play(shape, onset, end, change, up)
+            for stroke in strokes:
+                play(*stroke, ring=country_player.treble_release(plan, bar, stroke, front[i]))
             continue
         # A swelling steel line leaves the attack free for a real picking
         # pattern. The two-guitar rule can otherwise silence both fingers.

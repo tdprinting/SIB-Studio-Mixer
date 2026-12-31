@@ -280,6 +280,8 @@ def perform(plan,part,score,feel,strength):
     from . import song_lead
     focused = (expressive and song_lead.active(plan) and part not in plan.get("edited_parts", ())
                and cfg.get("mode") != "written")
+    archtop = (chords and focused and plan["sounds"][part] == "live:guitar"
+               and plan["design"].get("country_release") == 1 and country_acoustic(plan))
     # One hand for this take. Space lets the string ring; Bounce releases
     # sooner and plays nearer the bridge. Neither moves the written attack.
     hand = random.Random(cfg["seed"] ^ 0x5354).uniform(.8, 1.18)
@@ -312,6 +314,14 @@ def perform(plan,part,score,feel,strength):
         noise=""
         soft=velocity<76 or (chords and cfg["mode"]=="pick" and down%4!=0)
         if chords:
+            if archtop and not solo:
+                # The normal threshold selects the same soft sample for
+                # nearly every string. Let the pick catch the middle pair
+                # on stronger strokes. Keep the bass and top strings round.
+                if plan["playing"]["country"] == "brushes":
+                    soft = velocity < 70 or (cfg["mode"]=="pick" and down%4!=0)
+                elif plan["playing"]["country"] in ("porch", "train"):
+                    soft = velocity < (62 if string in (3, 4) else 67 if string == 5 else 76)
             if sec<.19 and (down%4 or plan.get("rap")):
                 mode="mute"
             # A skipped upstroke must not advance the next bar's random

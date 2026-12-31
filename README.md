@@ -66,7 +66,14 @@ Type *acoustic only* to have the generator choose acoustic players. Explicit ins
 choices still take priority. **Synthetic singing** and ambience start off.
 The band has separate mix and room controls.
 
-For the new **Live sticks** drums in 1.32.3, choose **Country · Live sticks**
+In **1.32.4**, try **Back porch** with a blank idea, **Happy**, **88 BPM**, **D major**
+and seed **465298576**. Use a single take to get **June Hill**. Listen for the top
+guitar string ringing across the bass change and the banjo over the chorus.
+New Country performances with **Plucked double bass** draw from 105 recorded plucks.
+**Brush ballad** gives slower fiddle pickups a softer bow. Saved beats keep the sounds
+and releases they were written with.
+
+For the **Live sticks** drums, choose **Country · Live sticks**
 as the drum kit or include *live sticks drums* in your idea. Try **Honky-tonk
 shuffle** at **104 BPM** with seed **10432** for a piano-led take and a quieter
 harmonica take. The quieter guitar answers the upright bass on beat two.
