@@ -79,6 +79,75 @@ def tempos(text, *, radio=False):
         return TEMPOS["porch"]
 
 
+TAKE_LABELS = {"brushes": "Ballad", "porch": "Porch", "shuffle": "Shuffle", "train": "Train",
+               "radio": "Pop", "highway": "Rock", "trap": "Rap"}
+
+
+def title(plan, rng):
+    """Name a new instrumental for a place, using the same seed as its take."""
+    landscape = ("Cedar", "Cottonwood", "June", "Aspen", "Copper", "Clover", "Laurel",
+                 "Magnolia", "Dogwood", "Willow", "Maple", "Orchard", "Tupelo", "Hickory")
+    if plan["mood"] in ("sad", "dark", "emotional", "mysterious"):
+        landscape = ("Lost", "Silent", "Shady", "Lonesome", "Crooked", "Silver", "Hidden",
+                     "Shadow", "Rainy", "Autumn", "Willow")
+    places = {
+        "brushes": ("Hollow", "Creek", "Lake", "Valley", "Falls", "Bend"),
+        "porch": ("Springs", "Grove", "Lane", "Farm", "Hill", "Acres"),
+        "train": ("Station", "Junction", "Crossing", "Bridge", "Pass", "Depot"),
+        "shuffle": ("Hall", "Square", "Saloon", "Tavern", "Motel", "Alley"),
+        "radio": ("Heights", "Avenue", "Bay", "Shore", "Point", "Park"),
+        "highway": ("County", "Road", "Ridge", "Turnpike", "Canyon", "Bluff"),
+        "trap": ("Basin", "Yard", "County", "Trace", "Run", "Mile"),
+    }
+    return f"{rng.choice(landscape)} {rng.choice(places[enabled(plan)])}"
+
+
+def take_labels(plans):
+    """The short band name fits below the take button in the narrowest panel."""
+    bands = [enabled(p) for p in plans]
+    if not all(band in TAKE_LABELS for band in bands) or len(set(bands)) < 2:
+        return {}
+    return {i: TAKE_LABELS[band] for i, band in enumerate(bands)}
+
+
+def automatic(text, seed, bpm, mood, swing):
+    """Choose the band's pulse before writing the chart for a plain Country idea."""
+    from . import prompt
+
+    words = (text or "").lower().replace("-", " ")
+    # A specific style, a named player or a written part has its own
+    # casting rules. A plain country request never opts into an 808.
+    if (tempos(words) or re.search(
+            r"\b(?:railroad|train|bluegrass|two step|swing|shuffle|country rock|brush|"
+            r"honky tonk|trad(?:itional)? country|classic country|rap|hip ?hop|trap|808s?)\b", words)):
+        return None
+    pool = [key for key in TEMPOS if key != "trap"]
+    if prompt.straight(words) or swing is not None and swing < .16:
+        pool.remove("shuffle")
+    # A fixed tempo (including the first of three producer takes) is
+    # authoritative. Choose from all bands at that tempo. At the extremes
+    # use the nearest range without changing the writer's BPM.
+    if bpm is not None:
+        speed = float(bpm)
+        distances = {k: max(0., TEMPOS[k][0]-speed, speed-TEMPOS[k][1]) for k in pool}
+        nearest = min(distances.values())
+        pool = [k for k in pool if distances[k] == nearest]
+    if re.search(r"\b(?:slow|soft|quiet|laid back|gentle)\b", words):
+        mood = "chill"
+    elif re.search(r"\b(?:upbeat|up tempo|uptempo|driving|lively|fast)\b", words):
+        mood = "hype"
+    if mood in ("sad", "emotional", "romantic", "chill", "dark", "mysterious"):
+        choices = ("brushes", "brushes", "brushes", "porch", "porch", "radio")
+    elif mood in ("aggressive", "hype", "epic"):
+        choices = ("highway", "highway", "train", "radio", "shuffle")
+    elif mood == "happy":
+        choices = ("radio", "porch", "shuffle", "train", "highway")
+    else:
+        choices = pool
+    suited = [k for k in choices if k in pool]
+    return random.Random(seed ^ 0xAE712).choice(suited or pool)
+
+
 def band(text, seed, roles, pinned, *, radio=False, acoustic=False, feel=None):
     """Choose a complementary front player, rhythm guitar and answer for each feel."""
     if not roles and not pinned.get("melody") and not pinned.get("chords"):

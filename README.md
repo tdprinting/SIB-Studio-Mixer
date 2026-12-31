@@ -43,6 +43,13 @@ Select **Country**, then **Country feel**. Choose **From idea** to let the gener
 pick the band, or choose how you want the song to move. Leave the tempo and swing
 on Auto for the band's timing. A BPM or swing value you enter yourself takes priority.
 
+Choose **Country** with an empty idea to get a complete song. Start from default
+settings with **104 BPM** and seed **10432** to compare highway rock, a honky-tonk
+shuffle and country pop in D major. On Windows, set **Seed** in **Producer controls**
+and leave **Auto Producer** on. On iPhone, set **Seed** in **Fine-tune** and turn on
+**3 takes**. Leave **Country feel** on **From idea**. Choose **Render full song**
+on the phone after comparing the four-bar previews. Clear the seed for fresh songs.
+
 | Country feel | Auto BPM | Try it for |
 | --- | ---: | --- |
 | Brush ballad | 74–90 | Fingerpicked guitar, soft brush sweeps and sustained notes |

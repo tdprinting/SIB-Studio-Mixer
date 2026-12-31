@@ -47,6 +47,18 @@ def accompany(plan):
     return active(plan,"chords") and plan["guitar"]["comp"] and plan["guitar"]["mode"]!="written"
 
 
+def country_acoustic(plan):
+    """A new country take with a playable acoustic grip, including matched previews."""
+    design = plan.get("design") or {}
+    return (plan.get("style") == "country" and design.get("country_strings") == 1
+            and design.get("country_performance") == 1 and plan.get("humanize", .2) > 0
+            and not design.get("manual_comp") and plan.get("density") in ("open", "balanced")
+            and plan["sounds"].get("chords") in ("live:guitar", "live:steelgtr", "live:nylon")
+            and accompany(plan) and (plan.get("playing") or {}).get("country") is not None
+            and not any(plan.get(k) for k in ("reference", "sketch", "instrument_clip", "vocal_fit", "songbook"))
+            and (not plan.get("custom_sections") or plan.get("_audition", {}).get("generated_form")))
+
+
 def change(plan, key, value):
     if not plan.get("guitar"):
         raise ValueError("This take has no guitar settings")
@@ -231,6 +243,7 @@ class Touch:
     round_pickup: bool = False
     release: float = 0.
     contact: float = 0.
+    steel_layer: int = -1
 
 
 def perform(plan,part,score,feel,strength):
@@ -257,6 +270,7 @@ def perform(plan,part,score,feel,strength):
                    and not (plan.get("songbook") or plan.get("vocal_fit")))
     playing=getattr(score,"solos",set())
     fingers=getattr(score,"fingers",{})
+    steel = chords and plan["sounds"][part] == "live:steelgtr" and country_acoustic(plan)
     prev=None
     last_gesture=-32
     last_bend=-32
@@ -424,9 +438,14 @@ def perform(plan,part,score,feel,strength):
                 touch_level = min(1., max(0., (velocity-48)/46.))
                 contact = hand*(.095+.25*touch_level)*(.54 if soft else 1.)
                 contact *= .68 if space or chords else 1.15 if tight else 1.
+        # Chord velocities already leave room for a singer. Match the three
+        # recorded attacks to the guitarist's range without changing MIDI.
+        layer = -1
+        if steel and 0 <= string < 6:
+            layer = 0 if velocity < 59 else 1 if velocity < 73 else 2
         touch=Touch(string,mode,start,speed,depth,rng.uniform(4.55,5.95),noise,soft,balanced,expressive,
                     fretted=fretted and mode=="slide",round_pickup=fretted and bridge_lead,
-                    release=release, contact=contact)
+                    release=release, contact=contact, steel_layer=layer)
         take.append((s,duration,m,velocity,touch))
         prev=t,d,m
     take.sort(key=lambda n:n[0])
@@ -615,9 +634,14 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
     waves={}
     picks={}
     pickup_filters={}
-    def pick(group,m,hard,balance=False,*,skip=False):
-        root=min(index[group],key=lambda k:(abs(m-k),k))
-        file=stroke(group,root,hard,counts,index)
+    def pick(group,m,hard,balance=False,*,skip=False,layer=-1):
+        if layer >= 0:
+            # Fret one borrows fret two rather than transposing an open string.
+            root=min(index[group],key=lambda k:(abs(m-k),-k))
+            file=index[group][root][layer][0]
+        else:
+            root=min(index[group],key=lambda k:(abs(m-k),k))
+            file=stroke(group,root,hard,counts,index)
         if skip:
             return
         key=(file,m-root,balance)
@@ -632,7 +656,13 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
             continue
         hard=v>=88
         group=name
-        if name=="twang":
+        layer=-1
+        # The second acoustic part keeps its own instrument. If an older
+        # installation lacks the new bank, fall back to the original Martin.
+        if name=="steelgtr" and touch.steel_layer >= 0 and f"steel_string_{touch.string}" in index:
+            group=f"steel_string_{touch.string}"
+            layer=touch.steel_layer
+        elif name=="twang":
             if touch.mode=="legato" and i and events[i-1][1]<m:
                 group="twang_hammer"
             elif touch.mode=="mute":
@@ -649,11 +679,11 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
             group=name
         sound = "twang_release" if name=="twang" and touch.noise=="gtr_release" else touch.noise
         if i < first or i in skip:
-            pick(group, m, hard, skip=True)
+            pick(group, m, hard, skip=True, layer=layer)
             if sound and sound in index:
                 pick(sound, events[i-1][1] if touch.noise=="gtr_release" else 0, False, skip=True)
             continue
-        wave,gain,cents,root,file=pick(group,m,hard,touch.balanced)
+        wave,gain,cents,root,file=pick(group,m,hard,touch.balanced,layer=layer)
         mute=touch.mode=="mute"
         release=.035 if mute else .12 if touch.string<0 else .28
         if touch.expressive and touch.string<0 and not mute:

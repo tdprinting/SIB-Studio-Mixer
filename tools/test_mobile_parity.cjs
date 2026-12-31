@@ -81,6 +81,8 @@ const wk=process.argv.includes('--webkit')
   if(process.argv.includes('--ranked')||process.argv.includes('--country'))cases.length=0
   if(process.argv.includes('--country')||process.argv.includes('--all')){
    assert.equal(Object.keys(catalog.countryFeels).length,8)
+   assert.equal(Object.keys(catalog.countryTakeLabels).length,7)
+   cases.push(['Auto Producer genre only',{style:'country',seed:10432,bpm:104},'Hook ending'])
    for(const [i,feel] of Object.keys(catalog.countryFeels).filter(k=>k!=='auto').entries()){
     cases.push(['Country · '+catalog.countryFeels[feel],{style:'country',country_feel:feel,
      idea:'Full country instrumental',seed:8510+i,length:'auto_song',flow:'auto',environment:'off',beat_vocals:false}])
@@ -120,6 +122,11 @@ const wk=process.argv.includes('--webkit')
      for(const [i,{plan,substitutions}] of first.takes.entries()){
       if(Object.keys(substitutions).length)throw Error(JSON.stringify(substitutions))
       if(options.country_feel&&plan.playing?.country!==options.country_feel)throw Error('Wrong band on '+plan.take)
+      if(options.style==='country'&&options.seed===10432){
+       if(plan.length!=='auto_song'||plan.playing.country!==['highway','shuffle','radio'][i])
+        throw Error('Wrong automatic Country form or band on '+plan.take)
+       if(ranked.some(t=>t.plan.title===plan.title))throw Error('Duplicate take name')
+      }
       const midi=await workerRequest({action:'midi',plan})
       ranked.push({plan,midi:b64(midi.bytes),wav:b64(first.clips.stereo[i])})
      }

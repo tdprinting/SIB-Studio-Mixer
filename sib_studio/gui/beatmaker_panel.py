@@ -941,6 +941,7 @@ class BeatMakerPanel(QScrollArea):
             ("Bounce", "Accentuate the offbeat kicks and play shorter bass notes."),
         )):
             btn = QPushButton(name)
+            btn.setProperty("takeName", name)
             btn.setToolTip(tip)
             btn.setCheckable(True)
             btn.clicked.connect(lambda _, idx=i: self.select_take(idx))
@@ -3256,7 +3257,10 @@ class BeatMakerPanel(QScrollArea):
         self.feel_btn.setText("As written" if feel == "straight" else feel.capitalize())
         self.feel_btn.setToolTip("Performance feel for sampled instruments. Keeps your edited notes and drum groove.")
         self.take_row.setVisible(bool(self.takes) and not (self.stage and self.stage.isVisible()))
+        bands = E.country.take_labels(self.takes)
         for i, button in enumerate(self.take_buttons):
+            name = button.property("takeName")
+            button.setText(f"{name}\n{bands[i]}" if i in bands else name)
             button.setChecked(i == self.take_index)
             button.setEnabled(i != self.take_index)
         self._sync_structure(plan)

@@ -1,4 +1,4 @@
-# SIB Studio Mixer 1.32.1 · Country
+# SIB Studio Mixer 1.32.2 · Country
 
 ## Make a beat
 
@@ -31,6 +31,50 @@ for the exact sound of a print. To move the score between devices, share the
 - The feel control is for a new arrangement. Imported sources, Songbook timing, manual
   parts and the **Original** arrangement keep their own controls. **Full** remains
   available for requests with more layers and fills.
+
+## Starting with a blank idea in 1.32.2
+
+Choose **Country** with an empty idea to get a complete song. Start from default
+settings with **104 BPM** and seed **10432** to compare highway rock, a honky-tonk
+shuffle and country pop in D major. On Windows, set **Seed** in **Producer controls**
+and leave **Auto Producer** on. On iPhone, set **Seed** in **Fine-tune** and turn on
+**3 takes**. Leave **Country feel** on **From idea**. Choose **Render full song**
+on the phone after comparing the four-bar previews. Clear the seed for fresh songs.
+
+For a plain request the generator picks a rhythm section that suits the mood and
+tempo before it writes the chords. All six acoustic and electric Country feels are
+available. Country rap needs an explicit selection or a crossover idea. A fixed BPM
+outside the usual ranges uses the nearest feel and keeps your exact tempo. When two
+or more takes differ, the selection buttons identify each band. All three takes
+have distinct filenames. A loop request still makes a loop.
+
+Across the same 192 seeds, the previous generator picked four feels for an empty
+Country description and kept 123 within the displayed tempo ranges. This version
+used six feels and all 192 were within range. With a fixed tempo of 104 BPM, 48
+ideas split between country pop (18), highway rock (17) and shuffle (13). These
+figures check the tempo selection. They do not measure the quality of the music.
+
+## Guitar and lead parts in 1.32.2
+
+- The first string keeps the pulse. A downstroke crosses the grip at a different
+  speed from a return stroke. Both respond to where the chord falls in the phrase.
+  An occasional answer splits one strum into separately picked strings, leaving room
+  for the lead, bass pickup or drum fill. The written notes stay on the same strings.
+  See [rhythm accents](https://www.premierguitar.com/lessons/acoustic-lessons/guitar-strumming-patterns)
+  and [crosspicking](https://acousticguitar.com/crosspicking-101-a-private-bluegrass-lesson-with-molly-tuttle-video/).
+- A high fiddle, steel or electric guitar hook can move down an octave as a unit.
+  The original intervals, rhythm and expressive high notes are preserved. Explicit
+  register choices and edited lines take priority.
+- New automatic acoustic parts carry `design.country_strings`. The steel-string
+  player uses the sounding string and attack strength to choose a recording.
+  The fingerboard covers frets 0 through 15 within a semitone of the recorded note.
+  The compact bank contains 108 individual notes from
+  [Meta Steel Guitar 1.0.1](https://github.com/facebookincubator/Meta-open-sound/releases/tag/meta-steel-guitar-v1.0.1)
+  under [CC0](https://github.com/facebookincubator/Meta-open-sound#license).
+  Its license, source digest and note mapping are bundled inside
+  `sib_studio/data/country-strings.zip`. Run `tools/build_country_strings.py` with
+  the official WAV ZIP as the input to rebuild it. The phone loads all six strings
+  together on demand. Scores saved before this change keep their previous player.
 
 ## Acoustic kit fix in 1.32.1
 
@@ -96,10 +140,11 @@ They do not score artistic quality.
 | Melody and reply notes per verse bar | 1.84 | 1.15 |
 | Melody and reply notes per hook bar | 1.93 | 1.91 |
 
-The local **Country Sessions 1.32** listening set has eight complete instrumental
-arrangements. Five have earlier and revised renders matched to −16 LUFS for switching
-during playback. Downloads use the unattenuated revised mix. These listening files
-are separate from the app and repository.
+The local **Country Sessions 1.32** listening set has 11 full instrumentals.
+Five comparisons show the arrangement changes. Select **104 BPM** for three more
+comparisons of the guitar performances, all from session seed 10432. Each pair
+is matched to −16 LUFS for switching during playback. Downloads use the full-level
+revised mix. The listening files are separate from the app and repository.
 
 For a development checkout, pull Git LFS, install the project dependencies and pytest,
 and run these checks with Python 3.12. The recorded session bank must be present.

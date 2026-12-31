@@ -113,8 +113,41 @@ async function run(p){
  await tap('nav [data-tab="library"]')
  await tap('#saved .item button:first-child')
  assert.deepEqual(await audio(),first)
+
+ // Start with just Country and a clock. No preset or idea should be necessary.
+ await tap('nav [data-tab="make"]')
+ await tap('#blank')
+ await choose('#style','country')
+ assert.equal(await $('#length').inputValue(),'')
+ assert.equal(await $('#idea').inputValue(),'')
+ await $('#bpm').fill('104')
+ if(!await $('#seed').isVisible())await tap('#producer summary')
+ await $('#seed').fill('10432')
+ if(!await $('#takes').isChecked())await tap('#takes')
+ await tap('#generate')
+ const tabs=$('#takeTabs .bandTake')
+ await tabs.first().waitFor()
+ await p.waitForFunction(()=>document.querySelector('#status').hidden)
+ assert.deepEqual(await $('#takeTabs .bandTake span').allTextContents(),['Rock','Shuffle','Pop'])
+ const titles=new Set()
+ for(const [index,band] of ['Highway rock','Honky-tonk shuffle','Country pop'].entries()){
+  if(index)await tabs.nth(index).tap()
+  await $('#subtitle').filter({hasText:band}).waitFor()
+  assert.equal(await tabs.nth(index).getAttribute('aria-pressed'),'true')
+  assert.match(await $('#subtitle').innerText(),/104 BPM · D major/i)
+  assert.match(await $('#locations').innerText(),/Verse/i)
+  titles.add(await $('#title').innerText())
+  await $('#player').evaluate(a=>a.pause())
+ }
+ assert.equal(titles.size,3)
+ for(const width of [390,320]){
+  await p.setViewportSize({width,height:width===320?668:844})
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+  assert.ok(await tabs.evaluateAll(btns=>btns.every(b=>b.scrollWidth<=b.clientWidth+1&&b.scrollHeight<=b.clientHeight+1)))
+  if(process.env.SIB_COUNTRY_QA)await $('#takeTabs').screenshot({path:'build/qa131/take-'+name+width+'.png'})
+ }
  assert.deepEqual(errors,[])
- console.log(name,'PASS country feel, clock, small phone, no mic, saved and recalled identical train beat')
+ console.log(name,'PASS country feel, clock, small phone, no mic, identical train recall, 3 playable labeled Country songs')
 }
 
 ;(async()=>{

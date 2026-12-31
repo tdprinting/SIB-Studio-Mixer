@@ -23,6 +23,7 @@ PLAYERS = BANK.with_name("session-players.zip")
 KIT_BANK = BANK.with_name("studio-kits.zip")
 ROOM_BANK = BANK.with_name("room-kits.zip")
 BOW_BANK = BANK.with_name("country-bows.zip")
+STRING_BANK = BANK.with_name("country-strings.zip")
 
 # Display name, GM program for MIDI export, release in seconds, synth fallback.
 INSTRUMENTS = {
@@ -331,6 +332,7 @@ def _zones():
         zones.update(_load_zones(KIT_BANK))
         zones.update(_load_zones(ROOM_BANK))
         zones.update(_load_zones(BOW_BANK))
+        zones.update(_load_zones(STRING_BANK))
     return zones
 
 
@@ -447,6 +449,8 @@ def _sample_bytes(file):
         path = ROOM_BANK
     elif file.startswith("bows/"):
         path = BOW_BANK
+    elif file.startswith("frets/"):
+        path = STRING_BANK
     scope = _open_banks.get()
     if scope is None:
         # A one-shot audition has no owning render.

@@ -50,7 +50,7 @@ def engine_bundle():
                              ("studio-players.zip", "studio-"), ("Studio-Synths-v1.zip", "synth-"),
                              ("accent-players.zip", "accent-"), ("session-colors.zip", "colors-"),
                              ("studio-kits.zip", "kit-"), ("room-kits.zip", "kit-"),
-                             ("country-bows.zip", "country-")):
+                             ("country-bows.zip", "country-"), ("country-strings.zip", "country-")):
             path = DATA/name
             index = OUT/name
             with ZipFile(path) as source, ZipFile(index,"w",ZIP_DEFLATED) as mini:
@@ -58,6 +58,9 @@ def engine_bundle():
                     if not item.endswith(".flac"):
                         mini.writestr(item,source.read(item))
                 groups = json.loads(source.read("index.json"))
+                if name == "country-strings.zip":
+                    # Six strings need one request and one place in the five-pack cache.
+                    groups = {"steel": [row for rows in groups.values() for row in rows]}
                 if name in ("studio-kits.zip", "room-kits.zip"):
                     # One request per kit, including alternate takes, velocity
                     # layers and credits. Keep the original groups in the index.
@@ -81,7 +84,7 @@ def engine_bundle():
                         if name == "Studio-Synths-v1.zip":
                             pack.writestr("sources.json", source.read("sources.json"), compress_type=ZIP_DEFLATED)
                         if name in ("studio-kits.zip", "room-kits.zip", "accent-players.zip",
-                                    "session-colors.zip", "country-bows.zip"):
+                                    "session-colors.zip", "country-bows.zip", "country-strings.zip"):
                             for notice in source.namelist():
                                 if not notice.endswith(".flac") and notice != "index.json":
                                     pack.writestr(notice, source.read(notice), compress_type=ZIP_DEFLATED)
@@ -156,6 +159,8 @@ def main():
     credits.extend((DATA/"Studio-Kits-credits.txt", DATA/"Room-Kits-credits.txt"))
     with ZipFile(DATA/"country-bows.zip") as bows:
         notes = bows.read("Country-Bows-credits.txt").decode("utf-8")
+    with ZipFile(DATA/"country-strings.zip") as strings:
+        notes += "\n\n"+strings.read("Country-Strings-credits.txt").decode("utf-8")
     (OUT/"Studio-players-credits.txt").write_text(
         "\n\n".join([path.read_text(encoding="utf-8") for path in credits] + [notes]), encoding="utf-8")
     (OUT/".nojekyll").touch()

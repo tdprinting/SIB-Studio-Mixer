@@ -249,7 +249,7 @@ def _join(notes, first, offset, front, bottom, i, swing):
 
 
 def _stroke(notes, keys, start, stop, velocity, swing, strings, fingers, bpm, front, up=False, ring=None,
-            spacing_ms=None):
+            spacing_ms=None, brush=False):
     """One attack, including the pick's actual travel across a guitar grip."""
     if not keys:
         return
@@ -261,9 +261,16 @@ def _stroke(notes, keys, start, stop, velocity, swing, strings, fingers, bpm, fr
         travel = 0.
         if strings:
             width = abs(strings[keys[0]]-strings[m])
-            travel = min(.42, spacing_ms*bpm/15000*width)
+            if brush:
+                # Accelerate toward the top of the chord. Limit the whole
+                # stroke together at fast tempos to keep the strings apart.
+                span = max(1, abs(strings[keys[0]]-strings[keys[-1]]))
+                u = width/span
+                travel = min(.40, spacing_ms*bpm/15000*span)*u*(1+.19*(1-u))
+            else:
+                travel = min(.42, spacing_ms*bpm/15000*width)
         t = round(start+travel, 5)
-        onset = drums.apply_swing(t, swing)
+        onset = drums.apply_swing(start, swing) + travel if brush else drums.apply_swing(t, swing)
         end = ring if ring is not None and m == keys[-1] else stop
         # A required suspension may have nowhere else to go. Let it sound,
         # then lift just that finger before the singer's resolving note.
@@ -273,7 +280,8 @@ def _stroke(notes, keys, start, stop, velocity, swing, strings, fingers, bpm, fr
                 end = min(end, entry-.35-.09*(entry-onset))
         d = round(end-onset, 5)
         if d >= .35:
-            notes.append((t, d, m, velocity-(4 if n else 0)))
+            fall = min(12, n*(5 if up else 3)) if brush else (4 if n else 0)
+            notes.append((t, d, m, max(1, velocity-fall)))
             if strings:
                 fingers[t, m] = strings[m]
 
@@ -340,6 +348,18 @@ def arrange(plan, output, chart, *, gestures=None):
     fretted = bool(original) or (hasattr(track, "fingers") and (plan.get("guitar") or {}).get("comp"))
     previous = None
     notes, fingers = [], {}
+    # A named fill, singer or played part owns its gap. Only split a
+    # strum in an automatic full-band answer, once per eight-bar phrase.
+    hand = (fretted and guitar.country_acoustic(plan) and plan["guitar"]["mode"] in ("auto", "strum")
+            and plan["design"].get("country_pick") == 1)
+    fills = None
+    if (fretted and plan["design"].get("country_pick") == 1 and not plan.get("edited_parts")
+            and not plan.get("vocal_hook") and not plan["design"].get("open_hook")
+            and (plan.get("rhythm") or {}).get("fills") == "auto" and songcraft.active(plan)):
+        fills = {idx for t, name, velocity in output.get("drums", ())
+                 if velocity >= 42 and name in ("htom", "ltom", "snare", "kick", "clap")
+                 for idx, _, step in (drums._slot(t, name),) if step >= 13}
+    last_answer = -8
     for i, (bar, pcs, parts) in enumerate(chart):
         if not bar.has_chords or "chords" not in parts or not pcs or bar.cut < .5:
             previous = None
@@ -399,12 +419,16 @@ def arrange(plan, output, chart, *, gestures=None):
 
         def play(pitches, attack, end, accent=0, up=False, ring=None):
             spacing = None
-            if acoustic_hand and family == "pulse" and len(pitches) > 1:
+            sweep = hand and bool(strings) and i not in solos and family in ("pulse", "hold") and len(pitches) > 1
+            if sweep:
+                width = abs(strings[pitches[-1]]-strings[pitches[0]])
+                spacing = country_player.hand_spacing(bar, attack, up, width, plan["playing"]["country"])
+            elif acoustic_hand and family == "pulse" and len(pitches) > 1:
                 width = abs(strings[pitches[-1]]-strings[pitches[0]])
                 spacing = country_player.sweep_ms(bar, up, width)
             _stroke(notes, pitches, offset+attack, offset+min(stop, end), level+accent,
                     swing, strings, fingers, plan["bpm"], front[i], up,
-                    offset+ring if ring is not None else None, spacing)
+                    offset+ring if ring is not None else None, spacing, sweep)
 
         # Vary the returning hook after choosing the grip. Its last answer
         # must not change the next inversion or undermine a featured solo.
@@ -432,6 +456,11 @@ def arrange(plan, output, chart, *, gestures=None):
         strokes = []
         if acoustic_hand and (family == "pulse" or picked_ballad) and not gesture:
             strokes = country_player.backbeat(plan, bar, strings, grip, bottom[i], front[i], swing)
+            if strokes and fills is not None and i not in fills and i-last_answer > 2:
+                picked = country_player.crosspick(bar, strokes, bottom[i], front[i], swing)
+                if picked is not strokes:
+                    last_answer = i
+                    strokes = picked
         elif (strings and family == "pulse" and not gesture and i not in solos
               and plan["design"].get("country_performance") == 1):
             strokes = country_trap.fingerstyle(plan, bar, grip, strings, bottom[i], front[i], swing)

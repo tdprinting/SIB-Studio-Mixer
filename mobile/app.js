@@ -510,8 +510,15 @@ function playResult(data,index,part,group,resume){
    {position:player.currentTime,paused:player.paused,mode:session.mode,loop:player.loop,stay:true})
  }
  const holder=$('#takeTabs');holder.replaceChildren()
+ const labels=takes.map(({plan})=>plan.style==='country'&&C.countryTakeLabels?.[plan.playing?.country])
+ const mixed=labels.every(Boolean)&&new Set(labels).size>1
  if(takes.length>1)takes.forEach((t,i)=>{
    const b=btn(t.plan.take||'Take '+(i+1),()=>switchTo(i))
+   if(mixed){
+     b.classList.add('bandTake')
+     b.setAttribute('aria-label',b.textContent+' · '+C.countryFeels[t.plan.playing.country])
+     b.append(el('span',labels[i]))
+   }
    b.setAttribute('aria-pressed',index===i);holder.append(b)
  })
  const monitors=$('#monitor');monitors.replaceChildren()

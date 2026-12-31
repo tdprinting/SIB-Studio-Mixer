@@ -1,6 +1,8 @@
 """Short instrumental hooks and space for a country singer between them."""
 from __future__ import annotations
 
+import re
+
 from . import country, drums, phrases, registers, theory
 
 
@@ -11,6 +13,25 @@ def enabled(plan):
             and (not plan.get("custom_sections") or plan.get("_audition", {}).get("generated_form", False))
             and not any(plan.get(k) for k in ("reference", "songbook", "instrument_clip",
                                                "sketch", "vocal_fit")))
+
+
+def place_hook(plan, line):
+    """Keep a long, bright fiddle or electric phrase in its middle register."""
+    if (len(line) < 3 or plan["sounds"]["melody"] not in (
+            "live:solo", "live:twang", "live:pedalsteel", "live:clean")
+            or "melody" in plan.get("edited_parts", ()) or (plan.get("octaves") or {}).get("melody")
+            or re.search(r"\b(?:soaring|high(?:er)? (?:register|lead|melody|fiddle|violin|steel|guitar)|"
+                         r"upper register|octave (?:up|higher))\b", plan.get("idea") or "", re.I)):
+        return line
+    # A brief reach on the E string is part of the sound. Only move
+    # the complete call and answer if most of its playing time is up
+    # there and every pitch will still sit above the low guitar strings.
+    if min(m for _, _, m, _ in line) < 69 or max(m for _, _, m, _ in line) < 79:
+        return line
+    upper = sum(d for _, d, m, _ in line if m >= 76)
+    if 2*upper <= sum(d for _, d, _, _ in line):
+        return line
+    return [(t, d, m-12, v) for t, d, m, v in line]
 
 
 def rhythm(plan, lean):

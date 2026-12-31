@@ -448,7 +448,7 @@ def write(plan):
     _pickup(plan, lead, chords, notes.values())
     if band:
         from . import drums
-        return phrases.swing_releases(lead, drums.swing_for(plan))
+        return phrases.swing_releases(country_lines.place_hook(plan, lead), drums.swing_for(plan))
     return lead
 
 
@@ -699,6 +699,10 @@ def configure(plan, *, auto_emotion=True, manual_comp=False):
     cfg["verse_support"] = 1
     if country.enabled(plan) and active(plan) and not plan.get("custom_sections"):
         cfg["country_performance"] = 1
+        cfg["country_strings"] = 1
+        from . import hook_comp
+        if hook_comp.requested(plan.get("idea")):
+            cfg["country_pick"] = 1
     cfg["piano_roll"] = 1
     if sparse(plan.get("idea")):
         cfg["lean"] = 1

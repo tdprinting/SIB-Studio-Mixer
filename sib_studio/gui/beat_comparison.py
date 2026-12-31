@@ -113,7 +113,7 @@ class BeatComparison(QDialog):
         rows.setHorizontalSpacing(14)
         self.buttons, self.waves, self.labels = [], [], []
         for i, source in enumerate(panel.take_buttons):
-            button = QPushButton(f"{i+1}   {source.text()}")
+            button = QPushButton(f"{i+1}   {source.text().splitlines()[0]}")
             button.setToolTip(source.toolTip())
             button.setCheckable(True)
             button.setAutoDefault(False)
@@ -250,7 +250,11 @@ class BeatComparison(QDialog):
             return melody, chords, sounds.label(p["sounds"]["counter"])
         bands = [players(p) for p in self.plans]
         same = len(set(bands)) == 1
-        summary = f"{engine.describe(self.plans[0])}\nFour bars · Matched loudness"
+        labels = engine.country.take_labels(self.plans)
+        summary = f"{engine.describe(self.plans[0], show_band=not labels)}\nFour bars · Matched loudness"
+        for i, (button, plan) in enumerate(zip(self.buttons, self.plans)):
+            caption = f"{i+1}   {plan['take']}"
+            button.setText(f"{caption}\n{labels[i]}" if i in labels else caption)
         if same:
             summary += "\n" + "  ·  ".join(bands[0])
         self.summary.setText(summary)

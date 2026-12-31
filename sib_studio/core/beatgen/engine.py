@@ -451,15 +451,20 @@ def parse_idea(text, *, infer_mode=False):
     return out
 
 
-def describe(plan):
+def describe(plan, *, show_band=True):
     form_name = SONG_FORMS.get(plan.get("length", "loop"), ("Loop",))[0].split(" (")[0]
     if plan.get("custom_sections"):
         form_name = "Custom arrangement"
     genre = D.STYLES[plan["style"]]["name"]
-    if country.enabled(plan) == "shuffle":
-        genre = "Country shuffle"
-    elif country_trap.active(plan):
-        genre = "Country trap"
+    if show_band:
+        feel = country.enabled(plan)
+        if feel in country.TEMPOS and (plan.get("design") or {}).get("country_performance") == 1:
+            label = country.FEELS[feel]
+            genre = label if label.startswith("Country") else "Country · " + label
+        elif feel == "shuffle":
+            genre = "Country shuffle"
+        elif country_trap.active(plan):
+            genre = "Country trap"
     emotion, _ = expression.settings(plan)
     feeling = expression.EMOTIONS[emotion] if emotion != "plain" else plan["mood"]
     return (f"{genre} · {feeling} · {plan['bpm']:g} BPM · "
@@ -467,7 +472,7 @@ def describe(plan):
 
 
 # ---------------------------------------------------------------- planning
-def suggested_length(idea):
+def suggested_length(idea, *, style=None):
     text, counts = prompt.section_lengths(prompt.length_text(hi_hats.timing_text(idea)))
     if re.search(r"\b(?:8|eight)[ -]bar(?:s)?\b", text):
         return "loop8"
@@ -479,7 +484,7 @@ def suggested_length(idea):
                          ("short song", "short"), ("pre hook", "bridge_switch")):
         if phrase in text.replace("-", " "):
             return form
-    if verse_theme.explicit(text) or prompt.hook_breaks(text)[1]:
+    if style == "country" or verse_theme.explicit(text) or prompt.hook_breaks(text)[1]:
         return "auto_song"
     if rap.full_beat(text) or (re.search(r"\b(?:r&b|rnb|r and b|rhythm and blues|neo[ -]soul)\b", text)
                                and re.search(r"\b(?:instrumentals?|beats?(?![ -]switch))\b", text)):
@@ -537,7 +542,10 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     if not use_chart:
         chart = ()
     if not length:
-        length = suggested_length(length_idea)
+        # An empty idea with Country selected is still a song request.
+        # Written loop lengths and imported performances keep their form.
+        auto_style = style if focused and not (keep or reference or sketch or theme) else None
+        length = suggested_length(length_idea, style=auto_style)
         if chart and len(chart) > 4 and length == "loop":
             length = "loop8"
         if (sketch and sketch.support and length=="loop" and
@@ -628,6 +636,12 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                      and (country_trap.active(keep) if keep else country_trap.request(direction_text)))
         radio = (auto_country and not crossover
                  and (country.enabled(keep) == "radio" if keep else country.radio_request(idea)))
+    free_band = (focused and auto_country and flow in (None, "", "auto") and not (
+        chosen_band or shuffle or crossover or radio or p["roles"] or keep or theme or direction or custom_sections))
+    if free_band:
+        mood_hint = mood or p["mood"] or (expressive and expression.COLORS[expressive["emotion"]].mood)
+        chosen_band = country.automatic(idea, seed, bpm if bpm is not None else p["bpm"], mood_hint, swing)
+        shuffle, radio = chosen_band == "shuffle", chosen_band == "radio"
     if auto_country:
         changes = ((keep.get("design") or {}).get("country_changes") if keep else
                    changes or country.changes_request(direction_text))
@@ -740,6 +754,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     if brain:
         grids = D.blend_grids(grids, brain.grids(style), brain.confidence(style))
     design = variation.design(seed, style, scale, mood)
+    if free_band and chosen_band:
+        design["auto_country_band"] = 1
     if expressive:
         design["expression"] = expressive
     if shuffle:
@@ -2055,6 +2071,9 @@ TITLE_B = ["Nights", "Season", "Mode", "Dreams", "Talk", "Flow", "Motion", "City
 
 
 def make_title(plan, rng):
+    if ((plan.get("design") or {}).get("country_performance") == 1
+            and country.enabled(plan) in country.TEMPOS):
+        return country.title(plan, rng)
     return f"{rng.choice(TITLE_A.get(plan['mood'], ['New']))} {rng.choice(TITLE_B)}"
 
 
@@ -2890,6 +2909,9 @@ def performance_changes(old, new):
         # Stacked backbeats have a separate palm attack in the new takes.
         dirty.update(("melody", "chords", "counter", "drums"))
     if performance.section(old, "chords") != performance.section(new, "chords"):
+        dirty.add("chords")
+    if (guitar.country_acoustic(old) != guitar.country_acoustic(new)
+            or (old.get("design") or {}).get("country_pick") != (new.get("design") or {}).get("country_pick")):
         dirty.add("chords")
     if country_player.doubles(old) != country_player.doubles(new) or (
             country_player.doubles(new) and sections(old) != sections(new)):

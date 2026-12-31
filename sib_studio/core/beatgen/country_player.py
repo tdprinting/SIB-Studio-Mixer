@@ -231,6 +231,25 @@ def sweep_ms(bar, up, width):
     return min((21., 24., 18., 26.)[bar.i % 4], 32./max(1, width))
 
 
+def hand_spacing(bar, beat, up, width, band):
+    """Milliseconds per string. The bass stroke leads a quicker treble return."""
+    # Keep the opening of each phrase recognizable. Let the hand relax
+    # on the way into a change, then tighten it for a fast snare roll.
+    span = (24., 39., 47., 51., 54.)[min(4, max(0, width-1))]
+    pace = (1., 1.08, .92, 1.12)[bar.i % 4]
+    if bar.role == "Outro":
+        pace *= 1.15
+    elif bar.role == "Pre-Hook" or bar.final_hook:
+        pace *= .92
+    if band in ("train", "trap"):
+        pace *= .82
+    if up:
+        pace *= .58
+    elif beat:
+        pace *= .88
+    return min(58., span*pace)/max(1, width)
+
+
 def _brush_strings(strings, chord, grip, available, count):
     """Prefer adjacent strings in the existing hand shape, near the arranged voicing."""
     best, chosen = (), ()
@@ -378,6 +397,45 @@ def backbeat(plan, bar, strings, grip, low, front, swing):
     if not set(bar.guides).issubset({m % 12 for shape, *_ in strokes for m in shape}):
         return []
     return strokes
+
+
+def crosspick(bar, strokes, low, front, swing):
+    """Separate a late brush into picked strings without adding notes."""
+    from . import drums
+    if (not strokes or bar.role not in ("Hook", "Verse") or bar.i % 8 not in (5, 6)
+            or bar.last or bar.cut < 16 or not low or any(t > 9.5 for t, _, _ in low)):
+        return strokes
+    shape, beat, end, accent, up = strokes[-1]
+    if beat not in (4, 8, 10, 12) or not 2 <= len(shape) <= 4:
+        return strokes
+    # Let a call finish before touching the treble strings. If the lead
+    # overlaps the stroke, keep the original short brush under it.
+    if any(b > beat-.4 for _, b, _ in front):
+        return strokes
+    # A three-string roll can run from two to three. Split a later
+    # double stop over the snare. The final upstroke uses the drummer's
+    # swing clock and has to release in time to change grips.
+    if beat == 4:
+        times = (6, 8) if len(shape) >= 3 else (8,)
+    else:
+        times = (14,) if beat == 12 else (12,)
+    last = drums.apply_swing(times[-1], swing)
+    end = min(15.75, max(end, last+1.25))
+    if end-last < .65:
+        return strokes
+    # The chord renderer reverses an upstroke. Detach the low string
+    # from an upstroke and the high string from a downstroke.
+    split = len(times)
+    held = shape[split:] if up else shape[:-split]
+    picked = shape[:split][::-1] if up else shape[-split:]
+    response = [(held, beat, end, accent+2, up)]
+    for pitch, t in zip(picked, times):
+        start = drums.apply_swing(t, swing)
+        if any(a < end and b > start and (abs(pitch-m) < 4 or pitch-m in (11, 13))
+               for a, b, m in low):
+            return strokes
+        response.append(((pitch,), t, end, accent+(2 if t == 12 else -1), False))
+    return [*strokes[:-1], *response]
 
 
 def brush(bar, grip, answer, stop, front, bass, swing, play):

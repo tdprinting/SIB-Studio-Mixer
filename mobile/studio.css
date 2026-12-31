@@ -382,6 +382,9 @@ button.vocalSwitch[aria-checked=true] :is(span,svg){color:var(--hot)}
 #voiceControl .fields label{min-width:0}
 #voiceControl .fields label:only-child{grid-column:1/-1}
 #takeTabs:empty,#monitor:empty{display:none}
+#takeTabs .bandTake{flex-direction:column;gap:2px;padding:7px 3px}
+#takeTabs .bandTake span{font-size:12px;font-weight:500;color:var(--muted)}
+#takeTabs .bandTake[aria-pressed=true] span{color:#daeaff}
 #monitor{gap:6px}
 #monitor button{padding:6px;font-size:12px;min-height:37px}
 #edits label,.sound{min-width:0}

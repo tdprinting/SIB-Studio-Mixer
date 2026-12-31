@@ -349,9 +349,12 @@ class BeatStage(QFrame):
         self.score.load()
         self.full.setVisible(p["length"] in ("loop", "loop8"))
         count = f"   ·   {self.score.bars} bars" if self.score.spans else ""
-        self.title.setText(f"{p['title']}   ·   {p['bpm']:g} BPM{count}")
+        band = E.country.FEELS.get(E.country.enabled(p))
+        subtitle = f"   ·   {band}" if band else ""
+        self.title.setText(f"{p['title']}{subtitle}   ·   {p['bpm']:g} BPM{count}")
         for i in range(len(self.panel.take_buttons)):
             b = self.options.itemAt(i).widget()
+            b.setText(self.panel.take_buttons[i].text())
             b.setVisible(bool(self.panel.takes))
             b.setEnabled(i != self.panel.take_index)
 

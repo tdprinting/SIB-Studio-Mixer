@@ -678,6 +678,12 @@ def _best_take(scores, flows, used):
     return best
 
 
+def _audition_style(plan):
+    if (plan.get("design") or {}).get("auto_country_band") == 1:
+        return engine.country.enabled(plan)
+    return engine.song_flow.mode(plan)
+
+
 def shortlist(*, seed=None, cancel=None, **options):
     """Return three editable variations with shared tempo, style and tonality."""
     rng = random.Random(seed)
@@ -755,11 +761,11 @@ def shortlist(*, seed=None, cancel=None, **options):
             return (rank(*features) + fit - variation.familiarity(signature, recent) - color - .35*similar_lead
                     - .77*same_pair - .47*same_lead - .58*bool(repeated) - .8*same_opening - .37*same_kit)
         candidates = [_take(draft, label) for draft in drafts]
-        used_flows = {engine.song_flow.mode(q) for q in chosen}
+        used_flows = {_audition_style(q) for q in chosen}
         # Score each performed candidate once. A lone alternate can have a
         # poor answer, masked hook or a near-duplicate in recent history.
         idx = _best_take([score(q) for q in candidates],
-                         [engine.song_flow.mode(q) for q in candidates], used_flows)
+                         [_audition_style(q) for q in candidates], used_flows)
         p = candidates[idx]
         if seed is not None:
             # A draft seed only identifies the underlying performance. Repeating
@@ -778,6 +784,10 @@ def shortlist(*, seed=None, cancel=None, **options):
             signature["effect"] = p["effect"]["mode"]
         recent.append(signature)
         p["melody_rhythms"], p["melody_steps"] = melody_features(p["melody"], p["root"], p["scale"])
+        # A shared key and mood can also give two different recordings
+        # the same generated file name. Keep saved project names intact.
+        if any(other["title"] == p["title"] for other in chosen):
+            p["title"] = f"{p['title']} ({label})"
         chosen.append(p)
     return chosen
 
