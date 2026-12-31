@@ -29,6 +29,7 @@ from . import genres, guitar, guitar_solo, rap, voices, singing, refrain, interp
 from . import beat_switch, country_player, recorded_tone, studio_depth, prompt, sub_bass, hi_hats, backbeat
 from . import credits, ensemble, pocket_mix, portable_kit
 from . import boom_pocket, cadences, chord_palette, country_trap, expression, harmonic_paths, pre_hook, sends, verse_theme
+from . import cohesion, voicings
 
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 FLAT = {"Db": 1, "Eb": 3, "Gb": 6, "Ab": 8, "Bb": 10}
@@ -298,6 +299,16 @@ BEAT_PRESETS = [
          idea="Late-night rap with strings melody, low piano chords, nylon guitar replies, a round 808 and Cross stick drums"),
     dict(name="Country · Dirt road", style="country", mood="emotional", bpm=87, humanize=37, swing=8,
          idea="Slow country ballad with fiddle, fingerpicked acoustic guitar, banjo, upright bass and Brush room drums"),
+    dict(name="Trap · Neon highway", style="melodic_trap", mood="emotional", bpm=124, humanize=30, glide=38,
+         flow="float", chord_rhythm="sustain",
+         idea="Full melodic guitar trap anthem with steel-string acoustic guitar, clean electric guitar, glass and deep 808"),
+    dict(name="Pop · Golden hour", style="melodic_trap", mood="happy", bpm=120, humanize=34, swing=12, glide=28,
+         flow="swing", chord_rhythm="sustain",
+         idea="Full sunlit pop-trap instrumental with clean electric guitar, Stage 73, soft vibraphone and round 808"),
+    dict(name="Country · Neon pickup", style="country", mood="happy", bpm=120, humanize=34, swing=6,
+         idea="Full country pop song with clean guitar, steel-string guitar, pedal steel, live sticks drums and electric bass"),
+    dict(name="Country · Neon two-step", style="country", mood="emotional", bpm=101, humanize=34, swing=6,
+         idea="90s country two-step in A major at 101 bpm, chords: A | A | E | E | D | E | D | A, pedal steel lead, strummed steel-string guitar, clean electric guitar replies, electric bass and live sticks drums"),
     dict(name="Trap · Cold iron", style="trap", mood="dark", bpm=146, humanize=24, glide=35,
          flow="push", chord_rhythm="stabs",
          idea="Full dark trap beat, tubular bells lead, C5 grand chords, cello replies, deep 808 and Night Wire drums"),
@@ -381,6 +392,8 @@ def parse_idea(text, *, infer_mode=False):
             out["style"] = sid
             break
     if out["style"] is None and rap.atmosphere(t):
+        out["style"] = "melodic_trap"
+    if out["style"] in (None, "trap") and production.color_hint(production.reference_text(t)) == "anthem":
         out["style"] = "melodic_trap"
     if out["style"] is None:
         lane=rap.reference_lane(t)
@@ -683,8 +696,11 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     if guitarist and p.get("no_solo") and not (keep or sketch):
         guitarist["solo"] = "off"
     color = expression.COLORS[expressive["emotion"]] if expressive else None
-    mood = mood or p["mood"] or (color and color.mood) or ("dark" if direction == "night" else profile.mood if profile else
-                                 "emotional" if crossover and seed % 3 else st["mood"])
+    is_anthem = (rap_plan or {}).get("color") == "anthem"
+    mood_explicit = bool(mood or p["mood"] or color)
+    mood = mood or p["mood"] or (color and color.mood) or (
+        "emotional" if is_anthem else "dark" if direction == "night" else profile.mood if profile else
+        "emotional" if crossover and seed % 3 else st["mood"])
     suggestions = brain.suggestions(style, mood, seed) if brain else {}
     if bpm is None:
         bpm = p["bpm"]
@@ -725,7 +741,9 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         root = p["root"] if p["root"] is not None else (ref.get("root") if ref and use_ref_tempo else None)
     if root is None:
         root = rng.choice([0, 2, 4, 7, 9] if style=="country" else [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11])
-    scale = (scale or p["scale"] or (ref.get("scale") if ref and use_ref_tempo else None) or mood_scale).lower()
+    scale = (scale or p["scale"] or (ref.get("scale") if ref and use_ref_tempo else None) or (
+        ("major" if seed % 2 == 0 else "minor") if is_anthem and (not mood_explicit or mood == "emotional")
+        else mood_scale)).lower()
     if scale not in T.SCALES:
         raise ValueError(f"Beat Maker does not support the {scale} scale. Choose a major or minor key.")
     if not 40 <= float(bpm) <= 220:
@@ -781,6 +799,13 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     if ((feel or night or switching) and density != "original" and not (ref or sketch or custom_sections)
             and (sounds or {}).get("drums") != "kit:ref" and not keep):
         design["line_spacing"] = 1
+    if not (keep or ref or sketch or switching) and density != "original" and (sounds or {}).get("drums") != "kit:ref":
+        design["musical_cohesion"] = 1
+        design["studio_mix"] = 1
+    elif keep and (keep.get("design") or {}).get("musical_cohesion") == 1 and density != "original" and not switching:
+        design["musical_cohesion"] = 1
+        if (keep.get("design") or {}).get("studio_mix") == 1:
+            design["studio_mix"] = 1
     if not (keep or ref or sketch) and p.get("omit_parts"):
         design["omit_parts"] = p["omit_parts"]
         design["reduced_band"] = 1
@@ -822,6 +847,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
             prog = list(ref["progression"])
         elif feel and not learned_prog and scale == "minor" and length != "loop":
             prog = song_flow.harmony(feel, seed)
+        elif is_anthem and infer and not ref and not learned_prog and not chart:
+            prog = rap.anthem_progression(scale, seed, bars=8 if length != "loop" else 4)
         elif steady and not learned_prog:
             prog = rap.vamp(scale,seed)
         elif direction and not ref and not learned_prog:
@@ -888,7 +915,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                       and song_lead.active(keep))
     free_harmony = ((focused or reroll_harmony) and infer and not (
         learned_prog or chart or chord_qualities or explore or design.get("harmonic_paths")
-        or design.get("modal_turns")))
+        or design.get("modal_turns") or is_anthem))
     if free_harmony:
         prog = song_lead.harmony(prog, style, scale, mood, seed, loop_bars, feel)
     if energy is None:
@@ -942,6 +969,10 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
 
     if free_harmony and not (design.get("chord_request") or design.get("omit_colors")):
         c_quals = song_lead.colors(prog, c_quals, style, mood, seed, scale)
+    if (is_anthem and infer and not (learned_prog or chart or chord_qualities)
+            and density != "original" and not (ref or sketch)):
+        anthem_palette = ("add9", "7th", "sus2", "triad")
+        c_quals = [anthem_palette[(seed + idx) % len(anthem_palette)] for idx in range(len(prog))]
 
     drum_ev, kick_by_bar = D.make_pattern(kit_style, rng, loop_bars, grids, energy_val, fills=False, humanize=hum_val)
     drum_ev_v, kick_by_bar_v = D.make_pattern(kit_style, rng, loop_bars, grids, max(0.55, energy_val * 0.75),
@@ -1101,6 +1132,11 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
             # Write the compact opening into the source as well: the editor
             # and the first two bars of every return share the same figure.
             beat_switch.join_calls(mel, D.swing_for(dict(swing=swing, rhythm={"groove_version": 2})), bpm)
+    if (design.get("musical_cohesion") == 1 and not (ref or sketch or theme or keep or switching)
+            and density != "original" and not (style == "country" and not crossover)
+            and (is_anthem or (style != "rnb" and scale in ("major", "minor")))):
+        mel = cohesion.unify_melody(mel, chords, loop_bars, int(root), scale, kick_by_bar, style, seed,
+                                    anthem=is_anthem)
     counter = phrases.answers(mel, chords, loop_bars, rng, style)
 
     # sounds
@@ -1140,6 +1176,12 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         if snd["drums"].removeprefix("kit:") in S.session.KITS:
             drum_ev = D.session_dynamics(drum_ev, kit_style, hum_val)
             drum_ev_v = D.session_dynamics(drum_ev_v, kit_style, hum_val)
+        if (design.get("musical_cohesion") == 1 and not switching
+                and not (style == "country" and not crossover)
+                and (is_anthem or (style != "rnb" and scale in ("major", "minor")
+                                   and voicings.has_mud(chords, snd["chords"])))):
+            chords = voicings.revoice_chords(
+                chords, prog, int(root), scale, c_quals, snd["chords"], style, has808=use_808)
         chords = T.play_chords(chords, snd["chords"], hum_val, bpm)
     if "drums" not in snd:
         snd["drums"] = "kit:ref" if ref.get("kit") else ("kit:sib" if rng.random() < 0.6 or not S.available("kit:808")
@@ -1162,6 +1204,14 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
 
     if not recorded:
         prompt.recast(snd, blocked, locked_sounds, recorded=False, by_part=by_part)
+        if design.get("musical_cohesion") == 1 and not switching and not (style == "country" and not crossover):
+            chords = voicings.revoice_chords(
+                chords, prog, int(root), scale, c_quals, snd["chords"], style, has808=use_808)
+    if (design.get("musical_cohesion") == 1 and not (ref or sketch or theme or keep or switching)
+            and density != "original" and not (style == "country" and not crossover)
+            and (is_anthem or not recorded)):
+        mel, chords, counter = cohesion.separate_registers(
+            mel, chords, counter, snd["melody"], snd["chords"], snd["counter"])
     if (modern_hook and not keep and (rap_plan or {}).get("scene") == "space"
             and snd["melody"] in ("live:glass", "live:ocarina")):
         # The sampled instrument starts high. Write the opening call in
@@ -1244,11 +1294,30 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                     "trap" if crossover else "shuffle" if shuffle else "radio" if radio
                     else country.feel(plan, plan["playing"]["train"]))
                 plan["playing"].update(country=feel,train=feel=="train")
+                wants_90s = bool(re.search(r"\b(?:90s country|neon moon|two[ -]step|classic country)\b", idea or "", re.I))
+                wants_steel_lead = (snd["melody"] == "live:pedalsteel"
+                                    and bool(re.search(r"\b(?:pedal|lap)[ -]?steel\b", idea or "", re.I)))
+                wants_nashville = (
+                    design.get("studio_mix") == 1 and not (keep or sketch or ref)
+                    and feel in ("porch", "radio") and not custom_sections
+                    and (feel == "radio" or guitarist["mode"] == "strum" or wants_90s)
+                )
+                if wants_nashville:
+                    plan["design"]["nashville_strum"] = 1
+                wants_singing_lead = (
+                    design.get("musical_cohesion") == 1 and not (keep or theme or ref)
+                    and (wants_steel_lead or (wants_nashville and wants_90s))
+                )
+                if wants_singing_lead:
+                    plan["design"]["nashville_lead"] = 1
                 if roll:
                     plan["melody"] = country.banjo_roll(plan)
                     _fit_lines(plan, refit=False)
                 elif (not sketch or not sketch.melody) and snd["melody"]!="live:banjo":
-                    plan["melody"] = country.theme(plan)
+                    if wants_singing_lead:
+                        plan["melody"] = cohesion.singing_country_melody(plan)
+                    else:
+                        plan["melody"] = country.theme(plan)
                     _fit_lines(plan, refit=False)
         if focused and plan.get("rhythm"):
             song_lead.configure(plan, auto_emotion=emotion in (None, "", "auto") and arc in (None, "", "auto"),

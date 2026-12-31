@@ -8,7 +8,7 @@ from . import singing, chord_palette, hook_harmony
 
 from . import phrases, theory as T, production, rhythm, genres, rap, guitar, fretboard, voices, interplay, drums
 
-from . import reinterpret, country, balance, flow, songcraft, after_hours, beat_switch, motif, sub_bass, hi_hats
+from . import reinterpret, country, balance, flow, songcraft, after_hours, beat_switch, motif, sub_bass, hi_hats, cohesion
 
 BAND = {"chords", "drums", "bass"}
 DANCE = ("latin_trap", "afro", "jersey", "detroit", "phonk")
@@ -695,14 +695,18 @@ def _comp(plan, bar, source, keys, reharmonize, degree):
         mode = "rise" if i >= bar.size//2 else "hold"
     elif role == "Verse":
         # Give a line to the rhythm section late in each eight-bar phrase.
-        if i % 8 == 6 and not bar.last:
-            return []
-        modes = ("hold", "off", "original", "pick") if not bar.visit else ("pick", "hold", "off", "original")
-        mode = modes[bar.phrase % 4]
-        if dance and mode == "hold":
-            mode = "off"
-        if i % 4 == 3:
-            mode = "pick" if mode == "off" else "off"
+        coherent_mode = cohesion.verse_comp_mode(plan, bar)
+        if coherent_mode is not None:
+            mode = coherent_mode
+        else:
+            if i % 8 == 6 and not bar.last:
+                return []
+            modes = ("hold", "off", "original", "pick") if not bar.visit else ("pick", "hold", "off", "original")
+            mode = modes[bar.phrase % 4]
+            if dance and mode == "hold":
+                mode = "off"
+            if i % 4 == 3:
+                mode = "pick" if mode == "off" else "off"
         gain = .89
     elif role == "Hook" and bar.final_hook and bar.phrase:
         mode = "rise" if i%2 == 0 else "off"
@@ -714,7 +718,7 @@ def _comp(plan, bar, source, keys, reharmonize, degree):
     if design:
         if role == "Intro":
             mode = design["intro"] if i % 4 in (0,2) else ("hold" if i%4==3 else "pick")
-        elif role == "Verse" and i%4 != 3:
+        elif role == "Verse" and i%4 != 3 and not cohesion.active(plan):
             mode = design["verse"][(bar.phrase + 2*bar.visit)%4]
         elif role == "Bridge" and i >= bar.size//2:
             mode = design["bridge_motion"]

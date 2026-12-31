@@ -63,6 +63,10 @@ IDEAS = [
     "nostalgic boom bap beat with jazz guitar and upright piano",
     "tender R&B backing beat with a slow build",
     "country instrumental with a quiet start and a defiant finish, fiddle and steel-string guitar",
+    "Post Malone type guitar trap anthem with steel-string guitar, clean guitar and deep 808",
+    "sunlit pop-trap instrumental with clean electric guitar, Stage 73, vibraphone and round 808",
+    "Post Malone country pop song with clean guitar, steel-string guitar, pedal steel and live sticks drums",
+    "classic 90s country slow two-step with weeping pedal steel, rolling acoustic guitar and walking bass",
 ]
 PRESET_DEFAULTS = dict(style=None, mood=None, progression="auto", chord_rhythm="auto", flow="auto",
                        emotion=None, arc=None, bpm=0, energy=100, swing=-1, drive=-1, glide=-1, humanize=20)

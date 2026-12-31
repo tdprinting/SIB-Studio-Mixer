@@ -33,8 +33,18 @@ Open Lyrics online once to cache its dictionary before working offline.
 - For a rendered beat, choose **Beat and lyrics · ZIP**, extract the archive on Windows and open **Song.sibproj**. The package contains the stereo beat, a lead vocal track, the lyric sheet and a separate editable beat plan.
 - Transfers are file-based. Drafts and edits do not sync automatically.
 
-Mobile runs the 1.32 beat engine locally. For travel, open **Offline** and download the instruments
+Mobile runs the 1.33 beat engine locally. For travel, open **Offline** and download the instruments
 over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.
+
+## New in 1.33
+
+**Musical cohesion, instrument-specific chord voicings, Post Malone inspiration, and Nashville studio Country.**
+
+- **Instrument-Specific Voicings & Smooth Voice Leading**: Piano, electric piano (Stage 73 / Wurli / Rhodes), guitar, strings (SATB spread), pads, and plucked/mallet instruments now follow family-specific register bounds and mud-free voice leading while preserving chord tones and smooth movement across bar changes.
+- **Cohesive Phrases & Cadences**: New beats shape melodies into connected **A – A' – A2 – B** musical periods with smooth intervals, beat-chord agreement, breathing room at bar turns, half-cadence questions, and authentic tonic landings.
+- **Post Malone Inspiration**: Type *"Post Malone type beat"*, *"guitar trap beat"*, or *"pop trap beat"* for the new **anthem** guitar-trap lane (118–146 BPM, lush `add9`/`7th`/`sus2` progressions, guitar + keys trios, ambient plate reverb). Type *"Post Malone country pop"* or *"Post Malone country rap"* for Country crossover arrangements. Try **Trap · Neon highway**, **Pop · Golden hour**, and **Country · Neon pickup**.
+- **Nashville Country Strumming, Drums & 90s Two-Step**: Prompts for *"90s country"*, *"two-step"*, *"neon moon"*, or Country pop use rolling Nashville acoustic guitar strumming (`D – D U – U D U`), punchy studio kick/snare/8th-note hi-hats, warm acoustic boxiness carving, balanced stem levels, and lyrical weeping pedal-steel phrasing. Try **Country · Neon two-step** at 101 BPM.
+- Saved `.sibbeat.json` files from 1.32.4 and earlier retain their exact original notes and mix. See [docs/HANDOFF_133.md](docs/HANDOFF_133.md) for technical details.
 
 ## New in 1.32
 

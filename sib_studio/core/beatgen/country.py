@@ -46,12 +46,17 @@ def shuffle_request(text):
 
 def radio_request(text):
     """Let an explicit road band, train beat, ballad or porch take precedence."""
-    text = " ".join((text or "").lower().replace("-", " ").split())
-    if shuffle_request(text) or re.search(r"\b(?:ballad|slow dance|slow country|brush(?:es| kit)|train|railroad|bluegrass|"
-                 r"highway|country rock|heartland|road band|back porch|americana|traditional country)\b", text):
+    from . import production
+    words = " ".join((text or "").lower().replace("-", " ").split())
+    if shuffle_request(words) or re.search(r"\b(?:ballad|slow dance|slow country|brush(?:es| kit)|train|railroad|bluegrass|"
+                 r"highway|country rock|heartland|road band|back porch|americana|traditional country)\b", words):
         return False
-    return bool(re.search(r"\b(?:(?:contemporary|modern|current|new|pop|radio(?: ready)?) "
-                          r"(?:country|nashville)|country (?:radio|pop))\b", text))
+    if re.search(r"\b(?:(?:contemporary|modern|current|new|pop|radio(?: ready)?) "
+                 r"(?:country|nashville)|country (?:radio|pop))\b", words):
+        return True
+    clean = production.reference_text(words)
+    return bool(re.search(r"\bpost(?:y| malone)\b", clean)
+                and not re.search(r"\b(?:rap|hip ?hop|trap|808s?)\b", clean))
 
 
 def roles(instruments, guitarist):
@@ -65,6 +70,9 @@ def roles(instruments, guitarist):
 
 def tempos(text, *, radio=False):
     """Keep the pickup playable when the idea gives a feel but no metronome mark."""
+    sticks_classic = re.search(r"\b(?:90s country|neon moon|two[ -]step|live sticks)\b", text, re.I)
+    if sticks_classic and not re.search(r"\b(?:brush(?:es| kit)|train|bluegrass|shuffle)\b", text, re.I):
+        return (96, 106)
     if re.search(r"\b(ballad|slow dance|brushes|brush kit|slow country)\b", text, re.I):
         return TEMPOS["brushes"]
     if re.search(r"\b(train beat|train rhythm|bluegrass)\b", text, re.I):
@@ -415,6 +423,9 @@ def chorus(prog, scale, seed, idea="", *, radio=False, band=None, bars=8, turnar
 
 def feel(plan, train):
     text = (plan.get("idea") or "").lower()
+    wants_sticks = bool(re.search(r"\b(?:90s country|neon moon|two[ -]step|live sticks)\b", text))
+    if wants_sticks and not re.search(r"\b(?:brush(?:es| kit)|train|bluegrass|shuffle|highway|country[ -]rock)\b", text):
+        return "porch"
     if re.search(r"\b(ballad|slow dance|brushes|brush kit|slow country)\b",text):
         return "brushes"
     if re.search(r"\b(highway|country[ -]rock|heartland|road band)\b",text):
@@ -1248,11 +1259,15 @@ def kit(plan,bar,cut,rng):
                         kit.append((t, "perc", level))
             kit.append((t,voice,v))
         pulse=4 if quiet and mode=="brushes" else 2
+        nashville_hats = (plan.get("design") or {}).get("nashville_strum") == 1 and mode != "brushes"
         for t in range(0,12 if fill else 16,pulse):
             voice="ride" if bar.final_hook and t%4==0 else "hat"
             if t==14 and not quiet and turn==2 and mode!="brushes":
                 voice="openhat"
-            v=(62 if not t%4 else 43)+(5 if rising else -6 if quiet else 0)
+            if nashville_hats:
+                v = (76 if not t % 4 else 56) + (4 if rising else -6 if quiet else 0)
+            else:
+                v=(62 if not t%4 else 43)+(5 if rising else -6 if quiet else 0)
             kit.append((t,voice,v+rng.randint(-4,4)))
         if not fill and not quiet and turn==1:
             kit.append((10,"snare",37))

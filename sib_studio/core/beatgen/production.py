@@ -75,6 +75,10 @@ COLORS = {
         ("clean", "cp80", "vibes"), ("grand", "nylon", "strings"),
         ("nylon", "pianet", "flute"), ("jazzgtr", "stage73", "harp"),
         ("cp80", "clean", "cello"), ("steelgtr", "wurli", "glass"))),
+    "anthem": Color("orbit", (118, 146), ("float", "swing", "late"), (
+        ("steelgtr", "clean", "glass"), ("clean", "steelgtr", "vibes"),
+        ("nylon", "felt", "clean"), ("bridgegtr", "stage73", "harp"),
+        ("steelgtr", "cp80", "clean"), ("clean", "felt", "strings"))),
 }
 
 _COLOR_WORDS = {
@@ -83,6 +87,7 @@ _COLOR_WORDS = {
     "bass_first": r"lil['’]? wayne|bass[ -]first rap",
     "conversational": r"lil['’]? dicky|conversational rap|deadpan rap",
     "crossover": r"cardiff (?:brothers|bros)|hook[ -]led rap|crossover rap",
+    "anthem": r"post(?:y| malone)|guitar[ -]trap|pop[ -]trap|melodic guitar trap|anthem(?:ic)? trap",
 }
 _COLOR = re.compile(r"\b(?:" + "|".join(
     f"(?P<{name}>{words})" for name, words in _COLOR_WORDS.items()) + r")\b", re.I)

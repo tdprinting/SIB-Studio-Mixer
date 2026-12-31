@@ -80,6 +80,7 @@ def drums_bus(d, sr, plan, hits=()):
     mic = production_mix.kit_presence(plan)
     road = (band and plan["sounds"]["drums"] in ("kit:country", "kit:roadhouse")
             and country_player.band_performance(plan) == "highway")
+    nashville_mix = natural and (plan.get("design") or {}).get("studio_mix") == 1 and not brushes and not train
     send = sends.route(plan, "drums")
     for v, a in d.items():
         a = _fit(a, n)
@@ -259,6 +260,21 @@ def drums_bus(d, sr, plan, hits=()):
             g *= {"hat": 1.43, "kick": 1.16, "snare": .86, "rim": .71, "openhat": 1.14}.get(v, 1.)
             if send.room == "auto" and v in ("snare", "rim"):
                 room_send += a*.42
+        if nashville_mix:
+            # Real Nashville studio kit presence: punchy kick, cracking snare
+            # in a short studio room, and clear steady 8th-note hi-hats.
+            if v == "kick":
+                a = _eq(a, sr, ("lowshelf", 68, 2.0, .75), ("peak", 285, -2.4, 1.15), ("peak", 2900, 2.2, .95))
+                g *= 1.48
+            elif v in ("snare", "rim"):
+                if v == "snare":
+                    a = _eq(a, sr, ("peak", 205, 1.9, 1.0), ("peak", 4600, 2.4, .85))
+                g *= 1.78 if v == "snare" else 1.35
+                if send.room == "auto":
+                    room_send += a * .48
+            elif v in ("hat", "openhat", "ride"):
+                a = _eq(a, sr, ("highshelf", min(8500, sr * .38), 1.3, .7))
+                g *= 1.75 if v == "hat" else 1.45
         if road:
             g *= {"kick": .815, "rim": .92, "hat": .91, "openhat": .91}.get(v, 1.)
             if send.room == "auto" and v in ("snare", "rim"):
@@ -291,6 +307,9 @@ def bass_bus(a, sr, plan, kick_times_s):
         else:
             drv_db = 9.0 if plan.get("distort808") else 6.0
         a = dsp.saturation(a, sr, drive_db=drv_db, mode="tube", mix=0.38)
+    elif recorded and (plan.get("design") or {}).get("studio_mix") == 1:
+        # Warm fundamental weight + crisp finger/pick articulation for recorded bass.
+        a = _eq(a, sr, ("peak", 85, 1.5, .9), ("peak", 820, 1.4, 1.1))
     a = dsp.compressor(a, sr, threshold_db=-18, ratio=3.0, attack_ms=15, release_ms=150, auto_makeup=True)
     a = dsp.lowpass(a, sr, min(6000, sr * 0.46))
     m = a if a.shape[1] == 1 else a.mean(axis=1, keepdims=True)
@@ -350,7 +369,12 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
                 ("peak", min(4360, sr*.39), reed, 1.4))
     pocket = plan.get("vocal_pocket", True)
     if kind == "chords":
-        a = dsp.highpass(a, sr, 96 if natural else 142, order=4)
+        studio_mix_on = (plan.get("design") or {}).get("studio_mix") == 1
+        a = dsp.highpass(a, sr, (105 if studio_mix_on else 96) if natural else 142, order=4)
+        if natural and studio_mix_on and plan["sounds"].get("chords") in ("live:steelgtr", "live:guitar", "live:nylon"):
+            # Clear acoustic boxiness and add gentle pick sheen; trim hot strum headroom.
+            a = _eq(a, sr, ("peak", 280, -2.6, 1.1), ("highshelf", min(7500, sr * .36), 1.4, .7))
+            a = a * 0.68
         if pocket:
             a = _ms_pocket_eq(
                 a, sr,
@@ -438,6 +462,10 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
             a = _eq(a, sr, ("highshelf", 3400, -4., .72))
         if natural:
             a = _eq(a,sr,("peak",2600,-1.8,1.1))
+            if (plan.get("design") or {}).get("studio_mix") == 1 and plan["sounds"].get("melody") == "live:pedalsteel":
+                # Warm singing steel body, tame upper-mid nasality, add subtle top air.
+                a = _eq(a, sr, ("peak", 440, 1.2, .95), ("peak", 3100, -2.2, 1.2),
+                        ("highshelf", min(8500, sr * .38), 1.0, .7))
         else:
             # Keep the continuous delay's pitch stable. Let the scored throws
             # carry the groove and clear this quieter bed at the next pick.
@@ -448,7 +476,13 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
             if lead_clock is not None:
                 lead_clock.protect(a, direct=direct)
             del direct
-        if focused and automatic and recorded and send.room == "auto":
+        if (natural and (plan.get("design") or {}).get("studio_mix") == 1
+                and plan["sounds"].get("melody") == "live:pedalsteel" and send.room == "auto"):
+            a = room(a, sr, decay_s=2.15, predelay_ms=28, mix=.27)
+        elif ((plan.get("rap") or {}).get("color") == "anthem"
+                and (plan.get("design") or {}).get("studio_mix") == 1 and send.room == "auto"):
+            a = room(a, sr, decay_s=2.3, predelay_ms=30, mix=.25)
+        elif focused and automatic and recorded and send.room == "auto":
             # A longer, quieter space behind held notes. Do not double
             # echoes or turn up an explicitly selected room.
             dark = plan.get("mood") in ("dark", "emotional", "sad", "mysterious", "romantic")

@@ -130,9 +130,14 @@ def calibrate(audio, sr, plan, part):
     if part == "counter" and (not (plan.get("sketch") or {}).get("follow") or plan.get("vocal_hook")):
         return
     natural = plan["style"] == "country" and not country_trap.rhythm_bus(plan, part)
-    target = {"drums": -20 if natural else -15.5, "bass": -21 if natural else -17,
-              "chords": -26 if natural else -25, "melody": -26.5 if natural else -22.5,
-              "counter": -29.5}[part]
+    nashville_mix = natural and (plan.get("design") or {}).get("studio_mix") == 1 and (
+        (plan.get("playing") or {}).get("country") not in ("brushes", "train"))
+    if nashville_mix:
+        target = {"drums": -17.2, "bass": -18.5, "chords": -22.8, "melody": -19.5, "counter": -25.0}[part]
+    else:
+        target = {"drums": -20 if natural else -15.5, "bass": -21 if natural else -17,
+                  "chords": -26 if natural else -25, "melody": -26.5 if natural else -22.5,
+                  "counter": -29.5}[part]
     block = max(1, sr // 10)
     body = audio[:len(audio)//block*block]
     if not len(body):
@@ -144,7 +149,10 @@ def calibrate(audio, sr, plan, part):
         return
     loud = 10 * np.log10(np.percentile(energy[energy > peak * .01], 85))
     # Never amplify noise or defeat a soft kit. Give quiet leads a little help.
-    limit = {"melody": 2.6, "counter": 4., "chords": 1.5 if natural else 0.}.get(part, 0.)
+    if nashville_mix:
+        limit = {"drums": 6.0, "bass": 3.0, "chords": 1.0, "melody": 4.0, "counter": 5.0}[part]
+    else:
+        limit = {"melody": 2.6, "counter": 4., "chords": 1.5 if natural else 0.}.get(part, 0.)
     audio *= 10 ** (float(np.clip(target-loud, -8.5, limit)) / 20)
 
 

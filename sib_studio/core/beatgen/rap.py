@@ -106,6 +106,25 @@ def steady(plan):
     return settings.get("lane")=="orbit" and settings.get("version")==2
 
 
+def anthem_progression(scale, seed, bars=8):
+    """Four-chord anthemic guitar-trap loops with a subtle second-half turnaround lift."""
+    if scale == "major":
+        options = ((0, 4, 5, 3), (0, 4, 3, 5), (1, 4, 0, 3), (3, 0, 5, 4), (0, 5, 3, 4))
+    else:
+        options = ((0, 5, 2, 6), (0, 3, 5, 4), (5, 3, 0, 4), (0, 6, 5, 4))
+    rng = random.Random(seed ^ 0x9057A)
+    head = list(rng.choice(options))
+    if bars <= 4:
+        return head[:bars]
+    # Expand cleanly to 8 bars with an anthemic lift on the final turnaround bar.
+    tail = list(head)
+    if scale == "major" and tail[-1] != 4:
+        tail[-1] = 4 if tail[-2] != 4 else 5
+    elif scale != "major" and tail[-1] not in (4, 6):
+        tail[-1] = 6 if tail[-2] != 6 else 4
+    return (head + tail)[:bars]
+
+
 def vamp(scale, seed):
     """Two bars at home or a four-chord descent. Avoid diminished bass landings."""
     if scale == "major":
@@ -505,6 +524,23 @@ def accompany(plan, bar, degree, keys):
             hits = [(0, 2.85, main, 83)]
         if not verse and i % 4 == 2:
             hits.append((13, 1.38, voices[-1:], 69))
+    elif color == "anthem" and bar.role in ("Verse", "Hook"):
+        # Ringing guitar/keys bed in the verse with a quiet upper answer;
+        # driving two-hit anthemic push with turnaround shimmer in the hook.
+        if verse:
+            if i % 4 == 3:
+                hits = [(0, 6.2, main[:1], 76)]
+            else:
+                dur = 9.2 if (i % 2 == 0 or second) else 10.5
+                hits = [(0, dur, main, 82)]
+                if i % 2 == 0 or second:
+                    hits.append((10 if phase % 2 == 0 else 11, 3.2, high, 69))
+        else:
+            push = 6 if phase % 2 == 0 else 8
+            hits = [(0, 5.8, voices, 88), (push, 4.8, high, 79)]
+            if i % 2 == 1 or bar.final_hook:
+                shimmer = 12 if push == 6 else 14
+                hits.append((shimmer, 1.8 if shimmer == 14 else 2.8, voices[-1:], 72))
     elif lane == "bars":
         hits = [(0, 3.5 if turn % 2 else 5.6, main, 87)]
         if second and i % 2 == 0:

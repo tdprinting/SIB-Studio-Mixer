@@ -733,5 +733,9 @@ def configure(plan, *, auto_emotion=True, manual_comp=False):
         color = character(plan)
         if color:
             cfg["expression"] = color
-    plan["melody"] = write(plan)
+    if cfg.get("nashville_lead") == 1 and plan["sounds"].get("melody") != "live:banjo":
+        from . import cohesion
+        plan["melody"] = cohesion.singing_country_melody(plan)
+    else:
+        plan["melody"] = write(plan)
     plan["counter"] = answers(plan)
