@@ -12,7 +12,8 @@ from sib_studio.core.beatgen import arrangement, compare, engine as E, prompt, r
     ("chords on low felt piano", "felt", "chords", -1),
     ("low piano chords", "piano", "chords", -1),
     ("piano an octave down", "piano", None, -1),
-    ("hard snare and low Rhodes replies", "rhodes", "counter", -1),
+    ("hard snare and low Rhodes replies", "stage73", "counter", -1),
+    ("hard snare and low electric piano replies", "rhodes", "counter", -1),
     ("grand piano one octave higher", "piano", None, 1),
 ])
 def test_direction_belongs_to_the_player(words, role, job, direction):
