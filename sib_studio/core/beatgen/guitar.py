@@ -66,6 +66,10 @@ def soloist(plan):
     if plan.get("sketch") and "melody" in plan.get("edited_parts", ()):
         return None
     if cfg and cfg["solo"]!="off":
+        if cfg["solo"] == "auto":
+            from . import song_lead
+            if song_lead.active(plan):
+                return None
         return next((p for p in ("melody","counter") if active(plan,p) and plan.get(p)),None)
 
 
@@ -222,6 +226,11 @@ class Touch:
     balanced: bool = False
     expressive: bool = False
     swell: float = 0.
+    fretted: bool = False
+    pressure: tuple[float, ...] = ()
+    round_pickup: bool = False
+    release: float = 0.
+    contact: float = 0.
 
 
 def perform(plan,part,score,feel,strength):
@@ -238,6 +247,10 @@ def perform(plan,part,score,feel,strength):
     balanced=expressive or cfg.get("version")==2
     steady=rap.steady(plan)
     natural = (plan.get("design") or {}).get("performance") == 2
+    fretted = (cfg.get("fret_touch") == 1 and expressive and natural and not chords
+               and plan.get("density") != "original" and part not in plan.get("edited_parts", ())
+               and not (plan.get("sketch") or plan.get("reference") or plan.get("instrument_clip")
+                        or plan.get("vocal_fit") or plan.get("custom_sections")))
     electric=plan["sounds"][part] in ("live:clean","live:jazzgtr","live:twang","live:bridgegtr")
     bridge_lead = (part == "melody" and plan["sounds"][part] == "live:bridgegtr"
                    and (plan.get("design") or {}).get("phrase_development") == 1
@@ -248,6 +261,14 @@ def perform(plan,part,score,feel,strength):
     last_gesture=-32
     last_bend=-32
     solo_start=None
+    from . import song_lead
+    focused = (expressive and song_lead.active(plan) and part not in plan.get("edited_parts", ())
+               and cfg.get("mode") != "written")
+    # One hand for this take. Space lets the string ring; Bounce releases
+    # sooner and plays nearer the bridge. Neither moves the written attack.
+    hand = random.Random(cfg["seed"] ^ 0x5354).uniform(.8, 1.18)
+    space = plan.get("take") == "Space" or plan.get("density") == "open"
+    tight = plan.get("take") == "Bounce" or plan.get("mood") in ("hype", "aggressive")
     take=[]
     for t,d,m,v,*_ in sorted(score,key=lambda n:n[0]):
         rng=touch_at(t)
@@ -308,6 +329,22 @@ def perform(plan,part,score,feel,strength):
                     soft = True
                     velocity = max(1, round(velocity*(.87 if reply else .94)))
             answer = natural and not solo and connected and abs(m-last) >= 2
+            if fretted:
+                # A fifth-fret change on every return sounds like a pitch
+                # wheel. Re-pick the wide jumps, reserving that long slide
+                # for a pickup, a solo or a specific playing request.
+                if abs(m-last) > 3 and not cfg["feature"] and t % 16 < 12:
+                    answer = False
+                if prev and last == m and -.03 <= gap < .07:
+                    # Let the fingertip stop a repeated note just before
+                    # its next attack, without moving the pick off the grid.
+                    pt, pd, pm, pv, old = take[-1]
+                    stop = min(.034*unit, .18*(s-pt))
+                    if s-pt > .09*unit:
+                        take[-1] = (pt, min(pd, s-pt-stop), pm, pv, old)
+                if bridge_lead and solo and connected and (down % 4 or m >= 71):
+                    soft = True
+                    velocity = max(1, round(velocity*.91))
             room = t-last_gesture >= (11 if solo else 28)
             if (room and connected and cfg["slides"] and sec>.14 and
                     ((intro and 2<=t%16<=6) or (detail and rng.random()<.2)
@@ -315,6 +352,8 @@ def perform(plan,part,score,feel,strength):
                 mode,soft="slide",True
                 start=float(last-m)
                 speed=min(sec*.46,.026+.011*abs(start))
+                if fretted:
+                    speed = min(sec*.40, .020 + (.009 if electric else .007)*abs(start))
             elif (room and cfg["bends"] and sec>.36 and m>=56 and t-last_bend>=24
                     and ((solo and t%16>=8) or (detail and rng.random()<.17))):
                 mode="bend"
@@ -371,7 +410,23 @@ def perform(plan,part,score,feel,strength):
                 noise="gtr_fingers"
             elif prev and gap>.14 and rng.random()<.28:
                 noise="gtr_release"
-        touch=Touch(string,mode,start,speed,depth,rng.uniform(4.55,5.95),noise,soft,balanced,expressive)
+        contact = release = 0.
+        if focused and mode != "mute" and not solo:
+            # A small early release stops a short upstroke. Allow a long
+            # picked note to keep its sampled decay until a new fret wins.
+            ring = .58 if space else .30 if tight else .46
+            if chords:
+                ring = .40 if cfg["mode"] == "pick" else .34
+            release = min(ring, .15+.62*sec)
+            if not electric:
+                release *= .88
+            if plan["sounds"][part] in ("live:clean", "live:jazzgtr") and mode == "plain":
+                touch_level = min(1., max(0., (velocity-48)/46.))
+                contact = hand*(.095+.25*touch_level)*(.54 if soft else 1.)
+                contact *= .68 if space or chords else 1.15 if tight else 1.
+        touch=Touch(string,mode,start,speed,depth,rng.uniform(4.55,5.95),noise,soft,balanced,expressive,
+                    fretted=fretted and mode=="slide",round_pickup=fretted and bridge_lead,
+                    release=release, contact=contact)
         take.append((s,duration,m,velocity,touch))
         prev=t,d,m
     take.sort(key=lambda n:n[0])
@@ -392,6 +447,10 @@ def pitch(touch,seconds):
         lead=.025 if touch.mode=="bend" else .0
         x=np.clip((seconds-lead)/max(.001,touch.speed-lead),0.,1.)
         value=touch.start*(1-x*x*(3-2*x))
+        if touch.fretted and touch.mode=="slide":
+            # The string briefly settles at each fret on the way to the
+            # target. The continuous curve also drives exported MIDI bends.
+            value = value - .125*np.sin(2*np.pi*value)
     if touch.depth:
         age=np.maximum(seconds-max(.19,touch.speed+.035),0.)
         cycles=2*np.pi*touch.rate*age
@@ -431,6 +490,28 @@ def _calibrate(wave, midi, sr):
     cents = 1200*np.log2(period/lag)
     correction = -cents*.87 if 3<abs(cents)<32 else 0.
     return trim, gain, correction
+
+
+def _pickup_eq(wave, sr):
+    """Find a dominant upper partial on this stroke, past the pick transient."""
+    from .. import dsp
+    body = wave[round(.038*sr):round(.178*sr)]
+    if len(body) < .06*sr:
+        return None
+    n = 1 << (len(body)-1).bit_length()
+    # A stereo recording can have different phase at the two microphones.
+    # Sum their power rather than measuring just what survives a mono sum.
+    windowed = body*np.hanning(len(body))[:, None]
+    power = np.sum(abs(np.fft.rfft(windowed, n, axis=0))**2, axis=1)
+    lo, hi = round(1230*n/sr), min(len(power), round(3550*n/sr))
+    total = float(power.sum())
+    if lo >= hi or total < 1.e-7:
+        return None
+    peak = lo + int(np.argmax(power[lo:hi]))
+    share = float(power[peak-3:peak+4].sum())/total
+    if share <= .13:
+        return None
+    return dsp.biquad_sos("peak", peak*sr/n, sr, q=2.35, gain_db=-min(5.2, (share-.13)*13))
 
 
 def _warp(wave,touch,n,sr,cents=0.):
@@ -475,6 +556,48 @@ def _bridge_grip(signal, string, note, attack):
     return spread
 
 
+def _pick_attack(signal, contact, midi, stroke, index, sample, sr, cache):
+    """Blend just the front of a real bridge pickup into a round neck tone.
+
+    Match the pitch and the onset, then keep the bright component of the
+    pick. No second sustained note, sample rotation or new MIDI event.
+    """
+    roots = index.get("bridgegtr")
+    if not roots or len(signal) < .046*sr:
+        return
+    root = min(roots, key=lambda k: (abs(midi-k), k))
+    if abs(root-midi) > 3:
+        return
+    takes = roots[root].get(0)
+    if not takes:
+        return
+    file = takes[stroke % len(takes)]
+    key = file, midi-root
+    if key not in cache:
+        raw = sample(file, midi-root, sr)
+        trim, _, _ = _calibrate(raw, midi, sr)
+        front = raw[trim:trim+round(.162*sr), 0]
+        # Subtract the earlier position of the string to emphasize the
+        # high partials of just this pick. Fade before the steady tone.
+        lag = max(1, round(sr*.0001))
+        edge = np.zeros_like(front)
+        edge[lag:] = front[lag:] - front[:-lag]
+        edge *= np.linspace(1., 0., len(front), dtype=np.float32)**1.4
+        cache[key] = edge
+    n = min(len(cache[key]), len(signal))
+    if n < 8:
+        return
+    body, edge = signal[:n, 0], cache[key][:n]
+    level = float(np.dot(body, body))
+    power = float(np.dot(edge, edge))
+    if min(level, power) <= 1.e-10:
+        return
+    # Do not change the level or polarity of the fundamental.
+    common = float(np.dot(body, edge))/level
+    amount = min(.83, contact*(level/power)**.5)
+    signal[:n] += ((edge-common*body)*amount)[:, None]
+
+
 def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
     """Recorded attacks and hand noises with independent string releases."""
     out=np.zeros((frames,2),np.float32)
@@ -491,6 +614,7 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
         next_by_string[touch.string]=round((t+overlap)*sr)
     waves={}
     picks={}
+    pickup_filters={}
     def pick(group,m,hard,balance=False,*,skip=False):
         root=min(index[group],key=lambda k:(abs(m-k),k))
         file=stroke(group,root,hard,counts,index)
@@ -534,11 +658,23 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
         release=.035 if mute else .12 if touch.string<0 else .28
         if touch.expressive and touch.string<0 and not mute:
             release=.19
+        if touch.release:
+            release=touch.release
         end=min(frames,limits.get(i,frames),a+len(wave),a+round(sr*(d+release)))
         n=end-a
         if n<3:
             continue
         signal=_warp(wave,touch,n,sr,cents)*(gain*(v/112.)**1.23)
+        if touch.contact:
+            _pick_attack(signal, touch.contact, m, i, index, sample, sr, picks)
+        if touch.round_pickup and name=="bridgegtr":
+            from .. import dsp
+            # Cache coefficients, not a second copy of each long recording.
+            # Filtering the played portion also leaves the shared takes dry.
+            key=file,m-root
+            if key not in pickup_filters:
+                pickup_filters[key]=_pickup_eq(wave,sr)
+            signal=dsp.sosfilt(pickup_filters[key],signal)
         if name=="bridgegtr" and touch.string>=0:
             # Looking up a companion must not consume the next pick.
             # The high frets have one dynamic, the lower frets two.
@@ -569,7 +705,14 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
             k=min(n,round(sr*(.014 if touch.soft else .005)))
             signal[:k]*=np.linspace(.045,1,k,dtype=np.float32)[:,None]
         fade=min(n,max(round(.012*sr),n-round(d*sr)))
-        signal[-fade:]*=(np.linspace(1,0,fade,dtype=np.float32)**2)[:,None]
+        tail = np.linspace(1, 0, fade, dtype=np.float32)
+        if touch.release:
+            # A fingertip settling back on the string, free of a sudden
+            # change in slope at the end of a sustained note.
+            tail *= tail*(3.-2.*tail)
+        else:
+            tail *= tail
+        signal[-fade:] *= tail[:, None]
         out[a:end]+=signal
         if sound and sound in index:
             rel=touch.noise=="gtr_release"

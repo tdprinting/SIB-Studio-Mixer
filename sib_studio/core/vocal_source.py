@@ -220,16 +220,13 @@ def _mix(folder, song, cache, clips, rate, start, end):
         if gain:
             seg *= 10 ** (gain / 20)
         dst = out[a-start:b-start]
-        if not (c.fade_in or c.fade_out):
+        _integer(c.fade_in)
+        _integer(c.fade_out)
+        weights = c.fade_weights(lo, hi)
+        if weights is None:
             dst[:] = seg
             continue
-        w = np.ones((b-a, 1), np.float32)
-        for fade, offset, ramp in ((c.fade_in, lo, w), (c.fade_out, c.length-hi, w[::-1])):
-            m = min(_integer(fade), c.length)
-            count = min(len(w), m-offset)
-            if count > 0:
-                x = np.arange(offset, offset+count) / max(1, m-1)
-                ramp[:count, 0] *= np.sqrt(x.astype(np.float32))
+        w = weights[:, None]
         dst *= 1 - w
         dst += seg * w
     return out
@@ -271,8 +268,7 @@ def _file(path, sr):
     # decode time and output size, with an extra second to detect excess audio.
     exe = audio_io.find_ffmpeg()
     if not exe:
-        from .phone_audio import decode
-        data, limited = decode(path, sr, 2, MAX_SECONDS)
+        data, limited = audio_io.decode_memo(path, sr, 2, MAX_SECONDS)
         if limited:
             raise ValueError(_TOO_LONG)
         return data

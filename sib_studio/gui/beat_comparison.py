@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from . import theme
 from .workers import run_task
-from ..core.beatgen import compare, engine, producer, sounds
+from ..core.beatgen import compare, engine, sounds, workstation
 
 
 class _Wave(QWidget):
@@ -189,7 +189,7 @@ class BeatComparison(QDialog):
         def work(task):
             def cancelled():
                 return task.cancelled
-            takes = plans or producer.shortlist(**opts, cancel=cancelled)
+            takes = plans or workstation.compose(True, **opts, cancel=cancelled)
             sections = compare.shared(takes)
             if not sections:
                 raise ValueError("Choose an arrangement with a shared four-bar section.")

@@ -70,14 +70,33 @@ def kit_presence(plan):
         return "after_hours"
 
 
+def balance_hats(plan):
+    """Meter both printed and untreated cymbals on newly recorded kits."""
+    design = plan.get("design") or {}
+    if (design.get("stick_motion") != 1 or not active(plan)
+            or not (design.get("drill_hands") == 1 or studio_depth.active(plan))
+            or plan.get("palette") != "session"
+            or plan.get("kit_source") or plan.get("sketch") or plan.get("density") == "original"
+            or plan.get("style") == "country"
+            or (plan.get("treatment") and not plan["treatment"].get("enabled"))):
+        return False
+    from . import session
+    return plan["sounds"]["drums"].removeprefix("kit:") in session.KITS and session.installed()
+
+
 def kit_attacks(plan, hits, sr):
     """Locate the recorded strikes that set the drum balance for this take."""
-    if not hits or not studio_kit(plan):
+    if not hits:
+        return {}
+    studio = studio_kit(plan)
+    # West Coast and pop may have an untreated player with no texture
+    # insert. Keep the rest of that kit dry, and still meter the cymbals.
+    if not studio and not balance_hats(plan):
         return {}
     from . import drums
     events = {}
     for t, voice, velocity in drums.swing_hits(hits, drums.swing_for(plan)):
-        if voice in _STRIKES:
+        if voice in (_STRIKES if studio else ("hat", "openhat")):
             events.setdefault(voice, []).append((int(t*(15./plan["bpm"])*sr), velocity))
     return events
 
@@ -145,6 +164,8 @@ _STRIKES = {"hat": (-20., 6.7), "openhat": (-21., 6.), "rim": (-19.5, 5.),
 def strike_gain(plan, voice, audio, sr, strokes, gain):
     """Set one fader per mic, retaining dynamics, alternate samples and rolls."""
     width = round(.04*sr)
+    cymbal = voice in ("hat", "openhat") and balance_hats(plan)
+    peaks = []
     readings = []
     for i, (at, v) in enumerate(strokes):
         if v < 42 or at < 0 or at+width > len(audio):
@@ -157,6 +178,8 @@ def strike_gain(plan, voice, audio, sr, strokes, gain):
         power = float(np.einsum("ij,ij->", x, x))/x.size
         if power > 1.e-7:
             readings.append(power*(127./v)**2.3)
+            if cymbal:
+                peaks.append(float(np.max(np.abs(x)))*(127./v)**1.15)
     if not readings:
         return gain
     # Undo only the performance velocity when metering. Do not normalize
@@ -182,6 +205,21 @@ def strike_gain(plan, voice, audio, sr, strokes, gain):
             limit += 6.
         elif plan["style"] == "rnb":
             limit += 1.5
+    if cymbal:
+        if voice == "hat" and (plan.get("design") or {}).get("hat_style") == "sixteenths":
+            target -= 1.65
+        if not studio_kit(plan):
+            # A close but unprocessed stick can sit 20 dB below the
+            # backbeat after the rap fader. Keep a softer articulation.
+            # The longer, partly open sample stays audible well after
+            # that first 40 ms. Leave more room under its decay.
+            limit = 10.5 if voice == "hat" else 5.5
+            target -= 2.
+        # A tightly closed hat can have a very brief, bright crest even
+        # when its body measures quietly. Reserve headroom for the kick.
+        # Set one ceiling for the whole mic, leaving the rolls untouched.
+        ceiling = (-4. if voice == "hat" else -3.) - 20*np.log10(np.percentile(peaks, 75)*gain)
+        return gain*10**(float(np.clip(min(target-ref, ceiling), -4., limit))/20.)
     return gain*10**(float(np.clip(target-ref, -1.8, limit))/20.)
 
 
@@ -422,7 +460,11 @@ def hands(plan, bar, hits):
     back = {round(t) for t,v,w in hits if v in balance.BACK and w >= 62}
     # On returning to half time the side stick on three can be softer than
     # a snare ghost. Keep that downstroke and lift the hat above it.
-    if half_time and any(abs(t-8) < .16 and v in balance.BACK for t,v,_ in hits):
+    # A softer half-time snare can become a cross-stick in the verse.
+    # Its *position* distinguishes it from a quiet fill. Keep the original
+    # velocity, even as humanization moves it below the ghost threshold.
+    anchor = half_time or plan["rhythm"].get("backbeat_anchor") == 1
+    if anchor and any(abs(t-8) < .16 and v in balance.BACK for t,v,_ in hits):
         back.add(8)
     kicks = {round(t) for t,v,w in hits if v == "kick"}
     cuts = [n for n in hits if n[1] in ("hat", "openhat")]
@@ -476,7 +518,7 @@ def hands(plan, bar, hits):
             weight = 1.025 if step == accent else .88 if step >= 12 else .925
             w = min(127, max(1, round(w*(1.+(weight-1.)*min(1., 4*plan["humanize"])))))
         elif (v in balance.BACK and w < 62 and (spare or verse or side)
-              and not (half_time and abs(t-8) < .16)):
+              and not (anchor and abs(t-8) < .16)):
             continue
         elif v in ("perc", "shaker", "accents") and (verse or spare) and step in pulse | back:
             continue
@@ -596,7 +638,8 @@ def _ride(audio, changes, width, *, sides=False):
 
     def apply(segment, gain):
         if not sides:
-            segment *= gain
+            if isinstance(gain, np.ndarray) or gain != 1.:
+                segment *= gain
         elif isinstance(gain, np.ndarray) or gain != 1.:
             for i in range(0, len(segment), 131072):
                 left, right = segment[i:i+131072].T
@@ -786,6 +829,49 @@ def _deep_balance(audio, sr, block, weighted, trim, crossover):
     right[:] = left
 
 
+def player_margin(plan, part):
+    """Headroom above a player's usual strong notes before easing an accent."""
+    if ((plan.get("design") or {}).get("player_dynamics") != 1 or not active(plan)
+            or not studio_depth.active(plan) or part in plan.get("edited_parts", ())
+            or plan.get("sketch") or plan.get("instrument_clip") or plan.get("vocal_fit")
+            or plan.get("custom_sections") and not plan.get("_audition", {}).get("generated_form")):
+        return None
+    sound = plan["sounds"].get(part)
+    if part == "melody" and not plan.get("vocal_hook") and (plan.get("guitar") or {}).get("solo") != "on":
+        if sound in ("live:bridgegtr", "live:twang"):
+            return 1.7
+        if sound in ("live:clean", "live:nylon", "live:jazzgtr", "live:steelgtr", "live:guitar"):
+            return 2.65
+    if part == "counter" and sound == "live:chimes":
+        return 1.6
+    if part == "bass" and sound in ("live:upright", "live:pickbass", "live:bass", "live:softbass"):
+        return 1.95
+    if part == "chords" and sound in ("live:grand", "live:c5grand", "live:piano", "live:stage73"):
+        return 4.25
+    return None
+
+
+def _ease_accents(audio, block, energy, reference, margin):
+    """Catch an occasional punched note using the existing 200 ms meter.
+
+    Start the fader before the pick arrives and let go over the decay.
+    Stereo, printed stems and a soloed instrument follow the same move.
+    """
+    excess = 10*np.log10(np.maximum(energy, 1.e-12)) - (reference+margin)
+    if len(excess) < 5 or np.max(excess) <= 0:
+        return
+    cut = np.clip(.7*excess, 0., 1.85)
+    # Keep the release out of the way of the next note. A pair of loud
+    # strokes shares one ride instead of dipping twice in quick succession.
+    envelope = cut.copy()
+    envelope[:-1] = np.maximum(envelope[:-1], .38*cut[1:])
+    envelope[1:] = np.maximum(envelope[1:], .68*cut[:-1])
+    envelope[2:] = np.maximum(envelope[2:], .28*cut[:-2])
+    blocks = np.flatnonzero(np.diff(envelope, prepend=-1.))
+    changes = [(int(i)*block, 10**(-float(envelope[i])/20)) for i in blocks]
+    _ride(audio, changes, block//2)
+
+
 def ride(audio, sr, plan, part, sections, sps, *, score=None):
     """Balance active tones after effects and ducking, before the user's faders.
 
@@ -795,12 +881,17 @@ def ride(audio, sr, plan, part, sections, sps, *, score=None):
     """
     if not active(plan) or part not in ("drums", "bass", "chords", "melody", "counter"):
         return
-    depth = studio_depth.active(plan) and part not in plan.get("edited_parts", ())
+    from . import song_lead
+    generated = part not in plan.get("edited_parts", ())
+    depth = studio_depth.active(plan) and generated
+    focused = generated and song_lead.active(plan)
     player, line = None, ()
     featured = ()
-    if (depth and plan["design"].get("section_balance") == 1 and part in ("chords", "melody", "counter")
-            and any(role in ("Verse", "Hook", "Bridge", "Intro", "Outro") for role, *_ in sections)):
+    sectional = (depth and plan["design"].get("section_balance") == 1
+                 and any(role in ("Verse", "Hook", "Bridge", "Intro", "Outro") for role, *_ in sections))
+    if (sectional or focused) and part in ("chords", "melody", "counter"):
         _section_width(audio, part, sections, sr*sps)
+    if sectional and part in ("chords", "melody", "counter"):
         player, line = _verse_player(plan, score)
         if part == "counter" and score and bridge_lead(plan):
             featured = score.get("counter", ())
@@ -812,6 +903,7 @@ def ride(audio, sr, plan, part, sections, sps, *, score=None):
     def measure(a):
         return 10*np.log10(max(1.e-10, float(np.percentile(a, 80))))
     reference = measure(energy[energy > threshold])
+    margin = player_margin(plan, part)
     country = plan["style"] == "country" and not country_trap.rhythm_bus(plan, part)
     voice = part == "counter" and plan["sounds"].get("counter") == "live:voxair"
     targets = {"drums": -21.45, "bass": -21.55, "chords": -25.45,
@@ -842,16 +934,50 @@ def ride(audio, sr, plan, part, sections, sps, *, score=None):
     # isolated vocal chop or edited part must retain its dynamics.
     limit = {"drums": .25, "bass": .65, "chords": 4., "melody": 1.9,
              "counter": 3.1 if voice else 1.8}[part]
+    if margin is not None and part == "chords":
+        # Let a softly played piano approach its target under a strong
+        # walking bass. The same peak and section limits still apply.
+        limit = 6.3
     if depth and country and not voice and part in ("melody", "counter"):
         limit = 6.5 if part == "counter" else 3.5
     limit = min(limit, 20*np.log10(.58/max(float(np.max(audio)), -float(np.min(audio)), 1.e-6)))
     trim = float(np.clip(target-reference, -4.8, limit))
+    if (margin is not None and part == "bass"
+            and plan["sounds"][part] in ("live:pickbass", "live:upright")):
+        trim -= min(1.35, max(0., (reference+trim+25.3)*.65))
+    if country and part == "drums" and plan["sounds"][part] == "kit:brushroom":
+        from . import country_player
+        if country_player.phrasing(plan, part):
+            # Keep the lighter dynamic after the kit's peak normalization.
+            trim -= .7
     if depth and part == "bass" and studio_depth.sub_profile(plan):
         from . import sub_bass
         if sub_bass.voice(plan) == "round":
             trim += _sub_trim(audio, block, trim, feel == "float" or plan["style"] == "rnb")
         if tone(plan, part) == "sub":
             _deep_balance(audio, sr, block, energy, trim, country_trap.active(plan))
+    if focused:
+        source = plan["sounds"].get(part)
+        # A sustaining part stays above the level of a short drum transient
+        # for most of the bar. Leave the downbeat and the lead audible.
+        if part == "bass":
+            if source == "synth:808":
+                trim -= float(np.clip(.48*(reference+trim+23.6), .25, 1.5))
+            elif source == "live:pickbass" and margin is not None:
+                trim -= .55
+            else:
+                trim -= float(np.clip(.6*(reference+trim+25.), .7, 1.95))
+        elif part == "chords" and source in ("live:strings", "live:horn", "live:brass", "live:drawbar"):
+            # A dark registration can already be several dB behind the
+            # melody after filtering. Only pull down a prominent bed.
+            trim -= float(np.clip(.7*(reference+trim+28.), 0., 1.8))
+        elif part == "melody":
+            if source in ("live:strings", "live:solo", "live:brass", "live:trumpet"):
+                trim -= 1.45
+            elif source in ("live:clean", "live:bridgegtr", "live:twang", "live:pedalsteel", "live:nylon"):
+                trim -= .85
+            elif source == "live:felt":
+                trim += .95
     changes = []
     reach = round(sr*sps*3)
     offset = 0
@@ -873,6 +999,8 @@ def ride(audio, sr, plan, part, sections, sps, *, score=None):
                 # verse when the top line drops out, with a softer rhythm bed.
                 verse = role == "Verse"
                 bias = {"drums": -1., "bass": -.55, "chords": .6}.get(part, 0.) if verse else 0.
+                if verse and focused and part == "bass" and "drums" in parts:
+                    bias -= .6 if plan["sounds"][part] == "synth:808" else 1.
                 if (verse and line and part in ("chords", player)
                         and "chords" in parts and {"drums", "bass"}.intersection(parts)):
                     # With a complete tune the verse needs less harmonic support
@@ -890,3 +1018,6 @@ def ride(audio, sr, plan, part, sections, sps, *, score=None):
                                      (offset-length)*16, offset*16, start, end, reach, gain)
         changes.append((start, 10**(gain/20)))
     _ride(audio, changes, reach)
+    if margin is not None:
+        # If the entire player is already quiet, retain the contrast.
+        _ease_accents(audio, block, energy, max(reference, target-trim-1.), margin)

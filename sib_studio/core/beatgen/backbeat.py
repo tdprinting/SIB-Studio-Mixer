@@ -29,7 +29,9 @@ def style_text(text):
 
 
 def request(text, *, excluded=()):
-    text = " ".join((text or "").lower().split())
+    from . import prompt
+    # A named kit chooses recordings. Its name must not replace a written snare.
+    text = prompt.KIT_REQUEST.sub(" ", " ".join((text or "").lower().split()))
     if re.search(r"\b(?:(?:no|without|skip|mute|remove) (?:the |any )?back[ -]?beat|back[ -]?beat off)\b", text):
         return "off"
     if re.search(r"\b(?:original|classic|as arranged) back[ -]?beat\b", text):

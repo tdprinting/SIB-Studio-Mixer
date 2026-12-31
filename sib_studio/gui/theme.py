@@ -651,6 +651,11 @@ def apply(app, name: str | None = None, persist: bool = False):
         app.setStyle("Fusion")
         install_font_substitutes()
         _STYLE_INSTALLED = True
-    app.setPalette(palette(key))
-    app.setStyleSheet(STYLESHEET)
+    colors = palette(key)
+    if app.palette() != colors:
+        app.setPalette(colors)
+    # Qt invalidates every child, even hidden sequencer cells, when given
+    # the same stylesheet. Selecting the current skin should be a no-op.
+    if app.styleSheet() != STYLESHEET:
+        app.setStyleSheet(STYLESHEET)
     return key

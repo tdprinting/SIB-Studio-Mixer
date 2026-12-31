@@ -49,7 +49,8 @@ def releases(plan, notes, hits, chart):
         idx = int(start//16)
         if sound == "kick":
             kicks.add(idx)
-        if sound in ("clap", "snare", "rim", "snap") and vel >= 65:
+        if sound in ("clap", "snare", "rim", "snap") and (vel >= 65 or (
+                plan["rhythm"].get("backbeat_anchor") == 1 and abs(start % 16 - 8) < .16)):
             anchors.setdefault(idx, []).append(start)
     swing = drums.swing_for(plan)
     feel = flow.mode(plan)
@@ -155,6 +156,10 @@ def _tone(audio, sr, plan, part):
         gain, shelf, hz = -1.65, -2.1, 1150.
     elif source == "live:chimes":
         gain, shelf, hz = (-2.9 if part == "melody" else -1.6), -3., 2250.
+        if part == "counter" and production_mix.player_margin(plan, part) is not None:
+            # A brief bell answer can outshine the lead even with lower
+            # 200 ms energy. Leave the mallet intact and soften its ring.
+            gain, shelf, hz = -4.1, -6., 1650.
     elif source == "live:bridgegtr":
         gain, shelf, hz = (-1.45 if part == "melody" else -.65), -2.6, 1650.
     elif source == "live:trumpet" and part == "counter":

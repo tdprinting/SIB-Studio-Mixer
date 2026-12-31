@@ -820,16 +820,37 @@ def glow(widget: QWidget, color: str | None = None, radius: float = 18.0):
     return widget._sib_glow
 
 
+class _FirstTouch(QObject):
+    """One observer for all buttons. Only build animation objects on first use."""
+
+    def eventFilter(self, obj, ev):
+        if ev.type() not in (QEvent.Enter, QEvent.MouseButtonPress) or not obj.isEnabled():
+            return False
+        if not dur(150):
+            return False
+        obj.removeEventFilter(self)
+        if getattr(obj, "_sib_ripple", None) is None:
+            obj._sib_ripple = ButtonRipple(obj)
+            # The new filter will receive future events. Don't miss the one
+            # that actually created it, including a first touch-screen press.
+            obj._sib_ripple.eventFilter(obj, ev)
+        return False
+
+
 def polish_buttons(root: QWidget):
     """Attach smooth hover sheen + click ripple animations to buttons inside `root` (idempotent)."""
     buttons = list(root.findChildren(QPushButton)) + list(root.findChildren(QToolButton))
     if isinstance(root, (QPushButton, QToolButton)):
         buttons.append(root)
+    app = QGuiApplication.instance()
+    if getattr(app, "_sib_first_touch", None) is None:
+        app._sib_first_touch = _FirstTouch(app)
     for b in buttons:
         if b.objectName() in ("tiny", "quietButton", "navCollapse"):
             continue
         if getattr(b, "_sib_ripple", None) is None:
-            b._sib_ripple = ButtonRipple(b)
+            # Reinstalling an existing Qt filter does not duplicate it.
+            b.installEventFilter(app._sib_first_touch)
         if b.objectName() == "primary" and getattr(b, "_sib_glow", None) is None:
             b._sib_glow = HoverGlow(b, color=None, radius=18.0)
 

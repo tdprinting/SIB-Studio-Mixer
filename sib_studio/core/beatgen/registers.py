@@ -214,6 +214,80 @@ def lead(plan, score, chart):
             _place(line, start, end, low, high, player=sound, left=left, right=right)
 
 
+def _low_grip(pitches, root):
+    """Settle the left hand below middle C without stacking thirds on the sub.
+
+    Test octave placements of the written keys. Keep one pitch per finger,
+    including repeated octaves. Fingering applies to the whole bar, so a
+    broken chord and the struck version agree through a section change.
+    """
+    from itertools import product
+    keys = sorted(set(pitches))
+    if not keys or len(keys) > 6:
+        return {}
+    if len(keys) == 1:
+        m = keys[0]
+        return {m: m-12 if m >= 57 else m}
+
+    def cost(candidate):
+        played = sorted(candidate)
+        # The lower we go, the more space the left hand needs. Keep
+        # the right hand close so an answering melody can still sit on top.
+        low, top = played[0], played[-1]
+        penalty = .8*abs(low-46) + .45*abs(top-62)
+        for a, b in zip(played, played[1:]):
+            if a == b:
+                return float("inf")
+            room = 7 if a < 50 else 5 if a < 54 else 3 if a < 59 else 1
+            penalty += 5*max(0, room-(b-a)) + .6*max(0, b-a-12)
+        if low % 12 == root:
+            penalty -= 2.7
+        # Prefer preserving the order of an arpeggio to crossing hands.
+        return penalty + 2*sum(a > b for a, b in zip(candidate, candidate[1:]))
+
+    choices = [(m, m-12) if m >= 53 else (m,) for m in keys]
+    return dict(zip(keys, min(product(*choices), key=cost)))
+
+
+def keyboards(plan, score, chart):
+    """Apply a written register request to the piano's own phrases only."""
+    requested = (plan.get("design") or {}).get("keyboard_ranges")
+    if (not requested or plan.get("vocal_fit") or plan.get("reference") or plan.get("sketch")
+            or plan.get("instrument_clip") or plan.get("songbook")):
+        return
+    from . import beat_switch, performance, prompt, songcraft
+    sounds = prompt.player_sounds("piano")
+    for part in ("chords", "melody", "counter"):
+        direction = requested.get(part)
+        if (direction not in (-1, 1) or plan["sounds"][part] not in sounds
+                or part in plan.get("edited_parts", ()) or (part == "counter" and voices.active(plan))):
+            continue
+        line = score[part]
+        skip = set()
+        if part == "chords" and (window := beat_switch.key_window(plan)):
+            skip.update(range(window[1]//16, window[2]//16))
+        if part == "melody" and songcraft.active(plan, "trade_leads"):
+            skip.update(int(n[0]//16) for n in performance._divide(plan, line)[1])
+        # Work from the untransposed chart. The manual octave control is
+        # applied afterwards, so its up/down buttons still undo each other.
+        for i, notes in groupby(enumerate(line), lambda row: int(row[1][0]//16)):
+            if i in skip or not 0 <= i < len(chart):
+                continue
+            group = list(notes)
+            if part == "chords" and direction < 0:
+                grip = _low_grip([n[2] for _, n in group], chart[i][0].root_pc)
+            else:
+                grip = {}
+            for j, (t, d, m, v) in group:
+                if part == "chords" and direction < 0:
+                    pitch = grip.get(m, m)
+                else:
+                    pitch = m + 12*direction
+                    if not 39 <= pitch <= 96:
+                        continue
+                line[j] = (t, d, pitch, v)
+
+
 def replies(plan, score):
     """A new reply may cross a bar line. A rest gives the player time to move."""
     if ((plan.get("design") or {}).get("reply_register") != 1 or voices.active(plan)
@@ -222,6 +296,12 @@ def replies(plan, score):
         return
     line = score["counter"]
     low, high = bounds(plan["sounds"]["counter"])
+    if ((plan.get("design") or {}).get("player_replies") == 1
+            and plan["sounds"]["counter"] == "live:sax" and not plan.get("custom_sections")
+            and not plan.get("vocal_fit")):
+        # The tenor's top samples are bright, projected solo notes. Keep
+        # a backing phrase together in the warmer middle of this recording.
+        low, high = 53, 75
     solos = set(getattr(line, "solos", ())) | set(getattr(score["melody"], "solos", ()))
     swing = drums.swing_for(plan)
     rest = .26*plan["bpm"]/15

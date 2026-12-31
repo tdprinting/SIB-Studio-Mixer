@@ -250,18 +250,23 @@ def shape(plan, score, chart):
         notes[j] = (t, d, min(options, key=cost), v)
 
 
-def perform(plan, score, chart):
+def perform(plan, score, chart, *, before_edits=False):
     """Phrase actual written strokes. Preserve rests, pitches, slides and lyric handoffs."""
     emotion, arc = settings(plan)
     if emotion == "plain" and arc == "steady" or not chart:
         return
     states = [_direction(bar, emotion, arc) for bar, _, _ in chart]
     edits = set(plan.get("edited_parts", ()))
-    hook_edits = (plan.get("rhythm") or {}).get("hook_edits")
+    rhythm = plan.get("rhythm") or {}
+    hook_edits = None if before_edits else rhythm.get("hook_edits")
+    if hook_edits and rhythm.get("hook_touch") == 1:
+        edits.add("drums")  # already performed before the sequencer overrides
+        # A kick adjustment does not take ownership of the bass dynamics.
+        hook_edits = None
     if hook_edits and (plan.get("design") or {}).get("studio_pocket") != 1:
         edits.update(("drums", "bass"))
     for part in ("chords", "melody", "counter", "drums", "bass"):
-        if part in edits:
+        if part in edits or part not in score:
             continue
         notes = score[part]
         singer = part == "counter" and bool(plan.get("vocal_hook"))

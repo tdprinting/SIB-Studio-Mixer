@@ -75,6 +75,9 @@ export function sheet(title,...items){
  if(!$('#sheet').open)$('#sheet').showModal()
 }
 export const close=()=>$('#sheet').close()
+// A closed chooser must not retain every File in a large desktop project.
+// A button can open the next sheet before this close event arrives.
+$('#sheet').onclose=()=>{if(!$('#sheet').open)$('#options').replaceChildren()}
 $('#dismiss').onclick=close
 export const pretty=s=>s.charAt(0).toUpperCase()+s.slice(1).replaceAll('_',' ')
 export const clock=t=>Math.floor((t||0)/60)+':'+String(Math.floor((t||0)%60)).padStart(2,'0')
@@ -117,10 +120,10 @@ function refreshMeter(){
 for(const event of ['play','pause','ended'])player.addEventListener(event,refreshMeter)
 document.addEventListener('visibilitychange',refreshMeter)
 function quiet(){
- document.body.classList.toggle('quiet',document.hidden||!$('#status').hidden||$('#record').classList.contains('recording'))
+ document.body.classList.toggle('quiet',document.hidden||!$('#status').hidden||!!$('#capture .recording'))
 }
 document.addEventListener('visibilitychange',quiet)
-new MutationObserver(quiet).observe($('#record'),{attributes:true,attributeFilter:['class']})
+new MutationObserver(quiet).observe($('#capture'),{subtree:true,attributes:true,attributeFilter:['class']})
 new MutationObserver(quiet).observe($('#status'),{attributes:true,attributeFilter:['hidden']})
 quiet()
 reduced.addEventListener('change',refreshMeter)

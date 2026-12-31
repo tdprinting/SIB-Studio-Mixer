@@ -99,7 +99,8 @@ def defaults(plan):
         feature = re.search(r"\b(?:instrumentals?|anthem|song|music|ballad)\b", text, re.I)
         # Leave room on backing tracks. Give a full instrumental a second
         # voice on the return, and vary the arrangement across generic beats.
-        if requested or (requested is None and plan.get("density") not in ("open", "original")
+        if requested or (requested is None and plan.get("design", {}).get("song_pocket") != 1
+                         and plan.get("density") not in ("open", "original")
                          and (feature or plan.get("density") == "full" or plan["design"]["motif"] % 2)):
             result.append("hook_harmony")
     if available(plan, "verse_theme") and verse_theme.requested(plan):
@@ -1155,6 +1156,10 @@ def arrange(plan, score, chart):
             lanes["melody"][index] = beat_switch.answer(plan, bar, lanes["melody"][index], prior, chord, scale)
         if modal_country:
             lanes["melody"][index] = line = _modal_fill(line, chord, plan["bpm"])
+        if country and not sung and (carry if bar.role == "Verse" else develop):
+            from . import country_phrasing
+            earlier = lanes["melody"][index-2] if bar.i >= 2 else []
+            lanes["melody"][index] = line = country_phrasing.answer(plan, bar, chord, line, earlier)
         if not country or "counter" not in parts or not (develop or carry and bar.role == "Verse"):
             continue
         if sung:
@@ -1330,6 +1335,13 @@ def open_hook(plan, score, chart):
             stop, _ = _overdub_windows(plan, bar, slot)
             start = 0
             stop = max(stop, cues.get(i, 0)+3.5)
+            # A two-note call may start late. Keep its interval audible
+            # in the first phrase while preserving a whole beat of rest
+            # before the open second bar. Later calls stay shorter.
+            if slot == 0 and plan["design"].get("song_pocket") == 1 and len(lines.get(i, ())) >= 2:
+                second = lines[i][1][0] % 16
+                if second <= 10 and second-cues[i] <= 6:
+                    stop = max(stop, min(12., drums.apply_swing(second, swing)+2.))
         elif slot % 4 == 2:
             # A whole breath before the turnaround; let an existing pickup
             # through on beat four. Open the answer up on the last visit.

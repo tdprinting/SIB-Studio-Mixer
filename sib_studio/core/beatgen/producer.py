@@ -152,9 +152,10 @@ def _written_preview(plan, *, ranking=False):
     counted = design.get("section_lengths")
     # A studio arrangement can move kicks in the hook even without an
     # interplay player. A fresh loop would remember a different groove.
-    studio_song = design.get("studio_pocket") == 1 and plan["length"] not in ("loop", "loop8")
+    focused = engine.song_lead.active(plan)
+    studio_song = (design.get("studio_pocket") == 1 or focused) and plan["length"] not in ("loop", "loop8")
     supported = (engine.interplay.supported(plan) or engine.songcraft.active(plan)
-                 or studio_song or clip or omitted) and not plan.get("custom_sections")
+                 or studio_song or focused or clip or omitted) and not plan.get("custom_sections")
     if supported and plan["length"] in ("loop", "loop8"):
         return engine.arrange(plan)[0], 0
     audit = (supported or (plan.get("length") == "auto_song" and not plan.get("custom_sections")
@@ -210,8 +211,8 @@ def _ranking_score(plan, sections, hook, length, verse):
     design = plan.get("design") or {}
     if (verse is None or plan["length"] != "auto_song" or not engine.songcraft.active(plan)
             or plan.get("edited_parts") or plan.get("custom_sections") or design.get("omit_parts")
-            or design.get("section_parts") or (plan.get("rhythm") or {}).get("hook_edits")
-            or engine.songcraft.active(plan, "trade_leads")):
+            or design.get("section_parts") or design.get("player_edits")
+            or (plan.get("rhythm") or {}).get("hook_edits") or engine.songcraft.active(plan, "trade_leads")):
         return None
     stop = hook + length
     through = max(stop, verse+64)//16 + 4
@@ -381,6 +382,94 @@ def _foundation(plan, score, width):
     return lock+pulse+phrasing+variety+.4*min(1., bounce)-cost, occupancy, bounce
 
 
+def _space_between(score, start, length):
+    """Measure the longest uninterrupted breath per bar and simultaneous parts.
+
+    Count an arpeggio spread across the beat, but treat a piano grip as one
+    entrance. Listen for rests in the band even when the melody is sparse.
+    """
+    ticks = int(length * 2)
+    masks = [0] * ticks
+    attacks = set()
+    for bit, part in enumerate(("melody", "counter", "chords")):
+        for t, duration, _, velocity, *_ in score[part]:
+            if t < start or t >= start+length or velocity < 30:
+                continue
+            i = round((t-start)*2)
+            attacks.add(round(t-start))
+            for j in range(i, min(ticks, round((t-start+duration)*2))):
+                masks[j] |= 1 << bit
+    longest = []
+    for i in range(0, ticks, 32):
+        run = top = 0
+        for active in masks[i:i+32]:
+            run = 0 if active else run+1
+            top = max(top, run)
+        longest.append(top/2)
+    stacks = sum(bool(v & (v-1)) for v in masks)/ticks
+    return sum(longest)/len(longest), stacks, 16*len(attacks)/length
+
+
+def _song_fit(plan, score, width, verse, melody, answers, singers, omit):
+    """Prefer a memorable two-bar rhythm, a clear answer, and room to rap."""
+    bars = width//16
+    lines = [{} for _ in range(bars)]
+    feet = [set() for _ in range(bars)]
+    for t, _, m, *_ in melody:
+        if 0 <= t < width:
+            lines[int(t//16)][round(t%16*2)] = m
+    kicks = [(t, v) for t, key, v in score["drums"] if 0 <= t < width and key == "kick"]
+    for t, v in kicks:
+        if v >= 45:
+            feet[int(t//16)].add(round(t%16*2))
+    # A change of bass may ask for another melody pitch. Returning in
+    # exactly the right place has more weight than copying every pitch.
+    def repeat(rows):
+        pairs = [(set(a), set(b)) for a, b in zip(rows, rows[2:]) if a or b]
+        return sum(len(a & b)/len(a | b) for a, b in pairs)/max(1, len(pairs))
+    anchored = [abs(a[t] - b[t]) for a, b in zip(lines, lines[2:]) for t in a.keys() & b.keys()]
+    return_pitch = sum(1 if j == 0 else .6 if j <= 2 else 0 for j in anchored)/max(1, len(anchored))
+    jumps, triples = _melodic_intervals(melody, singers)
+    walk = sum(0 < j <= 5 for j in jumps)/max(1, len(jumps))
+    span = max(n[2] for n in melody) - min(n[2] for n in melody)
+    if not span:
+        return_pitch = 0.
+    phrase = .68*repeat(lines) + .43*return_pitch + .53*walk + .32*(3 <= span <= 12)
+    phrase -= .14*sum(j >= 9 for j in jumps) + .23*triples + .4*(span == 0)
+    # Identical bar after identical bar makes a great riff disappear.
+    if len({tuple(sorted(row.items())) for row in lines}) == 1:
+        phrase -= .85
+    upper = {round(t*2) for t, *_ in melody}
+    low = {round(t*2) for t, _ in kicks}
+    if upper & low and upper - low:
+        phrase += .25
+    bass = [note for note in score["bass"] if 0 <= note[0] < width]
+    lock, bounce = _pocket_fit(kicks, bass, width)
+    rhythm = .57*repeat(feet) + .30*min(1., bounce)
+    if "bass" not in omit and "drums" not in omit and kicks:
+        rhythm += .58*lock - .24*max(0, len(kicks)/bars-3)
+    # Compare the *played* players, including the actual piano register
+    # after a guitar handover. Silent but assigned sounds add no points.
+    overlap = _harmonic_cost(plan, score, width)
+    silence, stacked, entrances = _space_between(score, 0, width)
+    lean = plan["density"] == "open" or plan.get("take") == "Space" or plan["design"].get("lean")
+    space = sum(n[1] for n in melody)/width
+    other = sum(n[1] for n in answers)/width
+    center = .46 if singers else .23 if lean else .33 if plan["vocal_pocket"] else .42
+    crowd = .12*max(0, entrances-(4 if plan["bpm"] > 120 else 5)) + .76*max(0, stacked-.22)
+    room = .08*min(silence, 4) - crowd - 1.9*abs(space-center)
+    room -= .62*max(0, other-.08)
+    if verse and getattr(score, "verse", None) is not None:
+        carry = engine.songcraft.active(plan, "verse_lead") or engine.songcraft.active(plan, "verse_theme")
+        room += _ensemble_fit(score, verse, lead_in_verse=carry, overlap=overlap, omit=omit, lock=lock)
+        if not carry:
+            rest, layers, strikes = _space_between(score, verse, 64)
+            room += .04*min(rest, 6) - .7*max(0, layers-.13) - .08*max(0, strikes-3)
+    else:
+        room -= .07*overlap
+    return phrase + rhythm + room, space + .6*other + .2*stacked, min(1.25, bounce)
+
+
 def _features(plan, *, preview=None):
     melody, answer = plan["melody"], plan["counter"]
     bars = plan["loop_bars"]
@@ -393,7 +482,7 @@ def _features(plan, *, preview=None):
             window = verse
         elif (plan["length"] == "loop8" and not plan.get("custom_sections")
                 and (engine.interplay.supported(plan) or engine.songcraft.active(plan)
-                     or (plan.get("sketch") or {}).get("follow"))):
+                     or engine.song_lead.active(plan) or (plan.get("sketch") or {}).get("follow"))):
             window = 128
         if not plan.get("custom_sections") and (plan.get("design") or {}).get("section_parts"):
             omit = {part for part in engine.PARTS if not any(t < window for t, *_ in ev[part])}
@@ -403,7 +492,7 @@ def _features(plan, *, preview=None):
             answer = [n for n in ev["counter"] if n[0] < window]
             melody = [n for n in melody if n[0] < window]
             bars = window//16
-        if (omit or engine.interplay.active(plan, "replies") or engine.songcraft.active(plan)
+        if (omit or engine.song_lead.active(plan) or engine.interplay.active(plan, "replies") or engine.songcraft.active(plan)
                 or engine.songcraft.active(plan, "open_hook")):
             # When the singers take the hook, the generated guitar is a reply.
             # Do not count parallel harmony parts as extra melodic leaps.
@@ -415,7 +504,7 @@ def _features(plan, *, preview=None):
                 if solos:
                     front, other = solos, front
                     singers = roles
-            if not front and (omit or engine.refrain.muted_layers(plan)):
+            if not front and (omit or engine.song_lead.active(plan) or engine.refrain.muted_layers(plan)):
                 if not other:
                     return _foundation(plan, ev, window)
                 front, other = other, []
@@ -424,6 +513,8 @@ def _features(plan, *, preview=None):
     pitches = [note[2] for note in melody]
     if not pitches:
         return -10., 0., 0.
+    if plan.get("rhythm") and engine.song_lead.active(plan):
+        return _song_fit(plan, ev, window, verse, melody, answer, singers, omit)
     jumps, triples = _melodic_intervals(melody, singers)
     # Favor short motifs with a distinctive interval, breathing room and some variation.
     repeated = sum(a == 0 for a in jumps) / max(1, len(jumps))
@@ -517,6 +608,22 @@ def _features(plan, *, preview=None):
     return score, occupancy, bounce
 
 
+def _bounce_backbeat(plan):
+    """Open an extra mic only when it adds a different recorded sound."""
+    if not engine.song_lead.active(plan) or plan["style"] not in ("trap", "melodic_trap"):
+        return "hooks"
+    if plan["rhythm"].get("soft_snare"):
+        return "written"
+    kit = plan["sounds"]["drums"]
+    if kit == "kit:crossstick" or (kit == "kit:softroom" and plan["energy"] < .9):
+        return "snare"
+    if kit in ("kit:nightwire", "kit:dustcut") and plan["energy"] >= 1.05:
+        return "hooks"
+    # On Dry Room the clap pad is a side stick until the stack forces a
+    # generic palm sample. Preserve the kit's own articulation and replies.
+    return "written"
+
+
 def _take(draft, label):
     """Prepare the actual performance before ranking it against other takes."""
     p = engine.arrangement.rnb_take(dict(draft, take=label), label)
@@ -527,16 +634,14 @@ def _take(draft, label):
     if (label == "Bounce" and (p.get("design") or {}).get("backbeat") == "written"
             and p["density"] != "original" and engine.backbeat.available(p)
             and not engine.backbeat.request(p.get("idea")) and p.get("palette") == "session"):
-        # Open a second mic on the chorus. The verses keep their side stick
-        # and a named drum sound always takes priority across all three takes.
-        p = engine.backbeat.change(p, "hooks")
+        p = engine.backbeat.change(p, _bounce_backbeat(p))
     if ("sub_voice" in (p.get("design") or {}) and engine.sub_bass.supported(p)
             and not engine.sub_bass.request(p.get("idea"))[0]):
         # Leave a sustained foundation under Space and articulate the extra
         # pickups in Bounce. A requested bass sound is shared across takes.
         if label in ("Space", "Bounce"):
             p = engine.sub_bass.change(p, tone="round" if label == "Space" else "punch")
-    if (label == "Space" and "melody" not in p.get("edited_parts", ())
+    if (label == "Space" and not engine.song_lead.active(p) and "melody" not in p.get("edited_parts", ())
             and not engine.reinterpret.active(p) and not p.get("songbook")):
         # Leave beat four of each answer free for the artist.
         if engine.songcraft.active(p, "hook_harmony") and not hook_harmony.request(p.get("idea")):
@@ -577,6 +682,7 @@ def shortlist(*, seed=None, cancel=None, **options):
     """Return three editable variations with shared tempo, style and tonality."""
     rng = random.Random(seed)
     options.setdefault("flow", "auto")
+    options.setdefault("beat_vocals", False)
     drafts = []
     for i in range(12):
         if cancel and cancel():
@@ -597,6 +703,10 @@ def shortlist(*, seed=None, cancel=None, **options):
                  if options.get("flow") in (None, "auto") and not options.get("direction") else None)
     # Read history once. Saving happens only on successful playback preparation.
     recent = list(brain.recent_songs(p["style"])) if brain and hasattr(brain, "recent_songs") else []
+    # Within a single three-take comparison, same_lead / same_kit below
+    # already hear every selected part. Only consult earlier sessions here.
+    bands = [old.get("players") for old in reversed(recent) if isinstance(old, dict)]
+    pinned = options.get("sounds") or {}
     chosen = []
     used_fx = []
     for label, rank in (
@@ -626,6 +736,10 @@ def shortlist(*, seed=None, cancel=None, **options):
             same_pair = not {"melody", "chords"}.intersection(omit) and any(
                 (q["sounds"]["melody"],q["sounds"]["chords"])==pair for q in chosen)
             same_lead = "melody" not in omit and any(q["sounds"]["melody"]==lead for q in chosen)
+            # A fixed score can sound alike on three different grand pianos.
+            # Give the alternate takes a chance to change the articulation.
+            similar_lead = (p.get("songbook") is not None and "melody" not in omit
+                            and any(engine.ensemble.same_family(lead, q["sounds"]["melody"]) for q in chosen))
             structure = (p.get("design") or {}).get("structure")
             repeated = (p["length"]=="auto_song" and structure and not p.get("custom_sections")
                         and any(q["design"].get("structure")==structure for q in chosen))
@@ -636,7 +750,9 @@ def shortlist(*, seed=None, cancel=None, **options):
             same_kit = (engine.songcraft.active(p) and "drums" not in omit and "drums" not in (options.get("sounds") or {})
                         and any(p["sounds"]["drums"] == q["sounds"]["drums"] for q in chosen))
             fit = .35 if label == "Hook" and preferred and engine.song_flow.mode(p) == preferred else 0.
-            return (rank(*features) + fit - variation.familiarity(signature, recent)
+            instruments = {k:s for k,s in signature.get("players", {}).items() if not pinned.get(k)}
+            color = engine.ensemble.repetition(instruments, bands)
+            return (rank(*features) + fit - variation.familiarity(signature, recent) - color - .35*similar_lead
                     - .77*same_pair - .47*same_lead - .58*bool(repeated) - .8*same_opening - .37*same_kit)
         candidates = [_take(draft, label) for draft in drafts]
         used_flows = {engine.song_flow.mode(q) for q in chosen}
@@ -770,7 +886,13 @@ def change_instruments(plan, palette):
         pinned["drums"] = plan["sounds"]["drums"]
         pinned["bass"] = sounds.session.bass_sound("melodic_trap", idea, palette == "acoustic")
     parsed = engine.parse_idea(idea)
-    roles = parsed["roles"]
+    # Changing the band is not a request to cast a singer mentioned in the
+    # old prompt. Keep any explicitly selected vocal instrument in its seat.
+    # Halo is a formant pad. The singer switch can mute it, but an
+    # acoustic-only recast should replace it like any other synth pad.
+    pinned.update({part: plan["sounds"][part] for part in engine.voices.vocal_parts(plan)
+                   if not (palette == "acoustic" and plan["sounds"][part] == "synth:halo")})
+    roles = [role for role in parsed["roles"] if role not in ("choir", "voxair")]
     if plan.get("guitar"):
         if engine.country.enabled(plan) and engine.songcraft.active(plan):
             roles = engine.country.roles(roles, plan["guitar"])
@@ -788,6 +910,7 @@ def change_instruments(plan, palette):
     excluded = parsed.get("excluded_sounds", ())
     if choices["bass"] in excluded:
         choices["bass"] = "live:bass"
-    engine.prompt.recast(choices, excluded, (), recorded=True, by_part=parsed.get("excluded_players"))
+    engine.prompt.recast(choices, excluded, pinned, recorded=True, by_part=parsed.get("excluded_players"))
+    choices = engine.voices.instrumental(choices, keep=pinned, excluded=excluded, recorded=True)
     initial = plan.get("_original_sounds", (dict(plan["sounds"]), plan.get("palette", "classic")))
     return dict(plan, sounds=choices, palette=palette, _original_sounds=initial)

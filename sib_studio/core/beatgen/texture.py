@@ -17,6 +17,54 @@ def _filter(x, sr, hz, kind):
     return signal.sosfilt(sos.astype(np.float32), x, axis=0)
 
 
+def cymbal(strike, room, sr, pressure, cache, *, group=None, original=None):
+    """Ease the pedal using the same cymbal's recorded tail, without another attack."""
+    if room is None:
+        return strike
+    key = ("cymbal", id(strike), id(room), pressure)
+    if key in cache:
+        return cache[key]
+    tail_key = ("pedal", id(room), pressure)
+    if tail_key not in cache:
+        duration, decay, level = {1: (.105, .021, .27), 2: (.15, .036, .48),
+                                  3: (.196, .054, .69)}[pressure]
+        if group == "nightwireHat" and pressure > 1:
+            # The printed attack on this kit lasts about 15 ms. Let it
+            # open up further only on isolated shoulder accents.
+            decay *= 1.55
+            level *= 1.23
+        tail = _filter(room[:round(duration*sr)], sr, 2750, "highpass")
+        t = np.arange(len(tail), dtype=np.float32)/sr
+        # Suppress the other stick strike. Fade before the next closure.
+        tail *= np.clip((t-.006)/.012, 0., 1.)*np.exp(-t/decay)
+        tail *= np.clip((duration-t)/.013, 0., 1.)
+        cache[tail_key] = (tail, level / max(.001, np.linalg.norm(tail)))
+    tail, gain = cache[tail_key]
+    combined = np.zeros(max(len(tail), len(strike)), np.float32)
+    combined[:len(strike)] = strike
+    energy = np.linalg.norm(strike)
+    if group == "tightHat" and original is not None:
+        # Recover the lower ring of the unprocessed metal on soft taps.
+        # The harder the stroke, the more of the bright stick comes through.
+        body_key = ("tip", id(original))
+        if body_key not in cache:
+            tip = _filter(original[:len(strike)], sr, 1550., "highpass")
+            tip *= np.exp(-np.arange(len(tip), dtype=np.float32) / (.054*sr))
+            cache[body_key] = tip/max(.001, np.linalg.norm(tip))
+        tip = cache[body_key]
+        combined[:len(tip)] += tip*energy*(1.15, .73, .42)[pressure-1]
+    combined[:len(tail)] += tail*min(1.6, energy*gain)
+    # Preserve the dynamics of the original velocity layer and stick.
+    combined *= min(1., energy/max(.001, np.linalg.norm(combined)))
+    cache[key] = combined
+    return combined
+
+
+# High-pass corner (Hz), then damping (per second). Keep the actual
+# brush or wooden tip behind the initial metal transient.
+_HAT_MICS = {"dryroom": (1800, 20), "softroom": (2050, 19), "melodic_trap": (2300, 16)}
+
+
 def hit(x, voice, sr, config, rr, cache, acoustic):
     """Keep real strikes, shorten the room and shape their attacks separately."""
     if voice not in ("kick","snare","clap","rim","hat","openhat","perc","shaker"):
@@ -24,13 +72,18 @@ def hit(x, voice, sr, config, rr, cache, acoustic):
     # session.hit and synth_hit retain their sources in the same per-render cache.
     color = config.get("recorded_kit") if not acoustic else None
     close = bool(color and config.get("close_mics"))
-    key = ("hit",voice,id(x),rr,color,close)
+    hand_kit = config.get("hand_kit")
+    palm = voice == "clap" and bool(hand_kit)
+    key = ("hit",voice,id(x),rr,color,close,hand_kit)
     if key in cache:
         return cache[key]
     route, tone = config["route"],config["tone"]
     hard = route in ("pressure","switch","trap")
     soft = route in ("night","coast")
-    rng = np.random.default_rng((config["seed"]+rr*1531+tone*73) % 2**32)
+    # A palm and snare in the same round robin must not double exactly
+    # the same synthetic noise waveform under two different microphones.
+    salt = 0x434C4150 if palm else 0
+    rng = np.random.default_rng((config["seed"]+rr*1531+tone*73+salt) % 2**32)
     sec = {"kick":.26,"clap":.23,"snare":.24,"rim":.16,"hat":.11,"openhat":.34}.get(voice,.22)
     y = np.zeros(round(sr*sec),np.float32)
     n = min(len(y),len(x))
@@ -87,6 +140,8 @@ def hit(x, voice, sr, config, rr, cache, acoustic):
                         wire *= 1. + 1.85*np.minimum(1., t/.012)
                     else:
                         wire *= 1.47
+                if palm and color:
+                    wire *= .73
                 y = y*(1.04 if voice=="snare" else .87)+snap*env*wire
                 if route=="pressure":
                     y += .29*np.sin(t*2*np.pi*(215+tone*12))*np.exp(-t*56)
@@ -96,8 +151,9 @@ def hit(x, voice, sr, config, rr, cache, acoustic):
         if close and short:
             # Let the recorded stick speak through a very short first spike.
             # The room mic already has the natural decay of a closed cymbal.
-            y = _filter(y,sr,3050 if hard else 3650,"highpass")
-            y *= np.exp(-t*(21 if hard else 34))
+            corner, rate = _HAT_MICS.get(hand_kit, (3050, 21) if hard else (3650, 34))
+            y = _filter(y,sr,corner,"highpass")
+            y *= np.exp(-t*rate)
             y = .24*np.tanh(y/.24)
         else:
             y = _filter(y,sr,4100 if short else 440,"highpass")
@@ -283,7 +339,8 @@ def print_part(a, sr, plan, part, *, lead_clock=None):
         if vocal_takes.active(plan):
             # Keep the close mic clear. Only the repeats take the dark EQ.
             return _filter(a, sr, min(sr*.43, 11700), "lowpass")
-    from . import guitar
+    from . import guitar, song_lead
+    focused = song_lead.active(plan) and part not in plan.get("edited_parts", ())
     if guitar.active(plan,part):
         from . import rap
         if rap.steady(plan):
@@ -291,10 +348,16 @@ def print_part(a, sr, plan, part, *, lead_clock=None):
             if lead and plan["sounds"][part] in ("live:clean","live:jazzgtr"):
                 # Round brief pick peaks before the stem's level detector.
                 # The sustain can then come forward without raising the peak.
-                direct = np.tanh(direct*2.4)
+                # Keep the transient and the player's changing pick pressure
+                # intact on spacious arrangements.
+                direct = np.tanh(direct*(1.35 if focused and played else 2.4))
+            if focused and dark and lead:
+                return room(direct, direct, 1.83, .55)
             return room(direct, direct, 1.15, .39)
         # Leave the pick and the moving pitch audible in the darker treatments.
         direct = _filter(a,sr,min(sr*.43,5700 if lead else 4600),"lowpass")
+        if focused and lead and dark:
+            return room(direct, direct, 1.5, .38)
         return room(direct, direct, .65, .13)
     if plan["sounds"].get(part)=="live:stage73":
         # Let the recorded tine strike through. The Rhodes already has a
@@ -315,6 +378,11 @@ def print_part(a, sr, plan, part, *, lead_clock=None):
         # Only the reflections lose their upper partials in the dark room.
         pluck = sound == "live:harp"
         bowed = sound in ("live:strings", "live:cello")
+        if focused and bowed and keys and plan.get("design", {}).get("bow_lines"):
+            # An orchestral section behind one close-miked player. Keep
+            # the changing finger pressure and lose the high bow scrape.
+            direct = _filter(a, sr, 1680 if dark else 2380, "lowpass")
+            return room(direct, direct, 2.18 if dark else 1.6, .62)
         direct = _filter(a, sr, 5100 if bowed else 9700 if pluck else 7600, "lowpass")
         send = _filter(direct, sr, cutoff, "lowpass")
         if keys and not bowed and not resampled and bus.octave and bus.level:

@@ -115,6 +115,47 @@ def test_three_take_search_keeps_the_selected_theme_and_fails_cleanly_on_bad_sou
         E.deserialize_plan(dict(takes[0], songbook={"id":"other","version":1,"mode":"flip"}))
 
 
+def test_lead_register_follows_the_score_and_respects_a_chosen_band():
+    def pool(name, key=None, selected=None, **directions):
+        source = book.get(name)
+        result = set()
+        for seed in range(64):
+            _, players = book.defaults(source, "flip", seed, dict(roles=[], **directions),
+                                       selected, True, root=source["key"] if key is None else key,
+                                       scale=book.source_scale(source), style=None)
+            if players and "melody" in players:
+                result.add(players["melody"])
+        return result
+
+    # A high violin passage loses its attack on the short pizzicato sample.
+    assert "live:pizz" not in pool("nachtmusik")
+    assert "live:pizz" in pool("nachtmusik", key=2)
+    assert "live:nylon" in pool("bach_prelude")
+    assert "live:nylon" not in pool("bach_prelude", selected={"chords": "live:clean"})
+    assert "live:trumpet" not in pool("memphis_blues", key=0)
+    assert "live:trumpet" in pool("memphis_blues")
+    assert pool("nachtmusik", selected={"melody": "live:pizz"}) == {"live:pizz"}
+    assert not pool("bach_prelude", players={"melody": "jazzgtr"})
+    assert not pool("hard_times", excluded_sounds={"live:solo"})
+
+
+@pytest.mark.parametrize("name", list(book.THEMES))
+def test_automatic_leads_keep_the_printed_notes_and_have_a_non_keyboard_voice(name):
+    source = book.get(name)
+    available = set()
+    for seed in range(32):
+        _, players = book.defaults(source, "replay", seed, {"roles": []}, None, True,
+                                   root=source["key"], scale=book.source_scale(source), style=None)
+        available.add(players["melody"])
+    assert any(not E.ensemble.same_family(lead, "live:grand") for lead in available)
+    written = [(round(t, 3), m) for t, _, m, _ in source["notes"]]
+    for lead in sorted(available):
+        p = E.make_plan(theme_id=name, seed=773, palette="session",
+                        sounds={"melody": lead}, length="auto_song")
+        assert p["sounds"]["melody"] == lead
+        assert opening(p) == written
+
+
 def test_switching_bach_to_minor_lowers_the_third_but_keeps_the_grid():
     p=E.make_plan(theme_id="bach_prelude",style="trap",root=2,scale="minor",seed=412)
     phrase=opening(p)

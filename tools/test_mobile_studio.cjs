@@ -1,5 +1,6 @@
 // Run against the bundled site with playwright-core and Chrome or Playwright WebKit.
 const {chromium,webkit}=require('playwright-core')
+const {captureWav,checkPlayback,wavInfo:verifyWav,unavailable}=require('./mobile_media_probe.cjs')
 const fs=require('node:fs')
 const assert=require('node:assert/strict')
 const url=process.argv[2]||'http://127.0.0.1:8766/'
@@ -16,67 +17,24 @@ fs.mkdirSync('build/phone/qa',{recursive:true})
   const p=await c.newPage()
   p.on('pageerror',e=>errors.push(e.message))
   p.on('console',m=>{if(m.type()==='error')console.log('console',m.text().slice(-650))})
+  await p.addInitScript(captureWav)
   await p.addInitScript(()=>{
    navigator.canShare=()=>true
-   navigator.share=async d=>{window.shared=d.files[0]}
-   // Capture the exact File sent to the native player, without a blob: network request.
-   window.audioFiles=new Map()
-   const create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL)
-   URL.createObjectURL=blob=>{
-    const src=create(blob)
-    if(blob.type==='audio/wav')audioFiles.set(src,blob)
-    return src
+   navigator.share=async d=>{
+    if(window.cancelNext){
+     window.cancelNext=false
+     window.cancelled=d.files[0]
+     throw new DOMException('Cancelled from Files','AbortError')
+    }
+    window.shared=d.files[0]
    }
-   URL.revokeObjectURL=src=>{audioFiles.delete(src);revoke(src)}
   })
-  p.setDefaultTimeout(160000)
+  p.setDefaultTimeout(Number(process.env.SIB_BROWSER_TIMEOUT)||160000)
   const get=s=>p.locator(s)
   const tap=s=>get(s).tap()
   const tab=t=>tap(`nav [data-tab="${t}"]`)
   let nativePlayback=true
-  const unavailable='This browser could not play the mix. You can still save it or share the WAV.'
-  // Some Windows builds of Playwright WebKit have no media backend. Probe an
-  // independent PCM file first, and only accept that specific failure there.
-  async function checkPlayback(){
-   const probe=await p.evaluate(async()=>{
-    const {wav}=await import('./audio.js')
-    const a=new Audio(),url=URL.createObjectURL(wav([new Float32Array(16000)],16000))
-    try{
-     return await new Promise(resolve=>{
-      a.onloadedmetadata=()=>resolve({duration:a.duration})
-      a.onerror=()=>resolve({error:a.error.code,context:typeof AudioContext})
-      a.src=url
-      a.load()
-      setTimeout(()=>resolve({timeout:true}),5000)
-     })
-    }finally{URL.revokeObjectURL(url)}
-   })
-   if(wk&&probe.error===4&&probe.context==='undefined'){
-    console.warn('Windows WebKit lacks PCM playback and Web Audio. Checking actual WAV files and the playback error UI; skipping transport timing.')
-    nativePlayback=false
-   }else assert.equal(probe.duration,1,JSON.stringify(probe))
-  }
-  const wavInfo=async()=>{
-   const file=await get('#player').evaluate(async a=>{
-    const b=await audioFiles.get(a.src).arrayBuffer(),d=new DataView(b)
-    const tag=i=>String.fromCharCode(...new Uint8Array(b,i,4))
-    let pos=12
-    while(pos+8<b.byteLength&&tag(pos)!=='data'){
-     const size=d.getUint32(pos+4,true)
-     pos+=8+size+(size%2)
-    }
-    const bytes=d.getUint32(pos+4,true)
-    let peak=0
-    for(let i=pos+8;i<pos+8+bytes;i+=80)peak=Math.max(peak,Math.abs(d.getInt16(i,true)))
-    return {signature:tag(0)+tag(8)+tag(pos),rate:d.getUint32(24,true),bits:d.getUint16(34,true),
-      channels:d.getUint16(22,true),seconds:bytes/d.getUint32(28,true),peak}
-   })
-   assert.equal(file.signature,'RIFFWAVEdata')
-   assert.equal(file.rate,24000)
-   assert.equal(file.bits,16)
-   assert.ok(file.peak>100&&file.seconds>3,JSON.stringify(file))
-   return file
-  }
+  const wavInfo=()=>verifyWav(p)
   const snap=async (title,fullPage=false)=>{
    await p.evaluate(()=>Promise.all([...document.images].map(n=>n.decode())))
    await p.screenshot({path:out+title+'.png',animations:'disabled',fullPage})
@@ -119,6 +77,9 @@ fs.mkdirSync('build/phone/qa',{recursive:true})
   })
   assert.equal((await smoke())[0],'none')
   await p.emulateMedia({reducedMotion:'no-preference'})
+  // WebKit can acknowledge the emulation before updating its media query.
+  await p.waitForFunction(()=>matchMedia('(prefers-reduced-motion: no-preference)').matches &&
+   getComputedStyle(document.querySelector('.hero'),'::before').animationName!=='none',null,{timeout:15000})
   const moving=await smoke()
   assert.match(moving[0],/plumeX.*plumeY/)
   assert.match(moving[2],/haze\.webp/)
@@ -133,6 +94,8 @@ fs.mkdirSync('build/phone/qa',{recursive:true})
    assert.match((await smoke())[1],/^running/)
   }
   await p.emulateMedia({reducedMotion:'reduce'})
+  await p.waitForFunction(()=>getComputedStyle(document.querySelector('.hero'),'::before').animationName==='none',
+   null,{timeout:15000})
   await snap('create')
   await tap('#about')
   assert.match(await get('#credits').innerText().then(s=>s.replace(/\s+/g,' ')),/Red Eyes \(Tevin Dahl\).*Blue Eyes \(Erik Lewis\).*best friend Lewie.*whole new vibe/)
@@ -162,7 +125,7 @@ fs.mkdirSync('build/phone/qa',{recursive:true})
   await tap('#producer summary')
   await ready()
   if(art){console.log(name,'art, credits, reduced motion and form checks passed');return}
-  await checkPlayback()
+  nativePlayback=await checkPlayback(p,wk)
   if(process.argv.includes('--exports')){
    await get('#preset').selectOption({label:'Trap · Afterimage'})
    await get('#length').selectOption('loop')
@@ -180,7 +143,17 @@ fs.mkdirSync('build/phone/qa',{recursive:true})
     await get('#options button.main').tap()
     await ready()
     assert.match(await get('#options p').innerText(),new RegExp(`${hz} Hz`))
-    await get('#options button.main').tap()
+    // A cancelled native share should not discard a long render. The
+    // second tap must reuse the same File, including for the stem ZIP.
+    await p.evaluate(()=>{window.cancelNext=true;delete window.shared})
+    const send=get('#options button.main')
+    await send.tap()
+    assert.equal(await p.evaluate(()=>!window.cancelNext&&!window.shared),true)
+    assert.ok(await send.isVisible()&&await send.isEnabled())
+    await send.tap()
+    assert.equal(await p.evaluate(()=>window.shared===window.cancelled),true)
+    await p.evaluate(()=>{delete window.cancelled})
+    await send.waitFor({state:'hidden'})
     const stats=await p.evaluate(async()=>{
      const bytes=new Uint8Array(await shared.arrayBuffer())
      const files=shared.name.endsWith('.zip')?fflate.unzipSync(bytes):{[shared.name]:bytes}

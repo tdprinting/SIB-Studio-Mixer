@@ -18,6 +18,9 @@ def _load_main_window(app, splash):
     def imp():
         try:
             from .gui import main_window  # noqa: F401  (heavy: numpy/scipy/effects/panels)
+            from .core import audio_io
+            from .gui import phone_audio
+            audio_io.set_memo_decoder(phone_audio.decode)
         except BaseException as e:       # re-raised on the main thread below
             box["err"] = e
         box["done"] = True

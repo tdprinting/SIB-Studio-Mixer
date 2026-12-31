@@ -482,6 +482,65 @@ def fragments(plan, bar, notes, chord):
              82 if t == times[-1] else 71, "cut") for t in times]
 
 
+def verse_answer(plan, bar, notes, chord, lead):
+    """Develop one hook syllable into a sung answer in the instrumental rests."""
+    quote = fragments(plan, bar, notes, chord)
+    if not quote or bar.size < 8 or not chord:
+        return quote
+
+    # The first answer establishes the sound of the cut. Later verses start
+    # with a held answer and leave an entire phrase to the rapper.
+    if not bar.visit and bar.phrase == 1 and not bar.last:
+        return quote
+    if bar.visit and bar.size >= 12 and bar.phrase == 1:
+        return []
+    key = mode(plan)
+    accent, response = pair(key, plan["rap"]["seed"])
+    call = accent[1]
+    stop = min(15.25, bar.cut-.35)
+    # Keep the last syllable clear of guitar pickups and the next downbeat.
+    # Try accents from the actual two-bar pattern before a square fallback.
+    short = key in ("push", "swing")
+    width = 4.25 if short else 6.5
+    openings = [response[-1], call+2, 8, 10, 12, 6] if bar.visit else [call+2, 8, 10, 12, 6]
+    def room(t):
+        end = stop
+        for s, d, *_ in lead:
+            if s < t < s+d+.28:
+                return 0.
+            if s >= t:
+                end = min(end, s-.35)
+        return min(width, max(0., end-t))
+    start = max(openings, key=lambda t: room(t) - .16*openings.index(t))
+    space = room(start)
+    if space < 1.95:
+        return []
+
+    # A later pickup revisits the initial slice on the answering accent.
+    # Avoid a second identical chopped note just before the verse turns.
+    if bar.visit and bar.phrase % 4 == 2:
+        t = start+min(2, int(space-1.75))
+        return [(t, min(2.45, start+space-t), quote[-1][2], 75, "cut")]
+
+    last = notes[-1][2]
+    target = phrases.nearest(last - (3 if bar.visit and bar.phrase % 2 == 0 else 0),
+                             chord, 60, 72)
+    peak = min(82, max(68, round(notes[-1][3]*.86)))
+    if space < 3.75 or (not bar.visit and bar.phrase % 4 == 2):
+        return [(start, min(space, 4.65), target, peak, "lead")]
+
+    # Sing the last step of the tune into a chord tone. Repeated pitches
+    # become a lower neighbour on the return. One breath spans both notes.
+    scale = phrases.pitches(plan["root"], plan["scale"])
+    sign = 1 if notes[0][2] > last or (notes[0][2] == last and not bar.visit) else -1
+    approach = [m for m in scale if 59 <= m <= 74 and 0 < (m-target)*sign <= 3]
+    if not approach:
+        return [(start, space, target, peak, "lead")]
+    pickup = 1 if short else 1.5 if space < 5.5 else 2
+    return [(start, pickup, min(approach, key=lambda m: abs(m-target)), peak-10, "lead"),
+            (start+pickup, space-pickup, target, peak, "lead")]
+
+
 def verse_line(plan, bar, source, pcs):
     """Trade a clipped piece of the hook with the MC on a different beat each phrase."""
     key = mode(plan)

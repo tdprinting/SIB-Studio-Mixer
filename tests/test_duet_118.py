@@ -125,3 +125,4 @@ def test_control_changes_the_reply_alone(monkeypatch, tmp_path):
         assert not action.isVisible()
     finally:
         panel.close()
+        panel.deleteLater()

@@ -40,7 +40,7 @@ def test_eight_bar_phrase_has_a_shared_accent_and_develops(key):
 
 def test_auto_search_and_explicit_flow():
     for requested in ("auto", "push"):
-        takes = producer.shortlist(idea="full dark trap with a sung refrain", style="trap",
+        takes = producer.shortlist(idea="full dark trap with a sung refrain", style="trap", beat_vocals=True,
                                    flow=requested, seed=431)
         kinds = {flow.mode(p) for p in takes}
         assert len(kinds) == 3 if requested == "auto" else kinds == {"push"}

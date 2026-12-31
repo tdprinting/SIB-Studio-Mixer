@@ -548,7 +548,7 @@ def test_producer_ranks_the_played_variations_and_leaves_a_vocal_gap(monkeypatch
 
     monkeypatch.setattr(producer, "_features", measure)
     song = preset("Cross town", seed=0)
-    plans = producer.shortlist(idea=song["idea"], style=song["style"], seed=311, length="loop8")
+    plans = producer.shortlist(idea=song["idea"], style=song["style"], seed=311, length="loop8", beat_vocals=True)
     for p in plans:
         assert measured[p["seed"],p["take"]] == E.arrange(p)[0]
     space = plans[1]
@@ -758,7 +758,9 @@ def test_backing_menu_switches_only_the_requested_setting(monkeypatch, tmp_path)
         assert not panel.band_menu.menuAction().isVisible()
     finally:
         stage.close()
+        stage.deleteLater()
         panel.close()
+        panel.deleteLater()
 
 
 def test_audition_of_scrolled_piano_roll_plays_the_visible_answer(monkeypatch):
@@ -782,3 +784,4 @@ def test_audition_of_scrolled_piano_roll_plays_the_visible_answer(monkeypatch):
         assert widget.canvas.export_tuples("counter") == pattern["counter"]
     finally:
         widget.close()
+        widget.deleteLater()

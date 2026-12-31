@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from sib_studio.core.beatgen import compare, engine as E
+from sib_studio.core.beatgen import compare, engine as E, workstation
 from sib_studio.gui import beat_playback
 from sib_studio.gui.beat_playback import BeatPlayback
 
@@ -170,7 +170,7 @@ def test_new_idea_releases_only_the_settings_the_preset_supplied(panel):
     from PySide6.QtTest import QTest
     view, _, _ = panel
     before = view.plan
-    spec = next(p for p in E.BEAT_PRESETS if p["name"].endswith("Event horizon"))
+    spec = next(p for p in workstation.PRESETS if p["name"].endswith("Event horizon"))
     view.apply_preset(spec)
     view.idea.setFocus()
     QTest.keyClick(view.idea, Qt.Key_End)
@@ -197,7 +197,6 @@ def test_new_idea_releases_only_the_settings_the_preset_supplied(panel):
 
 def test_session_seed_can_repeat_the_same_selection_as_a_phone(panel):
     from mobile import studio
-    from sib_studio.core.beatgen import workstation
     view, _, _ = panel
     view.idea.clear()
     view.seed_box.setText("0")

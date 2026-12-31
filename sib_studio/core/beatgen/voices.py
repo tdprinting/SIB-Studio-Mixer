@@ -11,6 +11,10 @@ MODES = {"off":"Instrumental reply", "hum":"Soft humming", "answer":"Sung answer
          "ensemble":"Runs, harmonies & chops", "refrain":"Sung refrain",
          "duet":"Call & response"}
 VOICE = "live:voxair"
+# Include the vocal patches outside the GM choir family (Solo Vox,
+# Space Voice and Breath Noise), the FM patch and Halo's vowel formants.
+VOCAL_SOUNDS = frozenset((VOICE, "synth:choir", "synth:halo", "dexed:29", "sf:0:52", "sf:0:53",
+                          "sf:0:54", "sf:0:85", "sf:0:91", "sf:0:121"))
 CREDIT = ("VocalSet (Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo, 2018), "
           "https://zenodo.org/records/1442513, CC BY 4.0 "
           "https://creativecommons.org/licenses/by/4.0/, edited and repitched.")
@@ -19,8 +23,23 @@ CREDIT = ("VocalSet (Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pard
 def vocal_parts(plan):
     """Only independent voice buses can be muted without rewriting the song."""
     return {key for key in ("melody", "chords", "counter", "bass")
-            if plan.get("sounds", {}).get(key) in (VOICE, "synth:choir", "sf:0:52", "sf:0:53", "sf:0:54",
-                                                  "sf:0:91", "dexed:29")}
+            if plan.get("sounds", {}).get(key) in VOCAL_SOUNDS}
+
+
+def instrumental(sounds, *, keep=(), excluded=(), recorded=False):
+    """Replace only automatic vocal assignments. Keep the original chart."""
+    choices = {
+        "chords": ("synth:drift", "live:stage73", "synth:pad"),
+        "melody": ("live:felt", "synth:piano", "synth:tapekeys"),
+        "counter": ("live:harp", "synth:pluck", "synth:prism"),
+        "bass": ("live:bass", "synth:sub", "synth:round"),
+    }
+    result = dict(sounds)
+    for part in sorted(vocal_parts({"sounds": sounds}) - set(keep)):
+        family = choices[part]
+        result[part] = next((k for k in family if (recorded or not k.startswith("live:"))
+                             and k not in excluded and k not in result.values()), family[-1])
+    return result
 
 
 def vocal_mixer(plan, enabled):

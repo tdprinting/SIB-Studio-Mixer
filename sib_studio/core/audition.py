@@ -13,7 +13,7 @@ import subprocess
 import hashlib
 import numpy as np
 
-from .audio_io import save_audio
+from .audio_io import portable_basename, save_audio
 from . import dsp
 
 GUID = dict(
@@ -36,7 +36,7 @@ def _fmt(v):
     return str(int(v)) if v.is_integer() else f"{v:.6f}".rstrip("0").rstrip(".")
 
 
-def _clip_xml(cid, file_id, name, start, length, src_in, gain_lin, fade_in, fade_out):
+def _clip_xml(cid, file_id, name, start, length, src_in, gain_lin, fade_in, fade_out, muted=False):
     end = start + length
     return f'''        <audioClip clipAutoCrossfade="true" crossFadeHeadClipID="-1" crossFadeTailClipID="-1" endPoint="{end}" fileID="{file_id}" hue="-1" id="{cid}" lockedInTime="false" looped="false" name="{html.escape(name)}" offline="false" select="false" sourceInPoint="{src_in}" sourceOutPoint="{src_in + length}" startPoint="{start}" zOrder="{cid}">
           <component componentGuid="{GUID['clip_fader']}" componentID="Audition.Fader" id="clipGain" name="volume" powered="true">
@@ -44,8 +44,8 @@ def _clip_xml(cid, file_id, name, start, length, src_in, gain_lin, fade_in, fade
             <parameter index="1" name="static gain" parameterValue="1"/>
           </component>
           <component componentGuid="{GUID['clip_mute']}" componentID="Audition.Mute" id="clipMute" name="Mute" powered="true">
-            <parameter index="0" parameterValue="0"/>
-            <parameter index="1" name="mute" parameterValue="0"/>
+            <parameter index="0" parameterValue="{int(muted)}"/>
+            <parameter index="1" name="mute" parameterValue="{int(muted)}"/>
           </component>
           <component componentGuid="{GUID['clip_pan']}" componentID="Audition.StereoPanner" id="clipPan" name="StereoPanner" powered="true">
             <parameter index="0" name="Pan" parameterValue="0"/>
@@ -74,14 +74,14 @@ def _track_xml(idx, name, vol_lin, pan, mute, solo, clips_xml, hue):
             <parameter index="1" name="mute" parameterValue="{mv}"/>
           </component>
           <component componentGuid="{GUID['track_pan']}" componentID="Audition.StereoPanner" id="trackPan" name="StereoPanner" powered="true">
-            <parameter index="0" name="Pan" parameterValue="0"/>
+            <parameter index="0" name="Pan" parameterValue="{_fmt(pan)}"/>
           </component>
         </trackAudioParameters>
 {clips_xml}
       </audioTrack>'''
 
 
-def _master_xml(index):
+def _master_xml(index, gain):
     return f'''      <masterTrack automationLaneOpenState="false" id="10000" index="{index}" select="false" visible="true">
         <trackParameters trackHeight="134" trackHue="-1" trackMinimized="false">
           <name>Mix</name>
@@ -90,7 +90,7 @@ def _master_xml(index):
           <trackOutput outputID="1" type="hardwareOutput"/>
           <trackInput inputID="-1"/>
           <component componentGuid="ab6aebff-3601-4db4-9933-781624df75f0" componentID="Audition.Fader" id="trackFader" name="volume" powered="true">
-            <parameter index="0" name="volume" parameterValue="1"/>
+            <parameter index="0" name="volume" parameterValue="{_fmt(gain)}"/>
             <parameter index="1" name="static gain" parameterValue="1"/>
           </component>
           <component componentGuid="44393786-9106-434d-abf4-d9760c2096e2" componentID="Audition.Mute" id="trackMute" name="Mute" powered="true">
@@ -171,7 +171,18 @@ def export_session(project, out_dir, mode="both", include_breath_markers=False, 
         return fid
 
     def safe(s):
-        return "".join(ch if ch.isalnum() or ch in "-_ " else "_" for ch in s).strip() or "track"
+        return portable_basename(s, default="track", max_bytes=72)
+
+    def write_media(stem, samples):
+        # Earlier sessions in the chosen folder still reference their own media.
+        path = os.path.join(media, stem + ".wav")
+        number = 1
+        while os.path.lexists(path):
+            number += 1
+            path = os.path.join(media, f"{stem} ({number}).wav")
+        # Track and bus faders run after these files. Preserve their headroom.
+        save_audio(path, samples, sr, "float")
+        return add_file(path)
 
     for t in project.mix_tracks():
         hue = int(int(t.color.lstrip("#")[:2], 16) / 255 * 360) if t.color.startswith("#") else -1
@@ -182,33 +193,44 @@ def export_session(project, out_dir, mode="both", include_breath_markers=False, 
             if len(a):
                 gl, gr = dsp.pan_gains(t.pan)  # pan is baked into the printed file
                 a = a * np.array([gl, gr], np.float32)
-                p = os.path.join(media, f"{idx:02d}_{safe(t.name)}_FX.wav")
-                save_audio(p, a, sr, 24)
-                fid = add_file(p)
+                fid = write_media(f"{idx:02d}_{safe(t.name)}_FX", a)
                 cx = _clip_xml(0, fid, f"{t.name} (SIB FX)", off, len(a), 0, 1.0, 0, 0)
                 tracks_xml.append(_track_xml(idx, f"{t.name} [SIB FX]", float(dsp.db_to_lin(t.volume_db)),
-                                             t.pan, t.mute, t.solo, cx, hue))
+                                             0., t.mute, t.solo, cx, hue))
                 duration = max(duration, off + len(a))
                 idx += 1
         if mode in ("dry", "both"):
             clips_xml = []
             used = {}
-            for j, c in enumerate(sorted(t.clips, key=lambda c: c.start)):
+            # Project order is the take stack. Sorting by start can put an
+            # earlier recorded take on top of the selected performance.
+            for j, c in enumerate(t.clips):
                 if c.file_id not in used:
                     src = project.pool.get(c.file_id)
-                    p = os.path.join(media, f"{idx:02d}_{safe(t.name)}_{safe(c.name)}_{j}.wav")
-                    save_audio(p, src, sr, 24)
-                    used[c.file_id] = add_file(p)
+                    used[c.file_id] = write_media(f"{idx:02d}_{safe(t.name)}_{safe(c.name)}_{j}", src)
                 clips_xml.append(_clip_xml(j, used[c.file_id], c.name, c.start, c.length, c.src_in,
-                                           float(dsp.db_to_lin(c.gain_db)), c.fade_in, c.fade_out))
+                                           float(dsp.db_to_lin(c.gain_db)), c.fade_in, c.fade_out, c.muted))
                 duration = max(duration, c.end)
             if clips_xml:
                 dry_mute = t.mute or (mode == "both")
                 tracks_xml.append(_track_xml(idx, f"{t.name}{' [dry]' if mode == 'both' else ''}",
-                                             float(dsp.db_to_lin(t.volume_db)), t.pan, dry_mute, False,
+                                             float(dsp.db_to_lin(t.volume_db)), t.pan, dry_mute, mode == "dry" and t.solo,
                                              "\n".join(clips_xml), hue))
                 idx += 1
-    tracks_xml.append(_master_xml(idx))
+    if mode in ("processed", "both"):
+        solo = any(t.solo for t in project.mix_tracks())
+        for bus in project.send_strips():
+            if bus["mute"] or not project.send_contributors(bus["send"]):
+                continue
+            off, audio = project.render_send(bus["send"])
+            if len(audio):
+                fid = write_media(f"{idx:02d}_{safe(bus['name'])}_FX", audio)
+                cx = _clip_xml(0, fid, bus["name"], off, len(audio), 0, 1., 0, 0)
+                tracks_xml.append(_track_xml(idx, bus["name"] + " [SIB FX]", float(dsp.db_to_lin(bus["volume_db"])),
+                                             0., False, solo, cx, -1))
+                duration = max(duration, off + len(audio))
+                idx += 1
+    tracks_xml.append(_master_xml(idx, float(dsp.db_to_lin(project.master_volume_db))))
     markers = [(m.pos, m.name) for m in project.markers]
     if include_breath_markers:
         for t in project.vocal_tracks():
@@ -239,11 +261,16 @@ def export_session(project, out_dir, mode="both", include_breath_markers=False, 
   </files>
 </sesx>
 '''
-    path = os.path.join(out_dir, f"{safe(project.name)}.sesx")
-    with open(path, "w", encoding="utf-8") as fh:
+    stem = os.path.join(out_dir, safe(project.name))
+    base, number = stem, 1
+    while os.path.lexists(base + ".sesx") or os.path.lexists(base + "_markers.csv"):
+        number += 1
+        base = f"{stem} ({number})"
+    path = base + ".sesx"
+    with open(path, "x", encoding="utf-8") as fh:
         fh.write(xml)
     # marker list as CSV too (Audition Markers panel can import it)
-    with open(os.path.join(out_dir, f"{safe(project.name)}_markers.csv"), "w", encoding="utf-8") as fh:
+    with open(base + "_markers.csv", "x", encoding="utf-8") as fh:
         fh.write("Name\tStart\tDuration\tTime Format\tType\tDescription\n")
         for pos, name in markers:
             fh.write(f"{name}\t{_hms(pos / sr)}\t0:00.000\tdecimal\tCue\t\n")

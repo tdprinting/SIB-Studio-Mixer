@@ -46,37 +46,66 @@ def vocal_fixture(full_song=False):
     return vocal_fit.compose(take, profile, vocal_fit.Options(style="trap",full_song=full_song), seed=7283).plan
 
 
+def check_transfer(plan, request, path):
+    """Check instrument IDs, section data and the actual MIDI stream."""
+    mobile = E.deserialize_plan(request["plan"])
+    local = workstation.playback_plan(mobile, desktop=True)
+    assert not local.get("_fallbacks"), local.get("_fallbacks")
+    equal(E.serializable_plan(plan), E.serializable_plan(local))
+    midi = b64decode(request["midi"])
+    for version in (plan, local):
+        E.write_midi(version, path)
+        assert path.read_bytes() == midi, "MIDI changes across platforms"
+    y, rate = sf.read(BytesIO(b64decode(request["wav"])), dtype="float32")
+    assert rate == 24000
+    return midi, y, rate
+
+
+def check_audio(x, y, midi):
+    assert x.shape == y.shape and np.isfinite(y).all(), (x.shape,y.shape)
+    energy = float(np.mean(x*x))
+    assert energy > 1e-6
+    error = 10*math.log10(max(1e-16,float(np.mean((x-y)**2))/energy))
+    # WAV is printed at 16 bits. WASM and native DSP may round differently.
+    assert error < -58, f"Audio changed on transfer ({error:.1f} dB relative)"
+    return f"{len(midi)} MIDI bytes, {len(x)} stereo frames, relative error {error:.1f} dB"
+
+
+def check_ranked(request):
+    """Exercise the actual 12-draft search and all three matched stereo clips."""
+    from sib_studio.core.beatgen import compare
+    plans = workstation.compose(True, **request["options"])
+    assert [p["take"] for p in plans] == ["Hook", "Space", "Bounce"]
+    takes = request["ranked"]
+    assert len(takes) == 3
+    clips = compare.render(plans, request["part"], 24000)
+    assert len(clips) == 3
+    results = []
+    for i, (plan, data) in enumerate(zip(plans, takes)):
+        midi, y, rate = check_transfer(plan, data, studio.TMP/"ranked.mid")
+        studio.write_audio("clip.wav", clips[i], rate, plan)
+        x, _ = sf.read(studio.TMP/"clip.wav", dtype="float32")
+        results.append(plan["take"]+" "+check_audio(x, y, midi))
+    return " | ".join(results)
+
+
 def verify(request):
     with TemporaryDirectory() as tmp:
         studio.TMP = Path(tmp)
+        if "ranked" in request:
+            return check_ranked(request)
         if request["options"].get("vocal_fixture"):
             plan = vocal_fixture(request["options"].get("full_song",False))
         else:
             plan, = workstation.compose(False, **request["options"])
-        mobile = E.deserialize_plan(request["plan"])
-        local = workstation.playback_plan(mobile, desktop=True)
-        assert not local.get("_fallbacks"), local.get("_fallbacks")
-        equal(E.serializable_plan(plan), E.serializable_plan(local))
-        midi = b64decode(request["midi"])
-        for version in (plan, local):
-            path = Path(tmp)/"take.mid"
-            E.write_midi(version, path)
-            assert path.read_bytes() == midi, "MIDI changes across platforms"
-        y, rate = sf.read(BytesIO(b64decode(request["wav"])), dtype="float32")
-        assert rate == 24000
+        midi, y, rate = check_transfer(plan, request, Path(tmp)/"take.mid")
         if request["part"] == "full":
             # Exercise Windows rendering independently of the phone adapter.
             x = E.render_mix(plan, rate)
         else:
             studio.render(plan, request["part"], rate)
             x, _ = sf.read(Path(tmp)/"output.wav", dtype="float32")
-        assert x.shape == y.shape and np.isfinite(y).all(), (x.shape,y.shape)
-        energy = float(np.mean(x*x))
-        assert energy > 1e-6
-        error = 10*math.log10(max(1e-16,float(np.mean((x-y)**2))/energy))
-        # WAV is printed at 16 bits. WASM and native DSP may round differently.
-        assert error < -58, f"Audio changed on transfer ({error:.1f} dB relative)"
-        return f"{len(midi)} MIDI bytes, {len(x)} stereo frames, relative error {error:.1f} dB"
+        return check_audio(x, y, midi)
 
 
 if __name__ == "__main__":

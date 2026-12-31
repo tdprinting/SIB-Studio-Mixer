@@ -17,6 +17,7 @@ from ..core.project import process_range, SEND_NAMES, Clip
 from ..core.effects import new_instance
 from ..core.audio_io import AUDIO_EXTENSIONS, load_audio
 from .lyrics_panel import LyricsPanel
+from .dialogs import temporary_dialog
 from .rehearsal_panel import RehearsalPanel
 from .teleprompter import Teleprompter
 from .tool_panels import CoachPanel, AdlibPanel, AnalyzerPanel, SpectralPanel
@@ -77,6 +78,7 @@ class FeatureMixin:
         A = self._act
         self.a_tele = A("Teleprompter", self.show_teleprompter, "Ctrl+L", tip="Big scrolling lyrics for the booth")
         self.a_stamp = A("Tap-sync lyric line", self.stamp_lyric, "T")
+        self.a_stamp.setAutoRepeat(False)
         self.a_punch = A("Punch mode", lambda v: None, None, True,
                          "Require a timeline range when recording, with one bar of lead-in")
         from .reference_monitor import ReferenceController
@@ -216,6 +218,8 @@ class FeatureMixin:
 
     def _tele_key(self, e):
         k = e.key()
+        if k in (Qt.Key_Space, Qt.Key_R, Qt.Key_T) and e.isAutoRepeat():
+            return True
         if k == Qt.Key_Space:
             self.toggle_play()
             return True
@@ -582,26 +586,48 @@ class FeatureMixin:
                                             text=f"Version {len(VER.list_versions(p)) + 1}")
             if not ok or not name.strip():
                 return None
-        path = VER.save_version(p, name.strip(), auto=auto)
+        try:
+            path = VER.save_version(p, name.strip(), auto=auto)
+        except (OSError, ValueError, TypeError) as exc:
+            if auto:
+                raise
+            QMessageBox.warning(self, "Save version", f"Could not save the version. {exc}")
+            return None
         if not auto:
             self.state.status.emit(f"Saved version '{name.strip()}'. File > Versions… to go back to it.")
         return path
 
     def show_versions(self):
         from .versions_dialog import VersionsDialog
-        VersionsDialog(self).exec()
+        with temporary_dialog(VersionsDialog(self)) as dialog:
+            dialog.exec()
 
     def restore_version(self, path):
         from ..core import versions as VER
-        self.state.push_undo("Restore version")
-        name = VER.restore(self.state.project, path)
+        if self.engine.recording or self._busy:
+            self.state.status.emit("Stop recording or preparation before restoring a version.")
+            return
+        if self.engine.playing or self.engine.take_audition is not None:
+            self.stop()
         p = self.state.project
+
+        def before_restore():
+            VER.save_version(p, "Before restore", auto=True)
+            self.state.undo.push("Restore version", full_project=True)
+            self.state.undo_changed.emit()
+
+        try:
+            name = VER.restore(p, path, before_restore=before_restore)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
+            QMessageBox.warning(self, "Restore version", f"Could not restore the version. {exc}")
+            return False
         self.state.selected_clips.clear()
         if not p.track(self.state.current_track or ""):
             self.state.current_track = p.tracks[0].id if p.tracks else None
         self._after_undo(None)
         self.state.project_replaced.emit()
         self.state.status.emit(f"Restored version '{name}'. Ctrl+Z goes back to how it was.")
+        return True
 
     # ------------------------------------------------------------------ song checklist
     def _arm_role(self, *roles):
@@ -869,8 +895,8 @@ class FeatureMixin:
         if len(sources) < 2:
             self.state.status.emit("Need at least 2 overlapping takes on this track to auto-comp.")
             return
-        self.state.push_undo("Auto-Comp best phrases")
-        res = coach.auto_comp_takes(p, track)
+        res = coach.auto_comp_takes(p, track,
+                                    before_apply=lambda: self.state.push_undo("Auto-Comp best phrases"))
         if not res["clips"]:
             self.state.status.emit(res["summary"])
             return
@@ -887,8 +913,8 @@ class FeatureMixin:
         if track is None or track.kind != "vocal" or not track.clips:
             self.state.status.emit("Select a vocal track with recorded audio first.")
             return
-        self.state.push_undo("Auto-add phrase delay throws")
-        added = vocal_throws.auto_detect_throws(p, track, kind="delay")
+        added = vocal_throws.auto_detect_throws(
+            p, track, kind="delay", before_apply=lambda: self.state.push_undo("Auto-add phrase delay throws"))
         if not added:
             self.state.status.emit("No new phrase endings with breathing gaps found for delay throws.")
             return
@@ -982,22 +1008,66 @@ class FeatureMixin:
         self._process_bg(names[kind], fns[kind])
 
     def _apply_spectral(self, d):
+        if self.engine.recording or self._busy:
+            self.state.status.emit("Stop recording or preparation before repairing audio.")
+            return
+        if not self.spectral.current(d):
+            self.state.status.emit("The source changed. Press Show spectrum again.")
+            return
         p = self.state.project
         t = p.track(d["track"])
-        if not t:
-            return
         sr = p.sr
-        self.state.push_undo("Spectral repair")
-        a_abs = d["start"] + d["t0"] * sr
-        b_abs = d["start"] + d["t1"] * sr
-        pad = int(0.1 * sr)
-        process_range(p, t, int(a_abs) - pad, int(b_abs) + pad,
-                      lambda seg, s0: dsp.spectral_attenuate(seg, sr, a_abs - s0, b_abs - s0, d["f0"], d["f1"],
-                                                             float(d["gain_db"])),
-                      "spectral", 0.0, pass_pos=True)
-        self.state.modified([t.id])
-        self.spectral.show_spec()
-        self.state.status.emit("Spectral repair applied")
+        start = max(d["start"], d["start"] + round(d["t0"] * sr))
+        end = min(d["end"], d["start"] + round(d["t1"] * sr))
+        f0, f1 = max(0., d["f0"]), min(sr / 2, d["f1"])
+        gain = float(d["gain_db"])
+        if not t or end <= start or f1 <= f0 or not gain:
+            return
+
+        # Follow the dry renderer's take order. Fully opaque samples hide lower
+        # takes, whereas the middle of a crossfade contains both recordings.
+        visible = [(start, end)]
+        spans = {}
+        targets = []
+        for clip in reversed(t.clips):
+            if clip.muted or not visible or clip.end <= start or end <= clip.start:
+                continue
+            inner_left, opaque_left = clip.fade_bounds("fade_in")
+            inner_right, opaque_right = clip.fade_bounds("fade_out")
+            left, right = clip.start + inner_left, clip.end - inner_right
+            parts = [(max(a, left), min(b, right)) for a, b in visible if max(a, left) < min(b, right)]
+            if not parts:
+                continue
+            spans[clip.id] = parts
+            targets.append((t, clip))
+            left, right = clip.start + opaque_left, clip.end - opaque_right
+            if left < right:
+                visible = [(lo, hi) for a, b in visible
+                           for lo, hi in ((a, min(b, left)), (max(a, right), b)) if lo < hi]
+        if not targets:
+            self.state.status.emit("The box contains no audible clips.")
+            return
+
+        def repair(source, rate, clip):
+            output = None
+            for a, b in spans[clip.id]:
+                first = clip.src_in + a - clip.start
+                last = min(len(source), clip.src_in + b - clip.start)
+                if first >= last or not np.any(source[first:last]):
+                    continue
+                # Give the FFT context on both sides. Only publish selected samples.
+                lo = max(clip.src_in, first - 2048)
+                hi = min(clip.src_in + clip.length, last + 2048)
+                audio = dsp.spectral_attenuate(source[lo:hi], rate, first - lo, last - lo, f0, f1, gain)
+                changed = audio[first - lo:last - lo]
+                if not np.array_equal(changed, source[first:last]):
+                    if output is None:
+                        output = source.copy()
+                    output[first:last] = changed
+            return output
+
+        self._process_bg("Spectral repair", repair, clip_edits=targets,
+                         still_current=lambda: self.spectral.current(d), on_applied=self.spectral.show_spec)
 
     # ------------------------------------------------------------------ ad-libs
     def adlib_from_selection(self):
@@ -1062,9 +1132,9 @@ class FeatureMixin:
         self.beat_panel.refresh()
 
     def show_project_manager(self):
-        d = ProjectManager(self.state, self)
-        d.open_requested.connect(self.open_project)
-        d.exec()
+        with temporary_dialog(ProjectManager(self.state, self)) as d:
+            d.open_requested.connect(self.open_project)
+            d.exec()
 
     # ------------------------------------------------------------------ beat tools
     def _beat(self):
@@ -1205,21 +1275,32 @@ class FeatureMixin:
     def _open_sesx(self, path):
         """Open an Audition session like a SIB project (called by open_project after the save check).
         The first time, SIB imports it into its own copy; after that it opens that copy, keeping SIB edits.
-        If the session was saved in Audition since, SIB asks which version to use."""
+        Ask which version to use after a session change or an incomplete media import."""
         state = audition_import.session_state(path)
         reimport = False
-        if state == "changed":
+        if state in ("changed", "incomplete"):
             mb = QMessageBox(self)
-            mb.setWindowTitle("Audition session changed")
-            mb.setText(f"'{os.path.basename(path)}' was saved in Audition after SIB made its copy.")
-            mb.setInformativeText("Bring in the new Audition version? SIB keeps its old copy in a folder marked "
-                                  "'(old …)', so nothing is lost.")
-            new_b = mb.addButton("Use the Audition version", QMessageBox.AcceptRole)
-            mb.addButton("Keep SIB's version", QMessageBox.RejectRole)
-            mb.setDefaultButton(new_b)
-            mb.exec()
-            reimport = mb.clickedButton() is new_b
+            incomplete = state == "incomplete"
+            if incomplete:
+                mb.setWindowTitle("Some recordings were missing")
+                mb.setText(f"SIB could not import all the audio in '{os.path.basename(path)}'.")
+                mb.setInformativeText("If you've restored the recordings, retry the import. A successful retry "
+                                      "opens the Audition mix and keeps your SIB edits in an '(old …)' folder. "
+                                      "If it fails, your SIB copy stays in place.")
+            else:
+                mb.setWindowTitle("Audition session changed")
+                mb.setText(f"'{os.path.basename(path)}' has changed since SIB made its copy.")
+                mb.setInformativeText("Bring in the new Audition version? SIB keeps its previous copy "
+                                      "in a folder marked '(old …)'.")
+            new_b = mb.addButton("Retry import" if incomplete else "Use the Audition version", QMessageBox.AcceptRole)
+            keep_b = mb.addButton("Open SIB copy", QMessageBox.RejectRole)
+            mb.setDefaultButton(keep_b if incomplete else new_b)
+            with temporary_dialog(mb):
+                mb.exec()
+                reimport = mb.clickedButton() is new_b
         self.stop()
+        source = self.state.project
+        generation = getattr(self, "_capture_generation", 0)
         self.state.status.emit("Opening Audition session…" if state != "current" or reimport else "Opening…")
 
         def job(task):
@@ -1227,6 +1308,11 @@ class FeatureMixin:
 
         def done(res):
             proj, report = res
+            if (self.state.project is not source or self.engine.recording or self._busy
+                    or getattr(self, "_pending_recording", None)
+                    or generation != getattr(self, "_capture_generation", 0)):
+                self.state.status.emit("The session changed during import. Open the Audition session again when ready.")
+                return
             self.state.set_project(proj)
             self._add_recent(path)            # Recent shows the .sesx; it reopens SIB's copy
             if report is None:
@@ -1246,6 +1332,7 @@ class FeatureMixin:
             bb = QDialogButtonBox(QDialogButtonBox.Ok)
             bb.accepted.connect(dlg.accept)
             lay.addWidget(bb)
-            dlg.exec()
+            with temporary_dialog(dlg):
+                dlg.exec()
 
         run_task(job, done, self._error, lambda m, f: self.state.status.emit(m))

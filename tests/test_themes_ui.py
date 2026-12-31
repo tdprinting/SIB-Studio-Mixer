@@ -1,10 +1,12 @@
 """UI themes, custom vector studio icons, and visual widgets."""
 from __future__ import annotations
 
+import gc
 import os
 import sys
 
 import pytest
+from PySide6.QtCore import QEvent
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -15,6 +17,10 @@ from sib_studio.gui import glass, theme
 def qapp():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication(sys.argv)
+    # Close deferred windows left by other offscreen tests before cycling
+    # through every application stylesheet.
+    app.sendPostedEvents(None, QEvent.DeferredDelete)
+    gc.collect()
     return app
 
 

@@ -9,7 +9,8 @@ function toggle(text,on,change){
  const c=el('input');c.type='checkbox';c.checked=on;c.onchange=()=>change(c.checked)
  const l=el('label','','switch');l.append(c,document.createTextNode(text));return l
 }
-function performance(info,catalog,apply){
+const sameMembers=(set,original)=>set.size===original.length&&original.every(k=>set.has(k))
+function performance(info,catalog,apply,pending){
  const p=info.plan
  for(const [group,fields] of Object.entries(info.controls||{})){
   const box=panel(group,group==='Song structure'?'stack':'sliders')
@@ -42,23 +43,46 @@ function performance(info,catalog,apply){
   if(group==='Effects & sends'){
    if(p.effect&&p.effect.mode!==info.effect)box.append(el('p','The selected effect is bypassed by the current routing.'))
    for(const [key,title] of Object.entries(catalog.masks)){
-    const selected=new Set(p.design?.sends?.[key]||[])
+    const original=p.design?.sends?.[key]||[],selected=new Set(original)
     const r=el('div','','fields sends')
-    for(const id of catalog.sendParts)r.append(toggle(info.vocalParts.includes(id)?'Vocals':parts[id],selected.has(id),on=>{
+    for(const id of catalog.sendParts)r.append(toggle(info.vocalParts?.includes(id)?'Vocals':parts[id],selected.has(id),on=>{
      if(on)selected.add(id);else selected.delete(id)
-     masks[key]=[...selected]
+     if(sameMembers(selected,original))delete masks[key]
+     else masks[key]=[...selected]
     }))
     box.append(el('b',title),r)
    }
   }
+  const changed=()=>Object.keys(settings).length||Object.keys(masks).length
+  pending.push(changed)
   box.append(btn('Apply '+group.toLowerCase(),()=>{
-   if(!Object.keys(settings).length&&!Object.keys(masks).length)return toast('Choose a setting to change.')
+   if(!changed())return toast('Choose a setting to change.')
    apply({settings,masks})
   },'main'))
  }
 }
-export function editor(info,catalog,apply,render,part,undo,listen,rate){
+export function previewLocations(info,takes,selected){
+ // The main hook can also be the opener or finale. Keep both buttons
+ // only when another take actually plays two different excerpts there.
+ const positions=new Map()
+ for(const name of info.passages){
+  const bars=takes.map(t=>t.passageBars?.[name])
+  const key=bars.every(Number.isInteger)?bars.join(','):name
+  const item=positions.get(key)
+  if(!item)positions.set(key,{name,label:name})
+  else{
+   if(name===selected||item.name!==selected&&/^Hook( ending)?$/.test(name))item.name=name
+   if(/^Hook( ending)?$/.test(item.label))item.label=name
+  }
+ }
+ return [...positions.values()]
+}
+
+export function editor(info,catalog,apply,render,part,undo,listen,rate,takes=[info]){
  const p=info.plan,box=$('#edits'),actions=$('#songActions')
+ // Inspect pending values only when leaving. Browsing a panel, changing
+ // playback or returning a control to its original value is safe.
+ const pending=[],hasPending=()=>pending.some(check=>check())
  box.replaceChildren();actions.replaceChildren()
  const full=part==='full'
  const voiceBox=$('#voiceControl')
@@ -73,14 +97,15 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate){
   }
   return label(title,control)
  }
- // Earlier device-library entries don't have the vocalParts field.
- const singers=info.vocalParts??Object.keys(p.sounds).filter(k=>['live:voxair','synth:choir','sf:0:52','sf:0:53','sf:0:54','sf:0:91','dexed:29'].includes(p.sounds[k]))
+ // Earlier device-library entries may be missing newer vocal patches.
+ const voiceIds=catalog.vocalSounds??['live:voxair','synth:choir','sf:0:52','sf:0:53','sf:0:54','sf:0:85','sf:0:91','sf:0:121','dexed:29']
+ const singers=Object.keys(p.sounds).filter(k=>info.vocalParts?.includes(k)||voiceIds.includes(p.sounds[k]))
  if(singers.length||!p.edited_parts?.includes('counter')){
   const on=singers.some(k=>p.mixer?.solo?.length?p.mixer.solo.includes(k):!p.mixer?.muted?.includes(k))
-  const button=btn('Beat vocals',()=>apply(singers.length?{beatVocals:!on}:{voice:'refrain',beatVocals:true}),'vocalSwitch')
+  const button=btn('Synthetic singing',()=>apply(singers.length?{beatVocals:!on}:{voice:'refrain',beatVocals:true}),'vocalSwitch')
   button.setAttribute('role','switch')
   button.setAttribute('aria-checked',on)
-  button.setAttribute('aria-label','Beat vocals')
+  button.setAttribute('aria-label','Synthetic singing in this take')
   icon(button,'mic')
   button.append(el('span',on?'On':'Off'))
   voiceBox.append(button)
@@ -122,8 +147,11 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate){
    b.dataset.start=t;loc.append(b)
   }
  }else{
-  for(const name of info.passages){
-   const b=btn(name,()=>render(name));b.setAttribute('aria-pressed',name===part);loc.append(b)
+  for(const {name,label} of previewLocations(info,takes,part)){
+   const b=btn(label,()=>render(name))
+   const bar=info.passageBars?.[name]
+   if(Number.isInteger(bar))b.title=label+' · bars '+(bar+1)+'–'+(bar+4)
+   b.setAttribute('aria-pressed',name===part);loc.append(b)
   }
  }
  const summary=panel('Take details & ratings','heart')
@@ -133,19 +161,28 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate){
  const votes=row(btn('More like this',()=>rate(true)),btn('Less like this',()=>rate(false)))
  votes.classList.add('equal');summary.append(votes,el('p','Ratings guide future beats on this device.'))
  const mix=panel('Mixer & variations','sliders')
- const ops={gains:{...p.gains},layers:{}}
+ const gains={},layers={},options={}
  const muted=new Set(p.mixer?.muted||[]),solos=new Set(p.mixer?.solo||[])
+ function option(values,key,value,original){
+  if(value===original)delete values[key]
+  else values[key]=value
+ }
+ function busButton(text,key,set){
+  const b=btn(text,()=>{
+   if(set.has(key))set.delete(key);else set.add(key)
+   b.setAttribute('aria-pressed',set.has(key))
+  })
+  b.setAttribute('aria-pressed',set.has(key))
+  return b
+ }
  for(const [key,labelText] of Object.entries(parts)){
   const name=singers.includes(key)?'Vocals':labelText
   const f=el('input');f.type='range';f.min=0;f.max=150;f.value=Math.round(100*(p.gains[key]??1));f.setAttribute('aria-label',name+' volume')
-  const l=el('label',name),value=el('small',f.value+'%')
-  f.oninput=()=>{ops.gains[key]=Number(f.value)/100;value.textContent=f.value+'%'}
-  const mute=btn('Mute',()=>{if(muted.has(key))muted.delete(key);else muted.add(key);mute.setAttribute('aria-pressed',muted.has(key));ops.muted=[...muted]})
-  mute.setAttribute('aria-pressed',muted.has(key))
-  const r=row(l,f,value,mute);r.classList.add('bus');mix.append(r)
+  const initial=f.value,l=el('label',name),value=el('small',initial+'%')
+  f.oninput=()=>{option(gains,key,+f.value/100,+initial/100);value.textContent=f.value+'%'}
+  const r=row(l,f,value,busButton('Mute',key,muted));r.classList.add('bus');mix.append(r)
   if(key==='fx')continue
-  const solo=btn('Solo',()=>{if(solos.has(key))solos.delete(key);else solos.add(key);solo.setAttribute('aria-pressed',solos.has(key));ops.solos=[...solos]})
-  solo.setAttribute('aria-pressed',solos.has(key));r.append(solo)
+  r.append(busButton('Solo',key,solos))
   const reroll=btn('Vary '+name.toLowerCase(),()=>{
    const written=(info.written||p.edited_parts||[]).includes(key)
     ||key==='drums'&&!!p.rhythm?.hook_edits||key==='melody'&&!!(p.instrument_clip||p.sketch?.follow)
@@ -155,10 +192,29 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate){
   const k=p.sounds[key],s=el('small',catalog.sounds[k]||catalog.kits[k]||k)
   const sub=row(s,reroll);sub.classList.add('apart','bus');sub.style.border='0';sub.style.paddingTop='0';mix.append(sub)
  }
- if(info.studio)mix.append(toggle('Studio balance',!!p.design.production_mix,x=>ops.studio=x))
- if(p.treatment)mix.append(toggle('Studio texture',p.treatment.enabled,x=>ops.texture=x))
- for(const [k,v] of Object.entries(info.layers))mix.append(toggle(v,!p.vocal_hook.muted?.includes(k),x=>ops.layers[k]=x))
- mix.append(btn('Apply mix',()=>apply(ops),'main'))
+ function mixToggle(label,values,key,original){
+  mix.append(toggle(label,original,x=>option(values,key,x,original)))
+ }
+ if(info.studio)mixToggle('Studio balance',options,'studio',!!p.design.production_mix)
+ if(p.treatment)mixToggle('Studio texture',options,'texture',!!p.treatment.enabled)
+ for(const [k,v] of Object.entries(info.layers||{}))mixToggle(v,layers,k,!p.vocal_hook?.muted?.includes(k))
+ function mixChanges(){
+  // The displayed percentages are rounded. Preserve exact saved levels for
+  // untouched or reverted faders and avoid consuming Undo on an empty edit.
+  const ops={...options}
+  if(Object.keys(gains).length)ops.gains=gains
+  if(Object.keys(layers).length)ops.layers=layers
+  for(const [key,set,original] of [['muted',muted,p.mixer?.muted||[]],['solos',solos,p.mixer?.solo||[]]]){
+   if(!sameMembers(set,original))ops[key]=[...set]
+  }
+  return ops
+ }
+ pending.push(()=>Object.keys(mixChanges()).length)
+ mix.append(btn('Apply mix',()=>{
+  const ops=mixChanges()
+  if(!Object.keys(ops).length)return toast('Change a mix setting first.')
+  apply(ops)
+ },'main'))
  const inst=panel('Sounds & rhythm','keys'),fields=el('div','','fields'),changes={sounds:{}}
  inst.append(fields)
  for(const [k,v] of Object.entries(parts)){
@@ -166,7 +222,12 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate){
   const choices=k==='drums'?(p.embedded_kit?{'kit:ref':'My sampled kit',...catalog.kits}:catalog.kits):k==='bass'?catalog.bassSounds:catalog.melodic
   const id=p.sounds[k],sel=select('change-'+k,{[id]:choices[id]||id,...choices},id,
    choices===catalog.melodic?catalog.instrumentGroups:null)
-  sel.onchange=()=>changes.sounds[k]=sel.value
+  // Explicit player changes disable sampled melody playback and discard
+  // desktop substitutions. A selection moved back to its start is no edit.
+  sel.onchange=()=>{
+   if(sel.value===id)delete changes.sounds[k]
+   else changes.sounds[k]=sel.value
+  }
   const field=el('div','','sound')
    const controls=row(btn('Hear',()=>listen({action:'audition',sound:choices[sel.value]?sel.value:info.substitutions?.[k]||sel.value,root:p.root,
     ...(sel.value==='kit:ref'&&p.embedded_kit?{plan:p}:{})}),'text'))
@@ -178,14 +239,29 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate){
  }
  for(const [k,title,choices,initial] of [['voice','Vocals',catalog.vocals,p.vocal_hook?.mode||'off'],['fills','Fills',catalog.fills,p.rhythm?.fills],['bass','Bass line',catalog.bass,p.rhythm?.bass]]){
   if(k==='voice'?p.edited_parts?.includes('counter'):p.edited_parts?.some(part=>['drums','bass'].includes(part)))continue
-  const s=select('change-'+k,choices,initial);s.onchange=()=>changes[k]=s.value;fields.append(label(title,s))
+  const s=select(k==='bass'?'change-bass-line':'change-'+k,choices,initial)
+  const original=s.value
+  s.onchange=()=>{
+   if(s.value===original)delete changes[k]
+   else changes[k]=s.value
+  }
+  fields.append(label(title,s))
  }
- inst.append(btn('Apply sounds',()=>apply(changes),'main'))
+ const soundsChanged=()=>Object.keys(changes.sounds).length||Object.keys(changes).length>1
+ pending.push(soundsChanged)
+ inst.append(btn('Apply sounds',()=>{
+  if(!soundsChanged())return toast('Change a sound or rhythm first.')
+  apply(changes)
+ },'main'))
  inst.append(row(btn('Recorded band',()=>apply({recast:'session'})),btn('Acoustic band',()=>apply({recast:'acoustic'}))))
  if(info.solo)inst.append(row(btn('New guitar solo',()=>apply({solo:true})),btn('Restore solo',()=>apply({solo:'restore'}))))
  if(info.canFollow)inst.append(btn('Follow melody accents',()=>apply({follow:true})))
- performance(info,catalog,apply)
+ performance(info,catalog,apply,pending)
  const form=panel('Arrange sections','stack'), sections=structuredClone(info.parts)
+ pending.push(()=>sections.length!==info.parts.length||sections.some(([name,bars,energy,players],i)=>{
+  const old=info.parts[i]
+  return name!==old[0]||bars!==old[1]||energy!==old[2]||!sameMembers(new Set(players),old[3]||[])
+ }))
  const list=el('div')
  function draw(){
   list.replaceChildren()
@@ -227,14 +303,20 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate){
   chord.append(cards)
  }
  const bar=select('chordBar',bars,0),degree=select('degree',['I','II','III','IV','V','VI','VII']),quality=select('quality',catalog.qualities)
- bar.onchange=()=>{const i=+bar.value;degree.value=p.progression[i%p.progression.length];quality.value=p.chord_qualities?.[i%p.chord_qualities.length]||'auto'}
+ let savedDegree,savedQuality
+ bar.onchange=()=>{
+  const i=+bar.value
+  degree.value=p.progression[i%p.progression.length];quality.value=p.chord_qualities?.[i%p.chord_qualities.length]||'auto'
+  savedDegree=degree.value;savedQuality=quality.value
+ }
+ pending.push(()=>degree.value!==savedDegree||quality.value!==savedQuality)
   bar.onchange();chord.append(row(bar,degree),quality,btn('Update chord',()=>{
    const written=!!p.edited_parts?.includes('chords')
    if(written&&!confirm(`Replace your written chords in bar ${+bar.value+1}?`))return
    apply({chord:[+bar.value,+degree.value,quality.value],replaceWritten:written})
   },'main'))
- if(info.notes)noteEditor(panel('Edit notes','keys'),info,parts,apply,listen)
- if(!info.grid?.length)return
+ if(info.notes)pending.push(noteEditor(panel('Edit notes','keys'),info,parts,apply,listen))
+ if(!info.grid?.length)return hasPending
  const grid=structuredClone(info.grid),seq=panel('Drum sequencer','wave'),g=el('div','','grid')
  const position=select('drumBar',grid.map((_,i)=>'Bar '+(i+1)),0)
  const tool=select('hitType',['Toggle','Soft','Accent','Double','Triplet','Roll'])
@@ -259,5 +341,16 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate){
  position.onchange=show;show()
  seq.append(row(position,tool),g,toggle('Hear active steps',true,x=>sound=x))
  if(info.canHook)seq.append(toggle('Change hooks only',hooksOnly,x=>hooksOnly=x))
- seq.append(btn('Apply pattern',()=>apply({grid,hooksOnly}),'main'))
+ // Committing the full grid replaces the generated drummer. Ignore changes
+ // to inactive cells, but let an explicit change of hook scope through.
+ const patternChanged=()=>hooksOnly!==!!info.canHook||grid.some((bar,i)=>Object.entries(bar).some(([voice,cells])=>cells.some((hit,j)=>{
+   const old=info.grid[i][voice][j]
+   return hit.on!==old.on||hit.on&&(hit.vel!==old.vel||hit.div!==old.div)
+ })))
+ pending.push(patternChanged)
+ seq.append(btn('Apply pattern',()=>{
+  if(!patternChanged())return toast('Change a drum step first.')
+  apply({grid,hooksOnly})
+ },'main'))
+ return hasPending
 }

@@ -13,8 +13,10 @@ self.loadPack = name => {
   const xhr = new XMLHttpRequest()
   xhr.open('GET','packs/'+name+'.zip',false)
   xhr.responseType = 'arraybuffer'
-  xhr.send()
-  if (xhr.status !== 200) throw Error('This instrument is not downloaded. Connect to the internet and try again.')
+  const unavailable='This instrument is not downloaded. Connect to the internet and try again.'
+  // A synchronous offline miss can throw before a status is available.
+  try{xhr.send()}catch{throw Error(unavailable)}
+  if (xhr.status !== 200 || !xhr.response?.byteLength) throw Error(unavailable)
   return new Uint8Array(xhr.response)
 }
 async function boot() {
@@ -69,7 +71,15 @@ self.onmessage=async({data})=>{
     postMessage({result},transfer)
   } catch(e) {
     console.error(String(e))
-    postMessage({error:String(e).trim().split('\n').slice(-1)[0],restart:!py})
+    let error=String(e).trim().split('\n').slice(-1)[0]||'The audio engine stopped. Please retry.'
+    // A trapped WASM runtime cannot reliably run the next job, including
+    // file cleanup. Reclaim its heap before retrying a smaller render.
+    if(py&&e instanceof WebAssembly.RuntimeError)py=null
+    if(/^(?:\w+\.)*MemoryError\b/.test(error)){
+      py=null
+      error='The phone ran out of memory. Try a lower sample rate or a shorter arrangement.'
+    }
+    postMessage({error,restart:!py})
   } finally {
     archive=null
     if(py){

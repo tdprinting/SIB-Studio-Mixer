@@ -13,6 +13,25 @@ from ..core import dsp
 from ..core.eq import max_frequency
 
 
+def bind_mixer_slider(slider, state, label):
+    """Before wiring the value setter, remember the mix once per drag or keyboard step."""
+    slider.setAccessibleName(label)
+    dragging = False
+
+    def changed(_):
+        nonlocal dragging
+        if not dragging:
+            state.push_undo(label)
+        dragging = slider.isSliderDown()
+
+    def released():
+        nonlocal dragging
+        dragging = False
+
+    slider.valueChanged.connect(changed)
+    slider.sliderReleased.connect(released)
+
+
 class LevelMeter(QWidget):
     def __init__(self, channels=2, vertical=True, parent=None):
         super().__init__(parent)
@@ -244,6 +263,17 @@ class ParamEditor(QWidget):
     Intermediate: the main settings. Pro: everything. "Show all settings" opens the full list for this one
     effect at any level. Quick controls write the real settings, emitting ``changed`` once per setting."""
     changed = Signal(str, object)
+    # A disabled control keeps its value until its processing mode is active again.
+    _MODES = {
+        "delay": {"sync": {"division": True, "time_ms": False}},
+        "reverb": {"sync_predelay": {"predelay_ms": False}},
+        "tremolo": {"sync": {"division": True, "rate_hz": False}},
+        "harmonizer": {"voice2_on": {"voice2": True, "voice2_db": True, "voice2_pan": True}},
+        "normalize": {"mode": {"peak_db": "peak", "lufs": "loudness (LUFS)"}},
+        "breath_control": {"mode": {"reduce_db": "reduce", "target_db": "target"}},
+        "notch": {"f2_on": {"f2": True}, "f3_on": {"f3": True}},
+        "pitch_shift": {"mode": {"formant": "vocal"}},
+    }
 
     def __init__(self, effect_def, params, parent=None, level=2):
         super().__init__(parent)
@@ -310,10 +340,9 @@ class ParamEditor(QWidget):
                 c.changed.connect(self._param_changed)
                 self._row(form, prm, c)
                 self.controls[prm.key] = c
-        if self.d.id == "delay":
-            self._sync_controls("sync", self.params.get("sync", True))
-        elif self.d.id == "reverb":
-            self._sync_controls("sync_predelay", self.params.get("sync_predelay", False))
+        for p in self.d.params:
+            if p.key in self._MODES.get(self.d.id, {}):
+                self._sync_controls(p.key, self.params.get(p.key, p.default))
         total = len([p for p in self.d.params if p.kind != "hidden"])
         hidden = total - len(shown)
         if self.show_all and self.level < 2:
@@ -351,18 +380,12 @@ class ParamEditor(QWidget):
 
     def _param_changed(self, key, value):
         self.changed.emit(key, value)
-        if (self.d.id, key) in (("delay", "sync"), ("reverb", "sync_predelay")):
-            self._sync_controls(key, value)
+        self._sync_controls(key, value)
 
-    def _sync_controls(self, key, synced):
-        if key == "sync":
-            if "division" in self.controls:
-                self.controls["division"].setEnabled(bool(synced))
-            time_key = "time_ms"
-        else:
-            time_key = "predelay_ms"
-        if time_key in self.controls:
-            self.controls[time_key].setEnabled(not synced)
+    def _sync_controls(self, key, value):
+        for setting, required in self._MODES.get(self.d.id, {}).get(key, {}).items():
+            if setting in self.controls:
+                self.controls[setting].setEnabled(value == required)
 
 
 class EQCurve(QWidget):

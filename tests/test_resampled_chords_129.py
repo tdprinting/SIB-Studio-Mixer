@@ -46,7 +46,7 @@ def test_negative_processing_instructions_do_not_create_a_new_player():
 @pytest.mark.parametrize("mode", resampled_chords.MODES)
 def test_three_producer_takes_keep_the_named_effect_with_their_singer(mode, tmp_path):
     idea = "after hours with a singer and "+motion.NAMES[mode]
-    for p in producer.shortlist(idea=idea, seed=284, length="loop8"):
+    for p in producer.shortlist(idea=idea, seed=284, length="loop8", beat_vocals=True):
         assert p["effect"]["mode"] == mode and E.voices.active(p)
         assert E.reroll(p, "bass")["effect"] == p["effect"]
         off = motion.change(p, "off")

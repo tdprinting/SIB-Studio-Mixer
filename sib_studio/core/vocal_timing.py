@@ -26,7 +26,8 @@ def _pulse(analysis, bpm):
     beat = 60. / bpm
     first = analysis.phrases[0].start
     events = [(o.time, .25 + o.strength**2) for o in analysis.onsets]
-    opening = next((t for t, _ in events if first-.055 <= t <= first+.16), first)
+    entry = next((o for o in analysis.onsets if first-.055 <= o.time <= first+.16), None)
+    opening = entry.time if entry else first
     if not events:
         return opening
     # The loudest syllable need not be the first one. Reward a downbeat
@@ -39,6 +40,19 @@ def _pulse(analysis, bpm):
         return float(np.average(np.minimum(off, .16) + .65*np.minimum(.5-off, off) ** 2,
                                 weights=weights)) + abs(i/96)*.041
     phase = min(range(-48, 49), key=cost)
+    # An eighth-note pickup is equally close to the beat on either side.
+    # A few ms of onset jitter could put the same refrain on beat two.
+    # Choose the following downbeat only when a stronger accent recurs
+    # at that position in another bar. Preserve the complete pickup.
+    if phase <= -38 and entry:
+        downbeat = opening + beat*(1 + phase/96)
+        accents = set()
+        for onset in analysis.onsets:
+            bar = (onset.time-downbeat)/(4*beat)
+            if onset.strength >= max(.68, 1.4*entry.strength) and abs(bar-round(bar)) <= .025:
+                accents.add(round(bar))
+        if 0 in accents and len(accents) >= 2:
+            phase += 96
     return opening + beat * phase/96
 
 

@@ -41,16 +41,15 @@ def read(path, task=None, *, seconds=MAX_SECONDS):
             for block in source.blocks(frames=min(size, source.frames), blocksize=rate,
                                        dtype="float32", always_2d=True):
                 check()
-                blocks.append(block.mean(axis=1))
+                blocks.append(sketching.mono_input(block))
             return np.concatenate(blocks) if blocks else np.empty(0), rate, source.frames > size
     exe = audio_io.find_ffmpeg()
     if not exe:
-        from ..phone_audio import decode
-        samples, limited = decode(path, RATE, 1, seconds, task)
-        return samples[:, 0], RATE, limited
+        samples, limited = audio_io.decode_memo(path, RATE, 2, seconds, task)
+        return sketching.mono_input(samples), RATE, limited
     command = [exe, "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
                "-i", os.path.abspath(path), "-map", "0:a:0", "-t", str(seconds+1),
-               "-ac", "1", "-ar", str(RATE), "-f", "f32le", "-"]
+               "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"]
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
         try:
@@ -67,10 +66,10 @@ def read(path, task=None, *, seconds=MAX_SECONDS):
             if proc.poll() is None:
                 proc.kill()
                 proc.communicate()
-    if proc.returncode or not data:
+    if proc.returncode or not data or len(data) % 8:
         raise ValueError("Could not decode this recording. Try exporting it as WAV.")
-    samples = np.frombuffer(data, "<f4")
-    return samples[:RATE*seconds], RATE, len(samples) > RATE*seconds
+    samples = np.frombuffer(data, "<f4").reshape(-1, 2)
+    return sketching.mono_input(samples[:RATE*seconds]), RATE, len(samples) > RATE*seconds
 
 
 @dataclass(frozen=True)
@@ -177,7 +176,7 @@ def _paired_tones(evidence):
 def analyze(audio, sr, task=None):
     x = np.asarray(audio, dtype=np.float32)
     if x.ndim == 2:
-        x = x.mean(axis=1)
+        x = sketching.mono_input(x)
     if x.ndim != 1 or not 4000 <= sr <= 384000 or len(x)<sr*.22:
         raise ValueError("Choose a longer instrument recording.")
     x = np.nan_to_num(x[:MAX_SECONDS*sr])
@@ -332,13 +331,39 @@ def starts(take, bars):
     return min(locations,key=cost),locations
 
 
+def _pick_start(audio, t, duration):
+    """Locate a clear transient inside the spectrum frame used for pitch."""
+    first = round(t*RATE)
+    width = round(.001*RATE)
+    block = audio[first:first+round(min(.055, duration)*RATE)]
+    frames = len(block)//width
+    if frames < 12:
+        return first
+    peaks = np.max(np.abs(block[:frames*width].reshape(frames, width)), axis=1)
+    peak = peaks.max()
+    # A pitch window can start 30 ms before the actual pick. Move past
+    # quiet lead-in only on a sharp rise, retaining the player's attack
+    # and six milliseconds for the short de-click fade in render().
+    edge = int(np.argmax(peaks > .20*peak))
+    if (5 <= edge <= 42 and peaks[:edge-4].max() < .13*peak
+            and peaks[edge:edge+7].max() > .5*peak):
+        return first + max(0, edge-6)*width
+    # Preserve the existing overlap on ringing strings and gradual attacks.
+    return round((t+(.009 if t > .02 else 0.))*RATE)
+
+
 def _pack(take, indices, melody, bars):
     # Only store the requested passage. No filename, other takes or absolute
     # timestamps enter a saved beat. Notes-only is the default.
-    # The flux frame begins about 30 ms before the pick. Retain a short
-    # lead-in for its transient, without delaying it by a second preroll.
+    # Adjacent slices share the same cut even when the pick was refined.
+    edges = {}
+    for i in indices:
+        t, duration, *_ = take.events[i]
+        edges[round(t*RATE)] = _pick_start(take.audio, t, duration)
+
     def onset(t):
-        return round((t+(.009 if t>.02 else 0.))*RATE)
+        return edges.get(round(t*RATE), round((t+(.009 if t>.02 else 0.))*RATE))
+
     start = onset(take.events[indices[0]][0])
     stops = []
     rows = []
@@ -588,8 +613,8 @@ def _unpack(clip):
     return slices
 
 
-def render(clip, notes, step, seconds, sr, swing=0., sections=()):
-    """Map each recorded attack to the arranged score including manual edits."""
+def render(clip, notes, step, seconds, sr, swing=0., sections=(), *, window=None):
+    """Map recorded attacks on the full score, optionally printing a window in steps."""
     from .drums import apply_swing
     slices = _unpack(clip)
     size = clip["bars"]*16
@@ -597,17 +622,22 @@ def render(clip, notes, step, seconds, sr, swing=0., sections=()):
     bars = [i+(4 if role=="Loop B" else 0) for role,n,*_ in sections for i in range(n)]
     y = np.zeros(int((seconds+2.5)*sr),np.float32)
     cache = {}
+    origin = round(window[0]*step*sr) if window is not None else 0
     for t,d,m,v,*_ in notes:
+        if window is not None and t >= window[1]:
+            continue
+        # Round both ends on the original clock before cropping. A slice
+        # can still be ringing at the splice, especially after a held key.
+        first = round(apply_swing(t,swing)*step*sr)-origin
+        last = round(apply_swing(t+d,swing)*step*sr)-origin
+        count = min(len(y)-first,last-first+round(.024*sr))
+        if first+count <= 0 or count < 4 or first < 0 and window is None:
+            continue
         bar, offset = divmod(int(round(t)),16)
         location = (16*(bars[bar] if 0 <= bar < len(bars) else bar)+offset)%size
         if location not in slices:
             location = min(slices,key=lambda k: (abs(m-slices[k][1]),abs(location-k)))
         source,pitch,strength = slices[location]
-        first = round(apply_swing(t,swing)*step*sr)
-        last = round(apply_swing(t+d,swing)*step*sr)
-        count = min(len(y)-first,last-first+round(.024*sr))
-        if first<0 or count<4:
-            continue
         key = location,m,count
         if key not in cache:
             ratio = 2**(np.clip(m-pitch-clip.get("tuning",0.),-24.,24.)/12)
@@ -623,5 +653,5 @@ def render(clip, notes, step, seconds, sr, swing=0., sections=()):
                 cache[key] = part
         else:
             part = cache[key]
-        y[first:first+count] += part*(v/strength)
+        y[max(0, first):first+count] += part[max(0, -first):]*(v/strength)
     return np.column_stack((y,y))

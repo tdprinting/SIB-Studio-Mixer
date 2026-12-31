@@ -33,8 +33,36 @@ Open Lyrics online once to cache its dictionary before working offline.
 - For a rendered beat, choose **Beat and lyrics · ZIP**, extract the archive on Windows and open **Song.sibproj**. The package contains the stereo beat, a lead vocal track, the lyric sheet and a separate editable beat plan.
 - Transfers are file-based. Drafts and edits do not sync automatically.
 
-Mobile runs the 1.30 beat engine locally. For travel, open **Offline** and download the instruments
+Mobile runs the 1.31 beat engine locally. For travel, open **Offline** and download the instruments
 over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.
+
+## New in 1.31
+
+**New beats start instrumental.** On Windows, open **Beat Maker**. On iPhone, choose **Create**.
+Turn on **Synthetic singing** if you want a generated voice for this idea and its retries. It starts
+off again for a new idea or preset. Opening an existing song keeps its saved performance.
+**Atmospheric FX** on Windows and **Ambience** on iPhone control a separate background layer.
+You can still record, import or write over the beat with both switches off.
+
+For a first listen, leave **Auto Producer** on in Windows or **3 takes** on iPhone.
+**Hook** favors a clearer tune, **Space** leaves room for lines, and **Bounce** puts more weight
+on the rhythm section. Compare the same passage on each take, then render the full song to hear
+the verse and hook returns. Save the editable beat as `.sibbeat.json` to continue on the other device.
+
+| Try this preset | Listen for |
+| --- | --- |
+| Rap · Last Signal | The low piano supporting the string phrase and the nylon guitar taking its turn |
+| Trap · Drop Point | The space between the low piano, bell chords and double-time hats |
+| Country · Dirt road | The guitar holding through the bar under the fiddle, with a softer brush snare |
+
+The automatic arrangement in **Balanced** and **Spacious** starts with a two-bar melodic phrase.
+The band can repeat it, shorten the answer or change the landing note as the harmony moves.
+Rap and trap use a recurring kick and bass pattern with room for a fill at the turnaround.
+The piano roll and drum grid open on the performed parts. Use **Full** for denser playing
+or **Original** to bypass the new arrangement. Imported melodies, vocal takes, written sections
+and Songbook material keep their own timing rules.
+
+[Changes and verification](docs/HANDOFF_131.md) · [Recorded drum kits](docs/STUDIO_KITS.md)
 
 ## New in 1.30
 

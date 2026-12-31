@@ -171,6 +171,10 @@ def arrange(plan, bar, notes, chord, lead, *, previous=None):
     # Echo a syllable on the sixteenth grid, leaving space for the MC.
     if not acoustic and mode in ("ensemble", "refrain") and (verse or (bar.role == "Hook" and bar.i == 5 and not bar.final_hook)):
         if flow.mode(plan):
+            if (verse and (plan.get("design") or {}).get("sung_answers") == 1
+                    and not plan.get("custom_sections") and not plan.get("vocal_fit")
+                    and not {"melody", "chords"}.intersection(plan.get("edited_parts", ()))):
+                return flow.verse_answer(plan, bar, notes, chord, lead)
             return flow.fragments(plan, bar, notes, chord)
         m = phrases.nearest(notes[-1][2], chord, 60, 73)
         hits = [(8, 1.72, 80), (11, .86, 73), (12, 2.3, 89)]
@@ -180,6 +184,9 @@ def arrange(plan, bar, notes, chord, lead, *, previous=None):
     if verse:
         notes = notes[-2:]
     if mode in MELODIC:
+        notes = vocal_phrasing.entrance(plan, bar, notes, lead)
+        if not notes:
+            return []
         notes = vocal_phrasing.ending(plan, bar, notes)
     if acoustic:
         notes = country.refrain(plan, bar, notes)

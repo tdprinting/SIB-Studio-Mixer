@@ -9,7 +9,37 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import analysis, dsp
-from .audio_io import load_audio, save_audio
+from .audio_io import load_audio, portable_basename, save_audio
+
+
+@contextmanager
+def staged_file(path):
+    """Publish one complete export without truncating a previous save on failure."""
+    path = os.path.abspath(path)
+    fd, temp = tempfile.mkstemp(prefix=".sib-save-", suffix=os.path.splitext(path)[1],
+                                dir=os.path.dirname(path))
+    os.close(fd)
+    try:
+        yield temp
+        if not os.path.getsize(temp):
+            raise ValueError("The exported file was empty.")
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def show_mix_path(path):
+    base, extension = os.path.splitext(path)
+    return f"{base}_ShowMix{extension}"
+
+
+def check_destination(project, path, *extensions):
+    """Validate a Beat Maker save before starting a render or writing a file."""
+    if not str(path).lower().endswith(extensions):
+        raise ValueError(f"Choose a filename ending in {extensions[0]}.")
+    if project and os.path.exists(path) and project.pool.owns_path(path):
+        raise ValueError("This file contains project audio. Choose a different filename.")
 
 
 def write_mix(path, mix, sr, bit_depth, ceiling=None, cancel=None, report=None):
@@ -39,6 +69,7 @@ def write_mix(path, mix, sr, bit_depth, ceiling=None, cancel=None, report=None):
                 report("Encoding mixdown…" if attempt == 0 else "Adjusting headroom after encoding…", 0.85)
             samples = mix * dsp.db_to_lin(trim) if trim else mix
             save_audio(staged, samples, sr, bit_depth)
+            del samples
             check_cancelled()
             decoded, actual_rate = load_audio(staged)
             if not len(decoded) or not np.isfinite(decoded).all():
@@ -46,6 +77,7 @@ def write_mix(path, mix, sr, bit_depth, ceiling=None, cancel=None, report=None):
             meter_peak = analysis.true_peak_db(decoded, actual_rate)
             if ceiling is None or meter_peak <= ceiling + 0.005 or attempt == 2:
                 break
+            del decoded
             trim -= meter_peak - ceiling + 0.08
         details = check(decoded, actual_rate, measured_peak=meter_peak)
         details.update(sample_rate=actual_rate, seconds=len(decoded) / actual_rate, gain_db=trim)
@@ -65,13 +97,7 @@ def write_mix(path, mix, sr, bit_depth, ceiling=None, cancel=None, report=None):
 
 def stem_filename(name, used):
     """Allocate a portable filename unique within one stem export."""
-    illegal = '<>:"/\\|?*'
-    base = "".join("_" if ch in illegal or ord(ch) < 32 else ch for ch in name).strip(" .") or "Track"
-    reserved = {"CON", "PRN", "AUX", "NUL"}
-    reserved.update(f"{device}{n}" for device in ("COM", "LPT") for n in "123456789¹²³")
-    if base.split(".")[0].upper() in reserved:
-        base = f"_{base}"
-    base = base.encode("utf-8")[:200].decode("utf-8", errors="ignore").rstrip(" .")
+    base = portable_basename(name)
     filename = f"{base}.wav"
     suffix = 2
     while filename.casefold() in used:
@@ -99,6 +125,19 @@ class StagedStems:
                 except FileExistsError:
                     pass
             number += 1
+
+
+def write_beat_stems(parent, plan, stems, mix, sr, *, processed=None):
+    """Create a separate, complete Beat Maker pack on every export."""
+    from .beatgen import engine, workstation
+
+    name = portable_basename(plan.get("title"), "Beat", 64)
+    destination = os.path.join(parent, name + " - Stems")
+    with tempfile.TemporaryDirectory(prefix=".sib-beat-", dir=parent) as stage:
+        pack = os.path.join(stage, "pack")
+        written = engine.export_stems_pack(plan, stems, mix, sr, pack, processed=processed)
+        workstation.stem_metadata(plan, workstation.exchange_plan(plan), written)
+        return len(written), StagedStems(pack, destination, len(written)).publish()
 
 
 @contextmanager

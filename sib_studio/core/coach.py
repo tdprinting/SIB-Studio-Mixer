@@ -187,7 +187,7 @@ def make_phrase_comp(project, clip, span):
     return piece
 
 
-def auto_comp_takes(project, track, min_gap_ms=260.0, cancel=None):
+def auto_comp_takes(project, track, min_gap_ms=260.0, cancel=None, *, before_apply=None):
     """Automatically comp overlapping vocal takes phrase-by-phrase using Take Coach scoring.
 
     Leaves all original source takes intact underneath and returns
@@ -253,8 +253,12 @@ def auto_comp_takes(project, track, min_gap_ms=260.0, cancel=None):
     if not chosen_clips:
         return dict(clips=[], phrases=[], summary="No shared phrases covered by 2+ takes were found.")
 
-    # Replace existing comp overlays in those spans while keeping all source takes untouched
-    track.clips = [c for c in track.clips if not c.is_comp] + chosen_clips
+    # A previous comp can cover an unscored verse or extend past the new
+    # phrase. Leave those clips underneath so their uncovered audio survives.
+    if before_apply is not None:
+        before_apply()
+    track.clips = [c for c in track.clips if not c.is_comp or c.muted or not any(
+        chosen.start <= c.start and c.end <= chosen.end for chosen in chosen_clips)] + chosen_clips
     project.invalidate(track)
     project.dirty = True
     avg = sum(p[3] for p in report_phrases) / len(report_phrases)

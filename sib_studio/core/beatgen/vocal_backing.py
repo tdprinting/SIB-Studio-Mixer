@@ -77,6 +77,20 @@ def rhythm(plan, bar, kit, low):
     targets.sort(key=lambda s: (not entries & (1 << s), s % 2, s))
     answer = targets[0] if targets else None
     if answer is not None and feet and not written:
+        # A fitted entry moves attacks on the written grid. Its release
+        # also has to fit the played interval after swing. Earlier maps
+        # calculated both positions on the straight grid.
+        fitted = plan["vocal_fit"].get("rhythm_version") == 2
+        swing = drums.swing_for(plan) if fitted else 0.
+        at = drums.apply_swing(answer, swing)
+        locked = fitted and (plan.get("rhythm") or {}).get("bass") == "lock"
+
+        def remaining(t, d):
+            return min(t+d-answer, drums.apply_swing(t, swing)+d-at)
+
+        def release(t, d):
+            return min(d, answer-t-.04, at-drums.apply_swing(t, swing)-.04)
+
         near = min(feet, key=lambda t: abs(t-answer))
         moved = False
         if (near >= 2 and near < 14 and near % 4 and 0.8 <= abs(near-answer) <= 2.05
@@ -85,19 +99,26 @@ def rhythm(plan, bar, kit, low):
             # Land a kick and its paired note together. Preserve the note-off
             # wherever feasible and never drag a glide through another note.
             pair = [note for note in low if abs(note[0]-near) < .1]
-            if not pair or all(g is None and t+d-answer >= .75 for t, d, m, v, g in pair):
+            if not pair or all(g is None and remaining(t, d) >= .75 for t, d, m, v, g in pair):
                 kit = [(answer if t == near and name == "kick" else t, name, v) for t, name, v in kit]
-                low = [(answer, t+d-answer, m, v, g) if abs(t-near) < .1 else
-                       (t, min(d, answer-t-.04), m, v, g) if pair and t < answer else (t, d, m, v, g)
+                low = [(answer, remaining(t, d), m, v, g) if abs(t-near) < .1 else
+                       (t, release(t, d), m, v, g) if pair and t < answer else (t, d, m, v, g)
                        for t, d, m, v, g in low]
                 moved = True
         if (not moved and len(feet) <= 3 and abs(near-answer) >= 2.75
                 and (entries & (1 << answer) or level >= 70 and bar.i % 2)
                 and (bar.cut == 16 or answer <= bar.cut-4)):
-            kit = [*kit, (answer, "kick", 83 + level//5)]
-            # A held 808 is already supporting this word. Only articulate a
-            # new note if the bassist has left a real space around it.
-            if low and all(t >= answer+2 or t+d <= answer-.2 for t,d,*_ in low):
+            # Auto can sustain through a new foot. Follow kick needs a
+            # paired attack, so split a held root or leave a slide alone.
+            clear = all(t >= answer+2 or t+d <= answer-.2 and drums.apply_swing(t, swing)+d <= at-.2
+                        for t, d, *_ in low)
+            if locked and not clear and all(t >= answer+2 or t < answer and g is None
+                                             for t, d, m, v, g in low):
+                low = [(t, release(t, d) if t < answer else d, m, v, g) for t, d, m, v, g in low]
+                clear = True
+            if not locked or clear:
+                kit = [*kit, (answer, "kick", 83 + level//5)]
+            if low and clear:
                 pitch = min(range(24, 52), key=lambda m: (m % 12 != bar.root_pc, abs(m-low[0][2])))
                 low = [*low, (answer, 1.65, pitch, 82 + level//8, None)]
 

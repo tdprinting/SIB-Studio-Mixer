@@ -12,7 +12,7 @@ import time
 import numpy as np
 
 from .analysis import key_name
-from .audio_io import AUDIO_EXTENSIONS, load_audio, to_stereo
+from .audio_io import AUDIO_EXTENSIONS, load_audio, read_window
 
 PROJECT_EXT = ".sibproj"
 PREVIEW_SR = 22050
@@ -80,14 +80,25 @@ def summarize(path, with_size=True):
     """Everything the Project Manager card shows. Never raises: problems go in 'error'."""
     folder = os.path.dirname(os.path.abspath(path))
     s = dict(path=path, folder=folder, name=os.path.splitext(os.path.basename(path))[0],
-             modified=os.path.getmtime(path) if os.path.exists(path) else 0, error="")
+             modified=0, error="")
     try:
+        s["modified"] = os.path.getmtime(path)
         with open(path, encoding="utf-8") as fh:
             d = json.load(fh)
+        return _details(s.copy(), d, folder, with_size)
     except Exception as e:
-        s["error"] = f"Can't read project: {e}"
+        # One damaged session or a folder moved during the scan should
+        # never prevent the user from opening the other songs.
+        s["error"] = f"Can't read project. {e}"
         return s
-    sr = d.get("sr", 44100) or 44100
+
+
+def _details(s, d, folder, with_size):
+    if not isinstance(d, dict) or not isinstance(d.get("tracks", []), list):
+        raise ValueError("Expected a SIB session with tracks.")
+    sr = int(d.get("sr", 44100))
+    if sr <= 0:
+        raise ValueError("Invalid sample rate.")
     tracks = d.get("tracks", [])
     files = d.get("files", {})
     clips = [c for t in tracks for c in t.get("clips", [])]
@@ -98,7 +109,8 @@ def summarize(path, with_size=True):
     sections = [ln.strip() for ln in text.splitlines() if ln.strip().startswith("[")]
     ana = d.get("analysis") or {}
     missing = [f.get("name", fid) for fid, f in files.items()
-               if not os.path.exists(os.path.join(folder, f.get("path", "")))]
+               if not os.path.isfile(os.path.join(folder, f.get("path", "")))]
+    shared = sum(name.lower().endswith(PROJECT_EXT) for name in os.listdir(folder)) > 1
     used = {c.get("file_id") for c in clips}
     s.update(
         title=lyr.get("title") or d.get("name") or s["name"],
@@ -126,9 +138,12 @@ def summarize(path, with_size=True):
         n_audio_files=len(files),
         unused_audio=len([fid for fid in files if fid not in used]),
         missing=missing,
-        exports=exports_of(folder),
+        exports=exports_of(folder), shared_folder=shared,
         has_audition=os.path.isdir(os.path.join(folder, "Audition")) and bool(os.listdir(os.path.join(folder, "Audition"))),
     )
+    if (not all(np.isfinite(s[k]) for k in ("length_s", "bpm", "a4"))
+            or not isinstance(s["title"], str) or not isinstance(s["artist"], str)):
+        raise ValueError("Invalid song information.")
     if with_size:
         s["size"] = _folder_size(folder)
     return s
@@ -167,70 +182,83 @@ def fmt_when(ts):
 
 
 def rough_mix(path, max_seconds=None, sr=PREVIEW_SR):
-    """Dry sum of every unmuted clip (track volume, clip gain, fades), no effects. Returns (audio, sr)."""
-    with open(path, encoding="utf-8") as fh:
-        d = json.load(fh)
-    folder = os.path.dirname(os.path.abspath(path))
-    psr = d.get("sr", 44100) or 44100
-    files = d.get("files", {})
-    tracks = d.get("tracks", [])
-    solo = any(t.get("solo") for t in tracks)
-    clips = [(t, c) for t in tracks for c in t.get("clips", [])
-             if not t.get("mute") and (not solo or t.get("solo")) and not c.get("muted")]
-    end = max((c["start"] + c["length"] for _, c in clips), default=0)
-    n = int(end / psr * sr)
-    if max_seconds:
-        n = min(n, int(max_seconds * sr))
-    mix = np.zeros((max(n, 1), 2), np.float32)
-    cache = {}
-    for t, c in clips:
-        fid = c.get("file_id")
-        if fid not in files:
-            continue
-        if fid not in cache:
-            p = os.path.join(folder, files[fid]["path"])
-            if not os.path.exists(p):
-                cache[fid] = None
+    """Preview the same dry takes, faders and fades as the editor, without caching whole recordings."""
+    from . import dsp
+    from .project import Project
+
+    song = Project.open(path)
+    ratio = sr / song.sr
+    tracks = song.audible_tracks()
+    end = 0
+    for track in tracks:
+        # This private preview is never saved. Round adjacent edit boundaries
+        # together, retaining the original end of a fade beyond the preview.
+        usable = []
+        for clip in track.clips:
+            if clip.muted or clip.length <= 0 or clip.file_id not in song.pool.files:
                 continue
-            a, _ = load_audio(p, target_sr=sr)
-            cache[fid] = to_stereo(a)
-        src = cache[fid]
-        if src is None:
+            stop = round(clip.end * ratio)
+            if stop <= 0 or max_seconds is not None and clip.start >= max_seconds * song.sr:
+                continue
+            if not os.path.isfile(song.pool.path(clip.file_id)):
+                continue
+            # Shared absolute boundaries keep adjoining pieces of a split
+            # crossfade on the same ramp, including non-integer preview rates.
+            front, fade_in = clip.fade_curve("fade_in")
+            back, fade_out = clip.fade_curve("fade_out")
+            origin = round((clip.start - front) * ratio)
+            finish = round((clip.end + back) * ratio)
+            # A split changes both absolute positions, but never their
+            # difference. Round that once to avoid skipping/repeating a frame.
+            source_shift = round((clip.src_in - clip.start) * ratio)
+            clip.start = round(clip.start * ratio)
+            clip.length = stop - clip.start
+            clip.src_in = max(0, clip.start + source_shift)
+            clip.set_fade_window("fade_in", clip.start - origin, round(fade_in * ratio))
+            clip.set_fade_window("fade_out", finish - stop, round(fade_out * ratio))
+            usable.append(clip)
+            end = max(end, stop)
+        track.clips = usable
+    if max_seconds is not None:
+        end = min(end, round(max_seconds * sr))
+    mix = np.zeros((max(1, end), 2), np.float32)
+
+    def read(fid, start, length):
+        return read_window(song.pool.path(fid), start, length, sr)
+
+    for track in tracks:
+        if not track.clips:
             continue
-        r = sr / psr
-        s0, i0, ln = int(c["start"] * r), int(c.get("src_in", 0) * r), int(c["length"] * r)
-        if s0 >= n:
+        start = max(0, min(c.start for c in track.clips))
+        off, data = song.render_track_dry(track, start, min(track.end, end), reader=read)
+        if not len(data):
             continue
-        seg = src[i0: i0 + ln].copy()
-        seg = seg[: max(0, n - s0)]
-        if not len(seg):
-            continue
-        g = 10 ** ((t.get("volume_db", 0) + c.get("gain_db", 0)) / 20)
-        fi, fo = int(c.get("fade_in", 0) * r), int(c.get("fade_out", 0) * r)
-        if fi > 0:
-            k = min(fi, len(seg))
-            seg[:k] *= np.linspace(0, 1, k, dtype=np.float32)[:, None]
-        if fo > 0:
-            k = min(fo, len(seg))
-            seg[-k:] *= np.linspace(1, 0, k, dtype=np.float32)[:, None]
-        pan = float(t.get("pan", 0))
-        seg[:, 0] *= g * min(1.0, 1 - pan)
-        seg[:, 1] *= g * min(1.0, 1 + pan)
-        mix[s0: s0 + len(seg)] += seg
-    peak = float(np.max(np.abs(mix))) if len(mix) else 0
-    if peak > 0.98:
-        mix *= 0.98 / peak
+        if track.automation:
+            points = [(t*ratio, db) for t, db in track.automation]
+            data *= song.automation_gain(points, off, len(data))[:, None]
+        gain = dsp.db_to_lin(track.volume_db + song.master_volume_db)
+        data *= np.asarray(dsp.pan_gains(track.pan), np.float32) * gain
+        mix[off:off+len(data)] += data
+        del data
+    peak = float(np.max(np.abs(mix)))
+    if peak > .98:
+        mix *= .98 / peak
     return mix, sr
 
 
 def preview_audio(summary, max_seconds=60):
-    """(audio, sr, label): newest export if there is one, else the rough dry mix."""
+    """Use an unambiguous exported master or preview this session's dry mix."""
     ex = summary.get("exports") or []
-    if ex:
+    if ex and not summary.get("shared_folder"):
         try:
-            a, sr = load_audio(ex[0]["path"], target_sr=PREVIEW_SR)
-            return a[: int(max_seconds * sr)], sr, f"export: {ex[0]['name']}"
-        except Exception:
+            source = ex[0]["path"]
+            if max_seconds is None:  # Project Manager plays the complete export.
+                a, _ = load_audio(source, target_sr=PREVIEW_SR)
+            else:
+                a = read_window(source, 0, int(max_seconds * PREVIEW_SR), PREVIEW_SR)
+            if len(a):
+                return a, PREVIEW_SR, f"export: {ex[0]['name']}"
+        except (OSError, ValueError, RuntimeError):
             pass
     a, sr = rough_mix(summary["path"], max_seconds)
     return a, sr, "rough mix (no effects)"

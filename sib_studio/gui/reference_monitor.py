@@ -15,8 +15,7 @@ TIP = "Switch between your mix and the selected reference at the same timeline p
 def _source_key(track):
     if track is None:
         return None
-    return track.id, tuple((c.file_id, c.start, c.length, c.src_in, c.gain_db, c.fade_in, c.fade_out, c.muted)
-                           for c in track.clips)
+    return track.id, tuple(c.audio_key() for c in track.clips)
 
 
 class ReferenceController:

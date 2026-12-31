@@ -123,7 +123,8 @@ ROLE_SOUNDS = {
     "sitar": ["sf:0:104", "synth:pluck"],
 }
 WORD_ROLE = {"bell": "bells", "glock": "bells", "music box": "bells", "pluck": "pluck", "piano": "piano",
-             "keys": "piano", "keyboard": "piano", "rhodes": "rhodes", "electric piano": "rhodes",
+             "keys": "piano", "keyboard": "piano", "rhodes": "stage73",
+             "electric piano": "rhodes", "electric keys": "rhodes",
              "flute": "flute", "choir": "choir",
              "vocal": "choir", "voice": "choir", "string": "strings", "orchestra": "strings", "violin": "violin",
              "pad": "pad", "atmospher": "pad", "ambient": "pad", "guitar": "guitar", "sax": "sax", "organ": "organ",
@@ -247,7 +248,7 @@ def available(sound_id):
     if eng == "kit":
         k = sound_id.split(":")[1]
         if k in session.KITS:
-            return session.installed()
+            return session.kit_installed(k)
         return k in ("sib", "ref") or k in KIT_PRESET and (gm_bank.installed() or have_soundfont())
     if eng == "sf":
         return _gm_preset(sound_id) is not None and gm_bank.installed() or have_soundfont()
@@ -874,7 +875,7 @@ def _choke_monophonic(buf, start_idx, prev_end, sr):
 # ---------------------------------------------------------------- one call for any sound
 def render_notes(sound_id, notes, sec_per_step, total_s, sr, swing=0.0, progress=None, drive=None, expressive=False,
                  treatment=None, natural=False, *, align=False, section=False, history=(), offset=0, skip=(),
-                 studio_bank=True):
+                 studio_bank=True, focused=False):
     """notes: (step, len_steps, midi, vel[, glide_midi]) -> stereo float32 (total_s + tail)."""
     eng, _, rest = sound_id.partition(":")
     # A pre-bank project on a workstation with its original plug-ins can
@@ -909,10 +910,15 @@ def render_notes(sound_id, notes, sec_per_step, total_s, sr, swing=0.0, progress
             # The preceding notes advance alternate picking, dynamics and
             # round-robin choices only. They never reach the sample decoder.
             if history and ev:
-                prior = [(0., n[2], n[3], n[1]*sec_per_step, n[4] if len(n)>4 else None) for n in history]
+                # A connected string phrase also needs the previous bow's
+                # actual release, even when it fell before this audition.
+                prior = [((D.apply_swing(n[0], swing)*sec_per_step + (preroll-origin)/sr)
+                          if align == 3 else 0., n[2], n[3], n[1]*sec_per_step,
+                          n[4] if len(n)>4 else None) for n in history]
                 ev = prior + ev
             a = session.play(rest, ev, sr, n_out, expressive=expressive, natural=natural,
-                             align=align, section=section, first=len(history) if ev else 0, skip=skip)
+                             align=align, section=section, first=len(history) if ev else 0, skip=skip,
+                             focused=focused)
             return a[preroll:]
         eng, rest = "synth", session.PATCHES[rest][3]
     if skip and eng in ("sf", "dexed", "surge"):
@@ -1004,6 +1010,12 @@ def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None
     origin = 0
     clock = None
     shifts = {}
+    pedal = {}
+    if treatment and treatment.get("hat_pressure") and kit in session.KITS:
+        from . import hi_hats
+        events = list(events)
+        played = D.swing_hits(events, swing)
+        pedal = hi_hats.pedal_moves(played, sec_per_step, treatment["recorded_kit"], treatment["seed"])
     if hat_pitch != "flat" and kit != "ref":
         from . import hi_hats
         events = list(events)
@@ -1131,6 +1143,12 @@ def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None
                 hit_cache[hk] = x
         if treatment and kit!="ref":
             x = texture.hit(x, v, sr, treatment, rr, hit_cache, acoustic)
+        if live and v == "hat" and st in pedal:
+            wash = session.hat_release(kit, st, pedal[st], sr, hit_cache, setup)
+            # The dry close mic and the electronic kit have very different
+            # stick sounds before filtering. Keep that character in the mix.
+            group = session.KITS[kit].hat
+            x = texture.cymbal(x, wash, sr, pedal[st], hit_cache, group=group, original=smp)
         if v == "hat" and st in shifts:
             key = ("hat_pitch", id(x), shifts[st])
             if key not in hit_cache:

@@ -4,6 +4,8 @@ from __future__ import annotations
 import numpy as np
 from scipy import fft, ndimage, signal
 
+from .sketching import mono_input
+
 
 _RATE = 16000
 _HOP = 64                  # 4 ms
@@ -48,7 +50,7 @@ def detect(audio, sr, *, beatbox=True):
     """
     x = np.asarray(audio, dtype=np.float32)
     if x.ndim == 2 and x.shape[1]:
-        x = x.mean(axis=1)
+        x = mono_input(x)
     if (x.ndim != 1 or not sr or not 4000 <= sr <= 384000 or
             len(x) < .025*sr or not np.isfinite(x).all()):
         return []

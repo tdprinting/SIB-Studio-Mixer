@@ -18,6 +18,35 @@ except Exception:  # pragma: no cover - optional
 
 AUDIO_EXTENSIONS = (".wav", ".mp3", ".flac", ".ogg", ".aif", ".aiff", ".m4a", ".aac", ".wma")
 
+# Only the desktop application supplies a native decoder. Keep the score
+# engine importable in a headless process and in the mobile worker.
+_memo_decoder = None
+
+
+def set_memo_decoder(decoder):
+    """Register the host's optional decoder for explicitly selected voice memos."""
+    global _memo_decoder
+    _memo_decoder = decoder
+
+
+def decode_memo(path, rate, channels, seconds, task=None):
+    if _memo_decoder is None:
+        raise ValueError("Could not read this recording. Choose a WAV file or install FFmpeg.")
+    return _memo_decoder(path, rate, channels, seconds, task)
+
+
+def portable_basename(name, default="Track", max_bytes=200):
+    """Keep a display title intact while making its filename portable."""
+    illegal = '<>:"/\\|?*'
+    base = "".join("_" if c in illegal or ord(c) < 32 else c for c in str(name or ""))
+    base = base.strip(" .").encode("utf8", errors="ignore")[:max_bytes].decode("utf8", errors="ignore")
+    base = base.rstrip(" .") or default
+    reserved = {"CON", "PRN", "AUX", "NUL"}
+    reserved.update(f"{dev}{n}" for dev in ("COM", "LPT") for n in "123456789¹²³")
+    if base.split(".")[0].rstrip().upper() in reserved:
+        base = ("_"+base).encode("utf8")[:max_bytes].decode("utf8", errors="ignore").rstrip(" .")
+    return base
+
 
 def find_ffmpeg() -> str | None:
     exe = shutil.which("ffmpeg")
@@ -50,7 +79,7 @@ def _load_ffmpeg(path: str) -> tuple[np.ndarray, int]:
     if not exe:
         from .paths import ffmpeg_install_hint
         raise RuntimeError("This file type needs FFmpeg. " + ffmpeg_install_hint())
-    probe = subprocess.run([exe, "-i", path], capture_output=True, text=True,
+    probe = subprocess.run([exe, "-i", path], capture_output=True, text=True, encoding="utf8", errors="replace",
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     sr, ch = 44100, 2
     for line in probe.stderr.splitlines():
@@ -77,8 +106,7 @@ def _load_ffmpeg(path: str) -> tuple[np.ndarray, int]:
 def load_import(path: str, target_sr: int) -> tuple[np.ndarray, int]:
     """Open a file the user explicitly picked, including a phone voice memo."""
     if os.path.splitext(path)[1].lower() in (".m4a", ".aac", ".wma") and not find_ffmpeg():
-        from .phone_audio import decode
-        audio, limited = decode(path, target_sr, 2, 3600)
+        audio, limited = decode_memo(path, target_sr, 2, 3600)
         if limited:
             raise ValueError("For recordings longer than an hour, import a WAV or install FFmpeg.")
         return audio, target_sr
@@ -112,26 +140,77 @@ def load_audio(path: str, target_sr: int | None = None) -> tuple[np.ndarray, int
     return np.ascontiguousarray(data, dtype=np.float32), int(sr)
 
 
+def read_window(path, start, length, rate):
+    """Read a range on the output clock, leaving long source files on disk."""
+    if start < 0 or length < 0 or rate <= 0:
+        raise ValueError("Invalid audio preview range.")
+    if sf is not None:
+        try:
+            source = sf.SoundFile(path)
+        except (OSError, RuntimeError):
+            source = None
+        if source is not None:
+            with source:
+                src = source.samplerate
+                # At a whole second the two sample grids coincide. A little
+                # context on either side keeps the resampler out of the edit.
+                if src == rate:
+                    first, last, offset = start, start+length, 0
+                else:
+                    anchor = max(0, start//rate-1)
+                    first = anchor*src
+                    last = ((start+length-1)//rate+2)*src
+                    offset = start-anchor*rate
+                if first >= source.frames or not length:
+                    return np.empty((0, min(2, source.channels)), np.float32)
+                source.seek(first)
+                data = source.read(min(source.frames, last)-first, dtype="float32", always_2d=True)[:, :2]
+                return resample(data, src, rate)[offset:offset+length]
+    # Preserve the existing fallback for formats outside libsndfile.
+    data, _ = load_audio(path, target_sr=rate)
+    return data[start:start+length].copy()
+
+
+def _bounded(data):
+    """Use the caller's buffer directly when a fixed-point print already fits."""
+    if data.size and (data.min() < -1. or data.max() > 1.):
+        return np.clip(data, -1., 1.)
+    return data
+
+
+def _mp3_level(sr, kbps):
+    """Convert kb/s to libsndfile's linear constant-bitrate compression scale."""
+    low, high = (32, 320) if sr >= 32000 else (8, 160) if sr >= 16000 else (8, 64)
+    return (high - min(high, max(low, kbps))) / (high - low)
+
+
 def save_audio(path: str, data: np.ndarray, sr: int, bit_depth: int | str = 24,
                mp3_kbps: int = 320) -> None:
     """Save audio. Format comes from the extension (.wav .flac .mp3 .ogg)."""
     data = _as_2d(np.asarray(data, dtype=np.float32))
     os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
     ext = os.path.splitext(path)[1].lower()
-    clipped = np.clip(data, -1.0, 1.0)
     if ext == ".mp3":
+        clipped = _bounded(data)
         exe = find_ffmpeg()
         if sf is not None:
             try:
-                sf.write(path, clipped, sr, format="MP3")
+                sf.write(path, clipped, sr, format="MP3", bitrate_mode="CONSTANT",
+                         compression_level=_mp3_level(sr, mp3_kbps))
                 return
+            except TypeError:
+                # Older soundfile builds can encode with the system codec's
+                # default settings but don't expose bitrate control.
+                if not exe:
+                    sf.write(path, clipped, sr, format="MP3")
+                    return
             except Exception:
                 pass
         if not exe:
             raise RuntimeError("MP3 export needs FFmpeg (winget install ffmpeg). Export WAV instead.")
         proc = subprocess.run([exe, "-y", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac",
                                str(data.shape[1]), "-i", "-", "-b:a", f"{mp3_kbps}k", path],
-                              input=clipped.astype(np.float32).tobytes(), capture_output=True,
+                              input=memoryview(np.ascontiguousarray(clipped)).cast("B"), capture_output=True,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr.decode(errors="ignore"))
@@ -142,13 +221,15 @@ def save_audio(path: str, data: np.ndarray, sr: int, bit_depth: int | str = 24,
             subtype = "PCM_24"
         if ext == ".ogg":
             subtype = "VORBIS"
-        sf.write(path, data if subtype == "FLOAT" else clipped, sr, subtype=subtype)
+        sf.write(path, data if subtype == "FLOAT" else _bounded(data), sr, subtype=subtype)
         return
     # scipy fallback (WAV only, 16-bit or 32-bit float)
+    if ext != ".wav":
+        raise RuntimeError("This format needs soundfile. Choose WAV or install soundfile.")
     if bit_depth == 16:
-        wavfile.write(path, sr, (clipped * 32767.0).astype(np.int16))
+        wavfile.write(path, sr, (_bounded(data) * 32767.0).astype(np.int16))
     else:
-        wavfile.write(path, sr, data.astype(np.float32))
+        wavfile.write(path, sr, data)
 
 
 def resample(data: np.ndarray, sr_from: int, sr_to: int) -> np.ndarray:
@@ -159,12 +240,12 @@ def resample(data: np.ndarray, sr_from: int, sr_to: int) -> np.ndarray:
     g = gcd(int(sr_from), int(sr_to))
     up, down = int(sr_to) // g, int(sr_from) // g
     out = signal.resample_poly(data, up, down, axis=0)
-    return out.astype(np.float32)
+    return out.astype(np.float32, copy=False)
 
 
 def to_mono(data: np.ndarray) -> np.ndarray:
     data = _as_2d(data)
-    return data.mean(axis=1).astype(np.float32)
+    return data.mean(axis=1).astype(np.float32, copy=False)
 
 
 def to_stereo(data: np.ndarray) -> np.ndarray:

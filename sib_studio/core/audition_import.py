@@ -14,13 +14,19 @@ decision is listed in the import report.
 """
 from __future__ import annotations
 
+import copy
+import hashlib
+import html
+import json
 import math
 import os
 import re
+import tempfile
 import xml.etree.ElementTree as ET
 import numpy as np
 
-from .project import Project, Clip, Marker, default_projects_dir
+from .project import Project, Clip, Marker, default_projects_dir, uid
+from .audio_io import portable_basename
 from .effects import REGISTRY, new_instance
 from . import presets
 
@@ -216,7 +222,7 @@ def _guess_role(name):
     return "vocal", "Lead"
 
 
-def _find_media(info, base_dir, cache):
+def _find_media(info, base_dir, cache, *, search=True):
     rel = (info.get("relativePath") or "").replace("\\", os.sep).replace("/", os.sep)
     ab = info.get("absolutePath") or ""
     cands = []
@@ -228,13 +234,18 @@ def _find_media(info, base_dir, cache):
     for c in cands:
         if c and os.path.isfile(c):
             return c
+    if not search:
+        return None
     name = os.path.basename((rel or ab).replace("\\", "/"))
     if not name:
         return None
     if not cache:
         for root, _, files in os.walk(base_dir):
             for f in files:
-                cache.setdefault(f.lower(), os.path.join(root, f))
+                # A broken link to "Take.wav" must not pick one of several
+                # unrelated recordings just because it was enumerated first.
+                key = f.lower()
+                cache[key] = None if key in cache else os.path.join(root, f)
             if len(cache) > 20000:
                 break
     return cache.get(name.lower())
@@ -259,9 +270,9 @@ def _markers(session, sr):
                 pos = int(float(a) / float(b or sr) * sr)
             else:
                 pos = int(float(val))
-        except ValueError:
+        except (ValueError, OverflowError, ZeroDivisionError):
             continue
-        out.append((pos, (nm.group(1) if nm else "Marker") or "Marker"))
+        out.append((pos, html.unescape(nm.group(1)) if nm and nm.group(1) else "Marker"))
     return out
 
 
@@ -316,7 +327,8 @@ def import_sesx(path, folder=None, progress=None):
         tname_el = el.find("trackParameters/name")
         tname = (tname_el.text if tname_el is not None and tname_el.text else tag)
         tap = el.find("trackAudioParameters")
-        clip_comps = {id(c) for ce in el.iter("audioClip") for c in ce.iter("component")}
+        nested_comps = {id(c) for owner in ("audioClip", "sendSlot")
+                        for ce in el.iter(owner) for c in ce.iter("component")}
         # effects: any component on the track that isn't a fader/mute/pan/send
         rack = []
         eq_inst = None
@@ -324,7 +336,7 @@ def import_sesx(path, folder=None, progress=None):
         for c in el.iter("component"):
             cid = c.get("id", "")
             comp_id = (c.get("componentID") or "").lower()
-            if id(c) in clip_comps:
+            if id(c) in nested_comps:
                 continue
             if cid == "trackFader" or comp_id == "audition.fader":
                 vals = list(_params(c).values())
@@ -358,7 +370,7 @@ def import_sesx(path, folder=None, progress=None):
                           "\n   + SIB Mastering added (switched off - turn it on for a loud master)")
             continue
         if tag == "busTrack":
-            buses[el.get("id")] = dict(name=tname, rack=rack, vol=vol_db)
+            buses[el.get("id")] = dict(name=tname, rack=rack, vol=vol_db, mute=mute)
             continue
         if tag != "audioTrack":
             continue
@@ -384,7 +396,10 @@ def import_sesx(path, folder=None, progress=None):
         # clips
         split_tracks = {}
         children[t.id] = []
-        for ce in el.iter("audioClip"):
+        clips = list(el.iter("audioClip"))
+        if all(ce.get("zOrder") is not None for ce in clips):
+            clips.sort(key=lambda ce: _float(ce.get("zOrder")))
+        for ce in clips:
             fid = media(ce.get("fileID"))
             start = int(_float(ce.get("startPoint")))
             end = int(_float(ce.get("endPoint")))
@@ -417,11 +432,12 @@ def import_sesx(path, folder=None, progress=None):
                         cmute, ce.get("name") or "Clip")
             if clip_fx:
                 # SIB has effects per track: give the clip its own track with its effects + the track's
-                key = tuple(i["id"] for i, _ in clip_fx)
+                key = tuple((i["id"], i.get("enabled", True), json.dumps(i["params"], sort_keys=True))
+                            for i, _ in clip_fx)
                 if key not in split_tracks:
                     st = p.add_track(f"{tname} (clip FX)", kind, role, style="Raw (no effects)")
-                    st.fx = [i for i, _ in clip_fx] + [dict(e, uid=e["uid"] + "c") for e in t.fx]
-                    st.volume_db, st.pan, st.mute = t.volume_db, t.pan, t.mute
+                    st.fx = [i for i, _ in clip_fx] + [dict(copy.deepcopy(e), uid=uid()) for e in t.fx]
+                    st.volume_db, st.pan, st.mute, st.solo = t.volume_db, t.pan, t.mute, t.solo
                     split_tracks[key] = st
                     children[t.id].append(st)
                     notes.append(f"clip effects on '{clip.name}' -> moved to track '{st.name}': "
@@ -451,6 +467,7 @@ def import_sesx(path, folder=None, progress=None):
             fx[0]["params"]["mix"] = 100.0
             p.sends[target]["fx"] = fx[:1]
             p.sends[target]["volume_db"] = bus["vol"]
+            p.sends[target]["mute"] = bus["mute"]
         report.append(f"Send '{t.name}' -> bus '{bus['name']}' mapped to SIB {target.title()} bus at {lvl:+.1f} dB")
     for bid, bus in buses.items():
         if bus["rack"] and not any(b == bid for _, b, _ in send_targets):
@@ -466,29 +483,124 @@ def import_sesx(path, folder=None, progress=None):
 
 
 # ------------------------------------------------------------------ .sesx as a project file
+_ORIGIN = ".sib-audition-source"
+
+
+def _source_id(path):
+    canonical = os.path.normcase(os.path.realpath(path))
+    return hashlib.sha256(os.fsencode(canonical)).hexdigest()[:16]
+
+
+def _revision(path):
+    stat = os.stat(path)
+    return f"{stat.st_mtime_ns} {stat.st_size}"
+
+
+def _legacy_project(path):
+    from .project import PROJECT_EXT
+    name = os.path.splitext(os.path.basename(path))[0]
+    return os.path.join(default_projects_dir(), f"{name} (from Audition)", name + PROJECT_EXT)
+
+
+def _same_recording(original, imported):
+    """Check bounded samples of unmodified audio, independent of WAV headers."""
+    from .audio_io import sf
+    if sf is None:
+        return False
+    with sf.SoundFile(original) as a, sf.SoundFile(imported) as b:
+        if not a.frames or (a.samplerate, a.channels, a.frames) != (b.samplerate, b.channels, b.frames):
+            return False
+        count = min(256, a.frames)
+        for pos in (0, (a.frames - count) // 2, a.frames - count):
+            a.seek(pos)
+            b.seek(pos)
+            if not np.array_equal(a.read(count, dtype="float32"), b.read(count, dtype="float32")):
+                return False
+        return True
+
+
+def _legacy_matches(path, project_path):
+    """Older companions had no source identifier. A shared title alone is ambiguous."""
+    folder = os.path.dirname(project_path)
+    try:
+        origin = os.path.join(folder, _ORIGIN)
+        if os.path.isfile(origin):
+            with open(origin, encoding="ascii") as fh:
+                return fh.readline(64).strip() == _source_id(path)
+        with open(project_path, encoding="utf-8") as fh:
+            old = json.load(fh)
+        root = ET.parse(path).getroot()
+        refs = {clip.get("fileID") for clip in root.iter("audioClip")}
+        files = {f.get("id"): f.attrib for f in root.iter("file")}
+        if not refs or int(root.find("session").get("sampleRate")) != old["sr"]:
+            return False
+        # Never recursively search for media just to identify an older copy.
+        for fid in refs:
+            src = _find_media(files[fid], os.path.dirname(os.path.abspath(path)), {}, search=False)
+            if not src:
+                return False
+            title = os.path.splitext(os.path.basename(src))[0]
+            candidates = [os.path.join(folder, info["path"]) for info in old["files"].values()
+                          if info["name"] == title and os.path.dirname(info["path"]) == "Audio"]
+            if not any(os.path.isfile(candidate) and _same_recording(src, candidate) for candidate in candidates):
+                return False
+        return True
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, ET.ParseError):
+        return False
+
+
+def _remember_source(folder, path, revision=None):
+    try:
+        with open(os.path.join(folder, _ORIGIN), "x", encoding="ascii") as fh:
+            fh.write(_source_id(path) + "\n")
+            if revision:
+                fh.write(revision + "\n")
+    except OSError:
+        if revision is not None:
+            raise
+        # A read-only legacy copy can still be opened.
+
+
 def companion_project(sesx_path):
     """Where SIB keeps its own copy of an Audition session: (folder, .sibproj path). Opening the .sesx again
     goes straight to this copy, so edits made in SIB are kept."""
     from .project import PROJECT_EXT
-    name = os.path.splitext(os.path.basename(sesx_path))[0]
-    folder = os.path.join(default_projects_dir(), f"{name} (from Audition)")
-    return folder, os.path.join(folder, name + PROJECT_EXT)
+    name = portable_basename(os.path.splitext(os.path.basename(sesx_path))[0], "Session", 72)
+    folder = os.path.join(default_projects_dir(), f"{name} (from Audition {_source_id(sesx_path)})")
+    proj = os.path.join(folder, name + PROJECT_EXT)
+    legacy = _legacy_project(sesx_path)
+    if not os.path.isfile(proj) and os.path.isfile(legacy) and _legacy_matches(sesx_path, legacy):
+        return os.path.dirname(legacy), legacy
+    return folder, proj
 
 
 def session_state(sesx_path):
-    """'new' (SIB hasn't opened it before), 'current' (SIB's copy is up to date) or 'changed' (the session was
-    saved in Audition after SIB made its copy)."""
-    _folder, proj = companion_project(sesx_path)
+    """Return 'new', 'current', 'changed', or 'incomplete' for a saved copy with skipped media."""
+    folder, proj = companion_project(sesx_path)
     if not os.path.isfile(proj):
         return "new"
+    if not os.path.isfile(sesx_path):
+        return "current"  # Recent can still reopen SIB's copy when the source drive is offline.
+    # A later save of the SIB mix must not hide intervening Audition edits.
+    try:
+        with open(os.path.join(folder, _ORIGIN), encoding="ascii") as fh:
+            source, revision = fh.readline(64).strip(), fh.readline(96).strip()
+        if source == _source_id(sesx_path) and revision:
+            if revision == "incomplete":
+                return "incomplete"
+            return "current" if revision == _revision(sesx_path) else "changed"
+    except (OSError, UnicodeError):
+        pass
     return "changed" if os.path.getmtime(sesx_path) > os.path.getmtime(proj) + 1 else "current"
 
 
-def set_aside_companion(sesx_path):
+def set_aside_companion(sesx_path, *, companion=None):
     """Before re-importing a changed session: rename SIB's old copy instead of overwriting it."""
     import time
-    folder, _proj = companion_project(sesx_path)
-    if os.path.isdir(folder):
+    folder, proj = companion or companion_project(sesx_path)
+    if os.path.isfile(proj):
+        if os.path.normcase(os.path.realpath(sesx_path)).startswith(os.path.normcase(os.path.realpath(folder)) + os.sep):
+            raise ValueError("The Audition session is inside its SIB copy. Move the session before re-importing.")
         dst = f"{folder} (old {time.strftime('%Y-%m-%d %H%M')})"
         n = 2
         while os.path.exists(dst):
@@ -502,15 +614,45 @@ def set_aside_companion(sesx_path):
 def open_session(sesx_path, reimport=False, progress=None):
     """Open an Audition session like a project file -> (Project, report_lines or None).
     Uses SIB's saved copy when there is one (report None); imports it otherwise, or when reimport=True
-    (the old copy is set aside first)."""
-    from .project import Project as _P
+    (the old copy is set aside only after the new session has saved successfully)."""
     folder, proj = companion_project(sesx_path)
-    if os.path.isfile(proj) and not reimport:
-        return _P.open(proj), None
-    if reimport:
-        set_aside_companion(sesx_path)
-    p, report = import_sesx(sesx_path, folder=folder, progress=progress)
-    p.save(proj)
+    existing = os.path.isfile(proj)
+    legacy = _legacy_project(sesx_path)
+    if existing and not reimport:
+        p = Project.open(proj)
+        if proj == legacy:
+            _remember_source(folder, sesx_path)
+        return p, None
+    source_revision = _revision(sesx_path)
+    saved_revision = _revision(proj) if existing else None
+    parent = os.path.dirname(folder)
+    os.makedirs(parent, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".sib-audition-", dir=parent) as staging:
+        prepared = os.path.join(staging, "session")
+        p, report = import_sesx(sesx_path, folder=prepared, progress=progress)
+        missing = any(line.startswith("MISSING MEDIA") for line in report)
+        if existing and missing:
+            raise ValueError("Some recordings could not be imported. The previous SIB copy is unchanged.\n"
+                             + report[-1])
+        p.save(os.path.join(prepared, os.path.basename(proj)))
+        _remember_source(prepared, sesx_path, "incomplete" if missing else source_revision)
+        if missing:
+            report.append("After restoring the missing recordings, reopen the .sesx file and choose Retry import.")
+        if proj != legacy and os.path.isfile(legacy):
+            report.append(f"A same-named older SIB copy could not be verified and was not imported. "
+                          f"Open it directly at {legacy}")
+        if (_revision(sesx_path) != source_revision or
+                (existing and _revision(proj) != saved_revision) or
+                (not existing and os.path.lexists(folder))):
+            raise ValueError("The session or its SIB copy changed while importing. Open the session again.")
+        old = set_aside_companion(sesx_path, companion=(folder, proj)) if existing else None
+        try:
+            os.rename(prepared, folder)
+        except Exception:
+            if old and not os.path.lexists(folder):
+                os.rename(old, folder)
+            raise
+        p.folder, p.saved_path = folder, proj
     return p, report
 
 

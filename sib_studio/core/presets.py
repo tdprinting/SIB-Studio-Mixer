@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from .effects import new_instance as fx
 
 ROLES = ["Lead", "Double", "Ad-lib", "Hook", "Harmony", "Melody", "Beat"]
@@ -417,10 +418,19 @@ def user_preset_dir():
 
 
 def save_user_preset(name, chain):
-    path = os.path.join(user_preset_dir(), f"{_safe(name)}.json")
-    with open(path, "w", encoding="utf-8") as fh:
-        entries = [{k: v for k, v in inst.items() if k != "automation"} for inst in chain]
-        json.dump({"name": name, "chain": entries}, fh, indent=2)
+    folder = user_preset_dir()
+    path = os.path.join(folder, f"{_safe(name)}.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            previous = json.load(fh)
+        if not isinstance(previous, dict) or previous.get("name") != name:
+            raise FileExistsError("Another preset uses this filename. Choose a different preset name.")
+    entries = [{k: v for k, v in inst.items() if k != "automation"} for inst in chain]
+    with tempfile.TemporaryDirectory(dir=folder, prefix=".sib-preset-") as staging:
+        staged = os.path.join(staging, "chain.json")
+        with open(staged, "w", encoding="utf-8") as fh:
+            json.dump({"name": name, "chain": entries}, fh, indent=2)
+        os.replace(staged, path)
     return path
 
 

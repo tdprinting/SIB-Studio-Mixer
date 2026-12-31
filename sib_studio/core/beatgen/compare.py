@@ -189,6 +189,10 @@ def excerpt_plan(plan, region):
             leads_to_hook = (start+section[1]*16 == end and i+1 < len(sections)
                              and sections[i+1][0] == "Hook")
             clock = dict(start=start, local=(start-cursor)//16, section=i, next_hook=leads_to_hook)
+            # The temporary four-bar form below is not an arrangement edit.
+            # Keep the same automatic player and mix decisions in previews.
+            if not plan.get("custom_sections"):
+                clock["generated_form"] = True
             fx = plan.get("effect") or {}
             if fx.get("placement", "all") != "all":
                 clock["effect_spans"] = engine.motion.spans(fx, sections)

@@ -135,10 +135,10 @@ def test_beat_cover_only_on_empty_song_and_replay_closes(booth, monkeypatch):
         w._update_welcome()
         assert w.welcome.isHidden()
         sleeve.browse(1)
-        assert w.beatmaker.idea.text() == beatmaker_panel.E.BEAT_PRESETS[0]["idea"]
+        assert w.beatmaker.idea.text() == beatmaker_panel.workstation.PRESETS[0]["idea"]
         assert sleeve.actions.geometry().bottom() < sleeve.height()
         sleeve.browse(-1)
-        assert w.beatmaker.idea.text() == beatmaker_panel.E.BEAT_PRESETS[-1]["idea"]
+        assert w.beatmaker.idea.text() == beatmaker_panel.workstation.PRESETS[-1]["idea"]
         w.beatmaker.surprise()
         assert sleeve._index() is None
         w.set_theme("glass")

@@ -69,7 +69,8 @@ def arrange(plan, score, chart):
     center = min(range(low+2, high-1), key=lambda m: (m % 12 != first % 12, abs(m-(low+high)/2)))
     legato = voice in ("live:strings", "live:cello", "live:solo", "live:pedalsteel",
                        "synth:drift", "synth:halo", "synth:velvet")
-    sparse = plan.get("density") == "open" or plan.get("take") == "Space"
+    from . import song_lead
+    sparse = song_lead.active(plan) or plan.get("density") == "open" or plan.get("take") == "Space"
     # A reroll with the original seed should still play the original answer.
     # Share the take's reply seed with the country and rap players.
     seed = plan["design"].get("reply_seed", plan["arrangement_seed"])

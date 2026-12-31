@@ -1064,29 +1064,60 @@ def spectral_attenuate(x, sr, t0, t1, f0, f1, gain_db=-30.0, n_fft=2048, feather
     t0/t1 in samples relative to x, f0/f1 in Hz."""
     from scipy import signal as sg
     x = as2d(x)
-    hop = n_fft // 4
-    out = np.zeros_like(x)
-    g = db_to_lin(gain_db)
+    first, last = max(0, round(t0)), min(len(x), round(t1))
+    f0, f1 = max(0.0, f0), min(sr / 2, f1)
+    out = x.copy()
+    if first >= last or f0 >= f1 or gain_db == 0 or not np.any(x[first:last]):
+        return out
+    # Keep the FFT frequency grid but never ask scipy to overlap more samples
+    # than a short clip contains. Pad the smallest inputs for a valid window.
+    n_fft = max(4, int(n_fft))
+    win = min(n_fft, max(4, len(x)))
+    overlap = win - max(1, win // 4)
+    freq = np.fft.rfftfreq(n_fft, 1 / sr)
+    band = ((freq >= f0) & (freq <= f1)).astype(np.float32)
+    if not band.any():
+        band[np.argmin(abs(freq - (f0 + f1) / 2))] = 1
+    if feather:
+        band = uniform_filter1d(band, size=feather * 2 + 1)
+        band /= band.max()
+    gain = 1 + (float(db_to_lin(gain_db)) - 1) * band
+    fade = min(round(.003 * sr), (last - first) // 4) if feather else 0
+    ramp = np.linspace(0, 1, fade, dtype=np.float32)
     for c in range(x.shape[1]):
-        f, t, Z = sg.stft(x[:, c], fs=sr, nperseg=n_fft, noverlap=n_fft - hop, boundary="even", padded=True)
-        ts = t * sr
-        mask = np.ones(Z.shape)
-        tm = (ts >= t0) & (ts <= t1)
-        fm = (f >= f0) & (f <= f1)
-        mask[np.ix_(fm, tm)] = g
-        if feather:
-            mask = uniform_filter1d(uniform_filter1d(mask, size=feather * 2 + 1, axis=0), size=feather * 2 + 1, axis=1)
-        _, y = sg.istft(Z * mask, fs=sr, nperseg=n_fft, noverlap=n_fft - hop, boundary=True)
-        out[:, c] = y[: len(x)] if len(y) >= len(x) else np.pad(y, (0, len(x) - len(y)))
-    return out.astype(np.float32)
+        audio = x[:, c] if len(x) >= win else np.pad(x[:, c], (0, win - len(x)))
+        _, _, z = sg.stft(audio, fs=sr, nperseg=win, nfft=n_fft, noverlap=overlap, boundary="even")
+        z *= gain[:, None]
+        _, y = sg.istft(z, fs=sr, nperseg=win, nfft=n_fft, noverlap=overlap, boundary=True)
+        # Keep exact sample boundaries, including boxes shorter than one hop.
+        delta = y[first:last] - x[first:last, c]
+        if fade and first:
+            delta[:fade] *= ramp
+        if fade and last < len(x):
+            delta[-fade:] *= ramp[::-1]
+        out[first:last, c] += delta
+    return out
 
 
 def spectrogram_db(x, sr, n_fft=1024, max_frames=2000):
     from scipy import signal as sg
-    mono = as2d(x).mean(axis=1)
-    hop = max(n_fft // 4, int(len(mono) / max_frames) + 1)
-    f, t, Z = sg.stft(mono, fs=sr, nperseg=n_fft, noverlap=max(0, n_fft - hop))
-    return f, t, 20 * np.log10(np.abs(Z) + 1e-9)
+    x = as2d(x)
+    n_fft = max(4, int(n_fft))
+    if not len(x):
+        f = np.fft.rfftfreq(n_fft, 1 / sr)
+        return f, np.empty(0), np.empty((len(f), 0), np.float32)
+    win = min(n_fft, max(4, len(x)))
+    hop = min(win, max(1, win // 4, (len(x) + max_frames - 1) // max_frames))
+    if len(x) < win:
+        x = np.pad(x, ((0, win - len(x)), (0, 0)))
+    # Preserve a sound present on only one channel or out of phase in stereo.
+    magnitude = None
+    for c in range(x.shape[1]):
+        if c and np.array_equal(x[:, 0], x[:, c]):
+            continue
+        f, t, z = sg.stft(x[:, c], fs=sr, nperseg=win, nfft=n_fft, noverlap=win - hop)
+        magnitude = np.abs(z) if magnitude is None else np.maximum(magnitude, np.abs(z))
+    return f, t, 20 * np.log10(magnitude + 1e-9)
 
 
 def correlation(x):

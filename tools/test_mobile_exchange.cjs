@@ -1,6 +1,7 @@
 // Exercise the real mobile worker using generated test tones, taps and a local ZIP.
 // NODE_PATH must include playwright-core. Run with the built app URL as argv[2].
 const {chromium,webkit}=require('playwright-core')
+const {captureWav,checkPlayback,wavInfo:verifyWav,unavailable}=require('./mobile_media_probe.cjs')
 const assert=require('node:assert/strict')
 const url=process.argv[2]||'http://127.0.0.1:8766/'
 
@@ -27,17 +28,26 @@ function strikes(taps){
  const browser=process.argv.includes('--webkit')?await webkit.launch():await chromium.launch({channel:'chrome',args:['--mute-audio','--disable-gpu']})
  try{
   const p=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:'reduce'})
-  p.setDefaultTimeout(300000)
+  p.setDefaultTimeout(Number(process.env.SIB_BROWSER_TIMEOUT)||300000)
   const errors=[]
   p.on('pageerror',e=>errors.push(e.message))
+  await p.addInitScript(captureWav)
   await p.addInitScript(()=>{
    navigator.canShare=()=>true
    navigator.share=async d=>{window.shared=d.files[0]}
+   const read=File.prototype.arrayBuffer
+   File.prototype.arrayBuffer=async function(){
+    if(this.name==='Notes.wav'&&window.holdRecording){
+     await new Promise(resolve=>{window.releaseRecording=resolve})
+    }
+    return read.call(this)
+   }
   })
   const tap=s=>p.locator(s).tap()
   const wait=async selector=>{
    try{
-    await p.waitForFunction(s=>document.querySelector(s)||!document.querySelector('#alert').hidden,selector)
+    await p.waitForFunction(s=>document.querySelector('#status').hidden&&
+        (document.querySelector(s)||!document.querySelector('#alert').hidden),selector)
    }catch(e){
     console.error('Waiting for',selector,await p.evaluate(()=>({
      status:document.querySelector('#status')?.textContent.trim(),
@@ -46,7 +56,12 @@ function strikes(taps){
     })),errors)
     throw e
    }
-   if(await p.isVisible('#alert'))throw Error(await p.innerText('#alert'))
+   if(await p.isVisible('#alert')){
+    const message=await p.innerText('#alert')
+    assert.ok(!nativePlayback&&message===unavailable,message)
+   }
+   assert.ok(await p.locator(selector).count(),selector)
+   if(selector.startsWith('#loaded')||selector.startsWith('#edit-'))await verifyWav(p)
    assert.deepEqual(errors,[])
   }
   const savePlan=async()=>{
@@ -57,6 +72,7 @@ function strikes(taps){
    return p.evaluate(async()=>JSON.parse(await shared.text()))
   }
   await p.goto(url)
+  const nativePlayback=await checkPlayback(p,process.argv.includes('--webkit'))
   await wait('#generate:enabled')
   await tap('#songbook summary')
   assert.equal(await p.locator('#themeId option').count(),8)
@@ -115,6 +131,19 @@ function strikes(taps){
   await p.selectOption('#drumSource','taps')
   await p.setInputFiles('#drumFile',strikes(true))
   await p.selectOption('#rhythmBars','2')
+  // Cancel during the first file read, before any work reaches the worker.
+  await p.evaluate(()=>{window.holdRecording=true})
+  await tap('#previewPhrase')
+  await p.waitForFunction(()=>!!window.releaseRecording)
+  assert.equal(await p.isEnabled('#generate'),false)
+  assert.equal(await p.isEnabled('#previewPhrase'),false)
+  assert.equal(await p.isVisible('#alert'),false)
+  await tap('#cancel')
+  await p.locator('#alert:not([hidden])').waitFor()
+  assert.match(await p.innerText('#alert'),/cancelled/i)
+  await p.evaluate(()=>{window.holdRecording=false;window.releaseRecording()})
+  assert.equal(await p.isEnabled('#previewPhrase'),true)
+  assert.equal(await p.isVisible('#phraseAudio'),false)
   await tap('#previewPhrase')
   await wait('#phraseAudio[src]')
   assert.match(await p.innerText('#phraseInfo'),/100 BPM.*notes.*hits/)
@@ -159,6 +188,41 @@ function strikes(taps){
   assert.equal(await p.inputValue('#songTitle'),'Exchange')
   assert.equal(await p.inputValue('#lyricBpm'),'100')
   assert.deepEqual(await savePlan(),edited)
+  // A lyric sheet can use a different grid than the full beat playing in Session.
+  const sheet={app:'SIB Studio Mixer',name:'Second grid',sr:48000,bpm:93,time_sig:3,beat_offset_s:.375,
+   lyrics:{title:'Second grid',text:'[Hook]\nTest verse',timings:{1:36000},section_bars:{0:2}}}
+  await p.setInputFiles('#lyricFile',{name:'Words.sibproj',mimeType:'application/octet-stream',buffer:Buffer.from(JSON.stringify(sheet))})
+  await p.waitForFunction(()=>document.querySelector('#songTitle').value==='Second grid')
+  const markers=await p.locator('#locations [data-start]').evaluateAll(buttons=>buttons.map(b=>({
+   pos:Math.round(Number(b.dataset.start)*44100),name:b.textContent.split(' · ')[0],kind:'section'
+  })))
+  assert.ok(markers.length)
+  const windows=async()=>{
+   await tap('#share')
+   await p.getByText('Windows project with lyrics',{exact:true}).tap()
+  }
+  await windows()
+  await p.getByText('Beat and lyrics · ZIP',{exact:true}).tap()
+  await p.getByText('Share or save ZIP',{exact:true}).tap()
+  await p.waitForFunction(()=>window.shared?.name.endsWith('.zip'))
+  const combined=await p.evaluate(async()=>{
+   const files=fflate.unzipSync(new Uint8Array(await shared.arrayBuffer()))
+   return JSON.parse(fflate.strFromU8(files['Song.sibproj']))
+  })
+  assert.deepEqual([combined.sr,combined.bpm,combined.time_sig,combined.beat_offset_s],[44100,edited.bpm,4,0])
+  assert.equal(combined.key_root,edited.root)
+  assert.equal(combined.key_scale,edited.scale.replace(/\b[a-z]/g,c=>c.toUpperCase()))
+  assert.deepEqual(combined.markers,markers)
+  assert.deepEqual(combined.lyrics.timings,{1:33075})
+  assert.deepEqual(combined.lyrics.section_bars,sheet.lyrics.section_bars)
+  await windows()
+  await p.getByText('Lyrics project · .sibproj',{exact:true}).tap()
+  await p.waitForFunction(()=>window.shared?.name.endsWith('.sibproj'))
+  const standalone=await p.evaluate(async()=>JSON.parse(await shared.text()))
+  assert.deepEqual([standalone.sr,standalone.bpm,standalone.time_sig,standalone.beat_offset_s],[48000,93,3,.375])
+  assert.deepEqual(standalone.lyrics.timings,sheet.lyrics.timings)
+  assert.equal(standalone.lyrics.text,sheet.lyrics.text)
+  console.log('PASS beat ZIP uses the song grid and markers, standalone lyrics retain their original grid')
   await tap('nav [data-tab=make]')
   await tap('#resetCapture')
   assert.equal(await p.isVisible('#phraseFields'),false)

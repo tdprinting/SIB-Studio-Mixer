@@ -5,6 +5,7 @@ import copy
 import filecmp
 import hashlib
 import json
+import ntpath
 import os
 import shutil
 import tempfile
@@ -16,7 +17,7 @@ import numpy as np
 
 from . import dsp
 from .automation import SEND_OFF_DB, control_curve, send_gain
-from .audio_io import load_audio, load_import, save_audio, to_stereo
+from .audio_io import load_audio, load_import, portable_basename, save_audio, to_stereo
 from .effects import detector_source, process_chain, sanitize_instance, REGISTRY, new_instance
 from . import presets, vocal_throws
 
@@ -82,13 +83,78 @@ class Clip:
     id: str = field(default_factory=uid)
     take: int = 1
     is_comp: bool = False
+    # Only a cut through a fade needs its offset and original duration. Both
+    # are in samples, measured from the corresponding outer edge inward.
+    fade_in_curve: tuple[int, int] | None = None
+    fade_out_curve: tuple[int, int] | None = None
+
+    def __post_init__(self):
+        for edge in ("fade_in", "fade_out"):
+            curve = getattr(self, edge + "_curve")
+            if curve is None:
+                continue
+            valid = (isinstance(curve, (list, tuple)) and len(curve) == 2
+                     and all(type(x) is int for x in curve) and 0 <= curve[0] < curve[1] < 2**63
+                     and 0 < getattr(self, edge) == min(self.length, curve[1] - curve[0]) < curve[1])
+            setattr(self, edge + "_curve", tuple(curve) if valid else None)
+
+    def __setattr__(self, name, value):
+        if name in ("fade_in", "fade_out") and self.__dict__.get(name) != value:
+            object.__setattr__(self, name + "_curve", None)
+        object.__setattr__(self, name, value)
 
     @property
     def end(self):
         return self.start + self.length
 
+    def audio_key(self):
+        return (self.file_id, self.start, self.length, self.src_in, self.gain_db, self.fade_in,
+                self.fade_out, self.muted, self.fade_in_curve, self.fade_out_curve)
+
+    def fade_curve(self, edge):
+        return getattr(self, edge + "_curve") or (0, min(int(getattr(self, edge)), self.length))
+
+    def fade_bounds(self, edge):
+        """Samples from the edge until this take is audible and until it covers the take below."""
+        offset, total = self.fade_curve(edge)
+        return int(total > 0 and offset == 0), min(self.length, max(1, total - 1) - offset) if total else 0
+
+    def set_fade_window(self, edge, offset, total):
+        visible = max(0, min(self.length, total - offset))
+        setattr(self, edge, visible)
+        setattr(self, edge + "_curve", (int(offset), int(total)) if 0 < visible < total else None)
+
+    def crop(self, first, last):
+        """Keep [first, last) on the source, including its original crossfade weights."""
+        if not 0 <= first < last <= self.length:
+            raise ValueError("The clip range must be inside its source.")
+        left, right = self.fade_curve("fade_in"), self.fade_curve("fade_out")
+        tail = self.length - last
+        self.start += first
+        self.src_in += first
+        self.length = last - first
+        self.set_fade_window("fade_in", left[0] + first, left[1])
+        self.set_fade_window("fade_out", right[0] + tail, right[1])
+
+    def fade_weights(self, first, last):
+        """Return blend weights for just the requested samples, or None at unity."""
+        if first >= int(self.fade_in) and last <= self.length - int(self.fade_out):
+            return None
+        weights = np.ones(last - first, np.float32)
+        for edge, skip, ramp in (("fade_in", first, weights), ("fade_out", self.length - last, weights[::-1])):
+            count = min(len(ramp), int(getattr(self, edge)) - skip)
+            if count > 0:
+                offset, total = self.fade_curve(edge)
+                index = np.arange(offset + skip, offset + skip + count)
+                ramp[:count] *= np.sqrt((index / max(1, total - 1)).astype(np.float32))
+        return weights
+
     def to_dict(self):
-        return asdict(self)
+        data = asdict(self)
+        for key in ("fade_in_curve", "fade_out_curve"):
+            if data[key] is None:
+                del data[key]
+        return data
 
     @staticmethod
     def from_dict(d):
@@ -122,6 +188,9 @@ class Track:
     send_automation: dict = field(default_factory=dict)  # per-send absolute dB, at project sample positions
     automation_lane: str = "volume"
     throws: list = field(default_factory=list)            # [{start,end,kind,amount_db,division}]
+    # The booth input belongs to one recording lane, never a copied double.
+    recording_person: str = ""
+    input_printed: bool = False
 
     def to_dict(self):
         d = asdict(self)
@@ -185,18 +254,62 @@ class AudioPool:
         return d
 
     def add_array(self, data: np.ndarray, name: str) -> str:
-        fid = uid()
-        safe = "".join(ch if ch.isalnum() or ch in "-_ " else "_" for ch in name)[:40].strip() or "audio"
-        rel = os.path.join("Audio", f"{safe}_{fid[:6]}.wav")
-        data = to_stereo(np.asarray(data, np.float32)) if data.ndim == 2 and data.shape[1] > 1 else dsp.as2d(data)
-        save_audio(os.path.join(self.project.folder, rel), data, self.project.sr, "float")
-        self.files[fid] = {"path": rel, "name": name, "channels": int(data.shape[1])}
-        self.cache[fid] = data
-        return fid
+        return self.add_arrays(((data, name),))[0]
+
+    def add_arrays(self, items):
+        """Publish new clips together. A failed stem must leave the project untouched."""
+        folder, sr = self.project.folder, self.project.sr
+        directory = self.audio_dir()
+        paths, info, buffers = [], {}, {}
+        try:
+            for data, name in items:
+                fid = uid()
+                safe = "".join(ch if ch.isalnum() or ch in "-_ " else "_" for ch in name)[:40].strip() or "audio"
+                # Reserve each new filename exclusively, even if another take
+                # with this name is being saved on a background thread.
+                fd, path = tempfile.mkstemp(prefix=safe+"_", suffix=".wav", dir=directory)
+                paths.append(path)
+                os.close(fd)
+                rel = os.path.join("Audio", os.path.basename(path))
+                data = np.asarray(data, np.float32)
+                data = to_stereo(data) if data.ndim == 2 and data.shape[1] > 1 else dsp.as2d(data)
+                save_audio(path, data, sr, "float")
+                info[fid] = {"path": rel, "name": name, "channels": int(data.shape[1])}
+                buffers[fid] = data
+            if self.project.folder != folder or self.project.sr != sr:
+                raise ValueError("The project location or sample rate changed. Please import again.")
+        except Exception:
+            for path in paths:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            raise
+        self.files.update(info)
+        self.cache.update(buffers)
+        return list(info)
 
     def import_file(self, path: str, name: str | None = None) -> str:
-        data, sr = load_import(path, target_sr=self.project.sr)
+        rate = self.project.sr
+        data, _ = load_import(path, target_sr=rate)
+        if not len(data):
+            raise ValueError(f"{os.path.basename(path)} contains no audio.")
+        if self.project.sr != rate:
+            raise ValueError("The sample rate changed while loading the recording. Please import again.")
         return self.add_array(data, name or os.path.splitext(os.path.basename(path))[0])
+
+    def import_files(self, paths):
+        """Decode the entire selection before publishing any files to the song's audio pool."""
+        pending = []
+        rate = self.project.sr
+        for path in paths:
+            data, _ = load_import(path, target_sr=rate)
+            if self.project.sr != rate:
+                raise ValueError("The sample rate changed while loading the recordings. Please import again.")
+            if not len(data):
+                raise ValueError(f"{os.path.basename(path)} contains no audio.")
+            pending.append((data, os.path.splitext(os.path.basename(path))[0]))
+        return self.add_arrays(pending)
 
     def get(self, fid: str) -> np.ndarray:
         a = self.cache.get(fid)
@@ -208,6 +321,49 @@ class AudioPool:
 
     def path(self, fid):
         return os.path.join(self.project.folder, self.files[fid]["path"])
+
+    def owns_path(self, path):
+        """Include audio still reachable through undo history."""
+        dest = os.path.normcase(os.path.realpath(path))
+        return any(os.path.normcase(os.path.realpath(self.path(fid))) == dest for fid in self.files)
+
+    def relocated_files(self, folder):
+        """Plan Save As without changing source references until the project is published."""
+        def inside(base, path):
+            try:
+                return os.path.commonpath((base, os.path.normcase(os.path.realpath(path)))) == base
+            except ValueError:  # different drives
+                return False
+
+        source_root = os.path.normcase(os.path.realpath(self.project.folder))
+        target_root = os.path.normcase(os.path.realpath(folder))
+        files, linked, reserved = {}, [], set()
+        for fid, info in self.files.items():
+            rel = info["path"]
+            if (ntpath.splitdrive(rel)[0] or ntpath.isabs(rel) or ".." in rel.replace("\\", "/").split("/")
+                    or not inside(source_root, self.path(fid))):
+                linked.append(fid)
+            else:
+                files[fid] = info
+                reserved.add(os.path.normcase(os.path.normpath(rel)))
+        for fid in linked:
+            info = self.files[fid]
+            original = ntpath.basename(info["path"])
+            stem, ext = ntpath.splitext(portable_basename(original, "Recording.wav", 140))
+            if fid in self.cache and not os.path.isfile(self.path(fid)):
+                ext = ".wav"
+            rel = os.path.join("Audio", stem + ext)
+            number = 1
+            while os.path.normcase(rel) in reserved or os.path.lexists(os.path.join(folder, rel)):
+                number += 1
+                rel = os.path.join("Audio", f"{stem} ({number}){ext}")
+            reserved.add(os.path.normcase(rel))
+            files[fid] = dict(info, path=rel)
+        # A pre-existing Audio directory might itself point outside the chosen folder.
+        for info in files.values():
+            if not inside(target_root, os.path.join(folder, info["path"])):
+                raise ValueError("The destination audio folder links outside the project. Choose another folder.")
+        return files
 
 
 class Project:
@@ -275,6 +431,19 @@ class Project:
 
     def mix_tracks(self):
         return [t for t in self.tracks if t.kind != "reference"]
+
+    def route_generated_tracks(self, added, replaced):
+        """Bring the new take into the current audition without opening other faders."""
+        # A solo wins over Mute. Leaving a replaced beat soloed would play
+        # the old take exclusively even though the mixer shows it muted.
+        solo = any(t.solo for t in self.mix_tracks())
+        for track in replaced:
+            track.solo = False
+            track.mute = True
+        if solo:
+            for track in added:
+                track.solo = True
+        return solo
 
     def find_clip(self, cid):
         for t in self.tracks:
@@ -365,19 +534,28 @@ class Project:
         return end + (self.effect_tail(self.master_fx) if master else 0)
 
     # ------------------------------------------------------------- rendering
-    def render_clip(self, c: Clip) -> np.ndarray:
-        src = self.pool.get(c.file_id)
-        seg = src[c.src_in: c.src_in + c.length]
-        if len(seg) < c.length:
-            seg = np.vstack([seg, np.zeros((c.length - len(seg), seg.shape[1]), np.float32)])
+    def _clip_slice(self, c: Clip, first, last, reader=None):
+        """Read the requested frames and their blend weights on the original clip's fade curves."""
+        n = last - first
+        if reader is None:
+            seg = self.pool.get(c.file_id)[c.src_in + first:c.src_in + last]
+        else:
+            seg = reader(c.file_id, c.src_in + first, n)
+        if len(seg) < n:
+            seg = np.vstack([seg, np.zeros((n - len(seg), seg.shape[1]), np.float32)])
         seg = to_stereo(seg)
         if c.gain_db:
             seg = seg * dsp.db_to_lin(c.gain_db)
-        if c.fade_in or c.fade_out:
-            seg = dsp.apply_fade(seg, c.fade_in, c.fade_out, "log")
+        weights = c.fade_weights(first, last)
+        if weights is not None:
+            seg = seg * weights[:, None]
+        return seg, weights
+
+    def render_clip(self, c: Clip) -> np.ndarray:
+        seg, _ = self._clip_slice(c, 0, c.length)
         return seg.astype(np.float32)
 
-    def render_track_dry(self, t: Track, start=None, end=None):
+    def render_track_dry(self, t: Track, start=None, end=None, *, reader=None):
         """-> (offset, stereo array) covering the track's clips."""
         clips = [c for c in t.clips if not c.muted and c.length > 0]
         if not clips:
@@ -391,11 +569,9 @@ class Project:
             s0, s1 = max(c.start, a), min(c.end, b)
             if s1 <= s0:
                 continue
-            seg = self.render_clip(c)[s0 - c.start: s1 - c.start]
+            seg, w = self._clip_slice(c, s0 - c.start, s1 - c.start, reader=reader)
             dst = out[s0 - a: s0 - a + len(seg)]
-            if c.fade_in or c.fade_out:
-                w = np.ones(c.length, np.float32)
-                w = dsp.apply_fade(w, c.fade_in, c.fade_out, "log")[:, 0][s0 - c.start: s1 - c.start]
+            if w is not None:
                 dst *= (1 - w)[:, None]
                 dst += seg
             else:
@@ -403,8 +579,7 @@ class Project:
         return a, out
 
     def _track_key(self, t: Track, extra=""):
-        clips = [(c.file_id, c.start, c.length, c.src_in, c.gain_db, c.fade_in, c.fade_out, c.muted)
-                 for c in t.clips]
+        clips = [c.audio_key() for c in t.clips]
         fx = [] if t.fx_bypass else t.fx
         blob = json.dumps([clips, fx, self.ctx() if (any(e.get("enabled") for e in fx) or t.throws) else None,
                            t.throws, extra],
@@ -509,8 +684,7 @@ class Project:
     # ------------------------------------------------------------- live effect edits
     def _fx_base_key(self, t: Track, extra=""):
         """Everything the effect chain's input depends on (clips, tempo/key, sidechain)."""
-        clips = [(c.file_id, c.start, c.length, c.src_in, c.gain_db, c.fade_in, c.fade_out, c.muted)
-                 for c in t.clips]
+        clips = [c.audio_key() for c in t.clips]
         return hashlib.sha1(json.dumps([clips, self.ctx(), extra], sort_keys=True, default=str).encode()).hexdigest()
 
     @staticmethod
@@ -615,16 +789,17 @@ class Project:
             off, audio = self.track_audio(t, cancel=cancel)
             first, last = max(start, off), min(end, off + len(audio))
             return (first, audio[first - off:last - off]) if first < last else None
-        off, dry = self.render_track_dry(t)
+        clips = [c for c in t.clips if not c.muted and c.length > 0]
+        if not clips:
+            return None
+        off = min(c.start for c in clips)
         n_tail = self.track_tail(t)
-        total = len(dry) + n_tail
+        total = max(c.end for c in clips) - off + n_tail
         a_rel, b_rel = max(0, start - off), min(total, end - off)
-        if not len(dry) or b_rel <= a_rel:
+        if b_rel <= a_rel:
             return None
         if t.fx_bypass or not any(e.get("enabled", True) for e in t.fx):
-            y = to_stereo(dry[a_rel:b_rel]) if a_rel < len(dry) else np.zeros((b_rel - a_rel, 2), np.float32)
-            if len(y) < b_rel - a_rel:
-                y = np.vstack([y, np.zeros((b_rel - a_rel - len(y), 2), np.float32)])
+            _, y = self.render_track_dry(t, off + a_rel, off + b_rel)
         else:
             keys = self._fx_prefix_keys(t, self._fx_base_key(t, ""))
             stop = len(t.fx) if upto is None else int(upto)
@@ -632,9 +807,7 @@ class Project:
             pre = int(preroll_s * self.sr)
             s0 = max(0, a_rel - pre)
             if src is None:
-                k, seg = 0, dry[s0:b_rel]
-                if len(seg) < b_rel - s0:
-                    seg = np.vstack([seg, np.zeros((b_rel - s0 - len(seg), seg.shape[1]), np.float32)])
+                _, seg = self.render_track_dry(t, off + s0, off + b_rel)
             else:
                 seg = src[s0:b_rel].copy()
             y = process_chain(seg, self.sr, t.fx[k:stop], self.ctx(), None, cancel, start=off + s0)
@@ -880,6 +1053,8 @@ class Project:
         self.pool.files.update(d.get("files", {}))
 
     def save(self, path=None):
+        new_file = path is not None and (not self.saved_path or os.path.normcase(os.path.abspath(path))
+                                         != os.path.normcase(os.path.abspath(self.saved_path)))
         path = path or self.saved_path or os.path.join(self.folder, f"{self.name}{PROJECT_EXT}")
         new_folder = os.path.dirname(os.path.abspath(path))
         new_name = os.path.splitext(os.path.basename(path))[0]
@@ -887,12 +1062,34 @@ class Project:
         snapshot["name"] = new_name
         copied = []
         try:
-            if os.path.normcase(new_folder) != os.path.normcase(os.path.abspath(self.folder)):
-                for info in self.pool.files.values():
+            if new_file or os.path.normcase(new_folder) != os.path.normcase(os.path.abspath(self.folder)):
+                snapshot["files"] = self.pool.relocated_files(new_folder)
+                for fid, info in self.pool.files.items():
                     src = os.path.join(self.folder, info["path"])
-                    dst = os.path.join(new_folder, info["path"])
+                    rel = snapshot["files"][fid]["path"]
+                    dst = os.path.join(new_folder, rel)
+                    if os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(dst)):
+                        continue
                     if not os.path.isfile(src):
-                        continue  # Keep existing missing-media references so they can still be recovered.
+                        if os.path.exists(dst):
+                            # Even an offline clip must not silently acquire a
+                            # different recording when the project is reopened.
+                            raise FileExistsError(f"The original '{src}' is missing and '{dst}' already exists. "
+                                                  "Choose a different folder or restore the original audio.")
+                        # Save As can still rescue a missing pool WAV that
+                        # has been played in this session. Leave unresolved
+                        # references intact if there is no decoded recording.
+                        data = self.pool.cache.get(fid)
+                        if data is None and rel != info["path"]:
+                            raise FileNotFoundError(f"The linked recording '{src}' is missing. "
+                                                    "Restore it before saving a copy.")
+                        if (data is not None and os.path.dirname(rel) == "Audio"
+                                and dst.lower().endswith(".wav")):
+                            os.makedirs(os.path.dirname(dst), exist_ok=True)
+                            with open(dst, "xb"):
+                                copied.append(dst)
+                            save_audio(dst, data, self.sr, "float")
+                        continue
                     if os.path.exists(dst):
                         if not filecmp.cmp(src, dst, shallow=False):
                             raise FileExistsError(f"Different audio already exists at '{dst}'. Choose a different folder.")
@@ -910,6 +1107,7 @@ class Project:
                     pass
             raise
         self.folder = new_folder
+        self.pool.files = snapshot["files"]
         self.name = new_name
         self.saved_path = path
         self.dirty = False
@@ -987,14 +1185,21 @@ class UndoStack:
         self.undo: list = []
         self.redo: list = []
         self.limit = limit
+        self.restored_version = False
 
-    def _snap(self):
+    def _snap(self, full_project=False):
         d = self.project.to_dict()
         d.pop("files", None)
+        d.pop("name", None)  # Save As changes the working identity, even across earlier undo points.
+        # Only version restores replace writing. Ordinary edits never rewind
+        # the live lyric draft or the song checklist.
+        if not full_project:
+            d.pop("lyrics", None)
+            d.pop("checklist", None)
         return json.loads(json.dumps(d, default=_json_default))
 
-    def push(self, label="Edit"):
-        self.undo.append((label, self._snap()))
+    def push(self, label="Edit", *, full_project=False):
+        self.undo.append((label, self._snap(full_project)))
         if len(self.undo) > self.limit:
             self.undo.pop(0)
         self.redo.clear()
@@ -1002,19 +1207,27 @@ class UndoStack:
 
     def _restore(self, state):
         files = self.project.pool.files
-        lyrics = self.project.lyrics          # lyrics are edited live; undo never rewinds your writing
-        ticks = self.project.checklist        # same for the song checklist
+        lyrics = self.project.lyrics
+        ticks = self.project.checklist
         self.project.load_state(state)
         self.project.pool.files = files
-        self.project.lyrics = lyrics
-        self.project.checklist = ticks
+        self.restored_version = "lyrics" in state
+        if not self.restored_version:
+            self.project.lyrics = lyrics
+            self.project.checklist = ticks
+        # A mixer undo does not change the source feeding a live rack. Keep
+        # verified input buffers so the worker can finish its queued audio.
+        live = {t.id: self.project._live_cache[t.id] for t in self.project.mix_tracks()
+                if t.id in self.project._live_cache and self.project.live_ready(t)}
         self.project.invalidate()
+        self.project._live_cache.update(live)
+        self.project.dirty = True
 
     def do_undo(self):
         if not self.undo:
             return None
         label, st = self.undo.pop()
-        self.redo.append((label, self._snap()))
+        self.redo.append((label, self._snap(full_project="lyrics" in st)))
         self._restore(st)
         return label
 
@@ -1022,7 +1235,7 @@ class UndoStack:
         if not self.redo:
             return None
         label, st = self.redo.pop()
-        self.undo.append((label, self._snap()))
+        self.undo.append((label, self._snap(full_project="lyrics" in st)))
         self._restore(st)
         return label
 
@@ -1038,12 +1251,12 @@ def split_clip(project: Project, track: Track, clip: Clip, pos: int):
     if not (clip.start < pos < clip.end):
         return None
     cut = pos - clip.start
-    right = Clip(clip.file_id, pos, clip.length - cut, clip.src_in + cut, clip.gain_db, 0, clip.fade_out,
-                 clip.muted, clip.name, take=clip.take, is_comp=clip.is_comp)
-    clip.length = cut
-    clip.fade_out = 0
-    clip.fade_in = min(clip.fade_in, clip.length)
-    track.clips.append(right)
+    right = copy.copy(clip)
+    right.id = uid()
+    right.crop(cut, clip.length)
+    clip.crop(0, cut)
+    # Clip order decides which take is heard wherever clips overlap.
+    track.clips.insert(track.clips.index(clip) + 1, right)
     return right
 
 
@@ -1071,29 +1284,34 @@ def delete_range(project: Project, tracks, start, end, ripple=False):
 
 
 def copy_range(project: Project, track: Track, start, end):
-    """Returns clipboard data: list of (relative_start, Clip-copy)."""
+    """Copy the overlapping clip pieces with starts relative to the selected range."""
     out = []
     for c in track.clips:
         s0, s1 = max(c.start, start), min(c.end, end)
         if s1 <= s0:
             continue
-        nc = Clip(c.file_id, s0 - start, s1 - s0, c.src_in + (s0 - c.start), c.gain_db, 0, 0, c.muted, c.name,
-                  take=c.take, is_comp=c.is_comp)
+        nc = copy.copy(c)
+        nc.id = uid()
+        nc.crop(s0 - c.start, s1 - c.start)
+        nc.start -= start
         out.append(nc)
     return out
 
 
 def paste(project: Project, track: Track, clips, pos, overwrite=True):
     if not clips:
-        return
+        return []
     span = max(c.start + c.length for c in clips)
     if overwrite:
         delete_range(project, [track], pos, pos + span)
+    added = []
     for c in clips:
         nc = copy.deepcopy(c)
         nc.id = uid()
         nc.start = pos + c.start
         track.clips.append(nc)
+        added.append(nc)
+    return added
 
 
 def trim_to_range(project, tracks, start, end):

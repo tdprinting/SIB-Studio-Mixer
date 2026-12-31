@@ -124,3 +124,4 @@ def test_panel_layer_switch_uses_counter_only(tmp_path,monkeypatch):
         assert all(not v.isVisible() for v in panel.voice_layers.values())
     finally:
         panel.close()
+        panel.deleteLater()

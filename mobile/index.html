@@ -18,7 +18,8 @@
 <div id="alert" role="alert" hidden></div>
 <section id="make" class="tab">
 <h1 class="srOnly">Beat maker</h1>
-<div class="hero">
+<div id="catalogState" class="row apart" role="status"><p>Loading instruments…</p><button id="retryCatalog" hidden>Retry</button></div>
+<div class="hero" inert>
 <img class="sleeve" src="booth.webp" alt="Red Eyes and Blue Eyes at the mic" fetchpriority="high" draggable="false">
 <div class="coverFoot">
 <div class="vinyl" aria-hidden="true"></div>
@@ -28,15 +29,16 @@
 <div class="row browse"><button id="prevPreset" class="icon" data-icon="left" aria-label="Previous preset"></button><button id="dice" class="icon" data-icon="shuffle" aria-label="Random preset"></button><button id="nextPreset" class="icon" data-icon="right" aria-label="Next preset"></button></div>
 </div>
 </div>
-<form id="compose">
+<form id="compose" inert>
 <div class="row apart ideaHeading"><label for="idea" class="heading">Beat idea</label><div class="row"><button type="button" id="addAudio" class="text" data-icon="mic">Add audio</button><button type="button" id="blank" class="text">Clear</button></div></div>
 <textarea id="idea" rows="3" placeholder="Describe your sound…"></textarea>
 <div class="fields" id="primary"></div>
 <div class="row apart choices">
-<label class="vocalSwitch"><input id="beatVocals" type="checkbox" role="switch" aria-label="Beat vocals"><span>Vocals</span></label>
+<label class="vocalSwitch"><input id="beatVocals" type="checkbox" role="switch" autocomplete="off" aria-label="Add synthetic singing to this beat" aria-describedby="singerHint"><span>Synthetic singing</span></label>
 <label class="vocalSwitch"><input id="atmosphere" type="checkbox" role="switch" aria-label="Atmospheric FX"><span>Ambience</span></label>
 <label class="vocalSwitch"><input type="checkbox" id="takes" role="switch" aria-label="Auto Producer: compare 3 takes" checked><span>3 takes</span></label>
 </div>
+<p id="singerHint" hidden>Use a singer for this idea and its retries. Choosing a preset or opening a saved beat resets this switch.</p>
 <div class="fields" id="layers" hidden></div>
 <button type="submit" class="main" id="generate" data-icon="wave" disabled>Generate beat</button>
 
@@ -76,7 +78,7 @@
 <p id="phraseInfo" role="status"></p><audio controls id="phraseAudio" hidden></audio>
 </div></details>
 <details id="producer"><summary data-icon="sliders">Fine-tune</summary><div class="fields" id="advanced"></div>
-<label class="switch"><input type="checkbox" id="pocket" checked> Vocal space</label>
+<label class="switch"><input type="checkbox" id="pocket" checked> Leave room for my recording</label>
 <p>Set a seed to repeat a beat. Leave blank for fresh takes.</p>
 <button type="button" id="newIdea" class="text">Suggest an idea</button></details>
 <details><summary data-icon="keys">Instruments</summary><div class="fields" id="band"></div></details>
@@ -107,6 +109,12 @@
 <textarea id="lyrics" rows="7" aria-label="Lyrics" placeholder="Write your first line…" spellcheck="true"></textarea>
 <div id="syllables" aria-hidden="true"></div><div class="row apart"><span id="lyricStats"></span><button id="undoLine" class="text" hidden>Undo rewrite</button></div>
 </div>
+<details id="timing"><summary>Tempo &amp; line timing</summary><div class="fields">
+<label>Tempo · BPM<input id="lyricBpm" type="number" inputmode="decimal" min="30" max="300" value="100"></label>
+<label>First bar<input id="firstBar" type="number" inputmode="numeric" min="1" max="999" value="1"></label>
+<label>Bars per line<input id="lineBars" type="number" inputmode="decimal" min="0.25" max="8" step="0.25" value="1"></label></div>
+<p>In Rehearse, tap Sync at the start of each line.</p></details>
+<div class="row equal exchange"><button id="getProject" data-icon="folder">Open lyrics</button><button id="toWindows" data-icon="share">To Windows</button></div>
 <div class="row equal" id="assist"><button data-pane="rhymes" aria-pressed="true">Rhymes</button><button data-pane="ideas" aria-pressed="false">Ideas</button><button data-pane="check" aria-pressed="false">Flow</button></div>
 <p id="toolsState" role="status"></p>
 <div id="rhymes">
@@ -115,12 +123,6 @@
 <div id="ideas" hidden><label>What’s the song about?<input id="concept" placeholder="Late nights, loyalty, coming home…" maxlength="240"></label><div id="starters"></div></div>
 <div id="check" hidden><label>Highlight rhymes<select id="rhymeMode"><option value="end">Line endings</option><option value="internal">Internal rhymes</option><option value="perfect">Perfect rhymes</option><option value="off">Off</option></select></label>
 <p>Tap a line to edit it. Start a line with {2} to stretch it over two bars.</p><div id="checklist"></div><div id="report"></div></div>
-<details id="timing"><summary>Tempo &amp; line timing</summary><div class="fields">
-<label>Tempo · BPM<input id="lyricBpm" type="number" inputmode="decimal" min="30" max="300" value="100"></label>
-<label>First bar<input id="firstBar" type="number" inputmode="numeric" min="1" max="999" value="1"></label>
-<label>Bars per line<input id="lineBars" type="number" inputmode="decimal" min="0.25" max="8" step="0.25" value="1"></label></div>
-<p>In Rehearse, tap Sync at the start of each line.</p></details>
-<div class="row equal exchange"><button id="getProject" data-icon="folder">Open lyrics</button><button id="toWindows" data-icon="share">To Windows</button></div>
 </section>
 <section id="library" class="tab" hidden><div class="banner"><div class="vinyl" aria-hidden="true"></div><img class="mixtape" alt="" src="tape.png"><h1>Library</h1><button id="browse" data-icon="folder">Open files</button></div>
 <h2>On this device</h2><div id="find" class="row" hidden><input type="search" id="search" placeholder="Search beats or BPM" aria-label="Search beats or BPM"><button id="favorites" data-icon="heart" aria-pressed="false">Favorites</button></div><div id="saved"></div><p id="storage"></p></section>

@@ -1,12 +1,12 @@
-import {writingVisible,attachWriting,draftId,windowsProject,openWriting} from './write.js'
+import {writingVisible,releaseWriting,attachWriting,draftSnapshot,hasWriting,rememberWriting,canRecoverWriting,recoverWriting,windowsProject,openWriting} from './write.js'
 import {$,all,el,btn,label,select,tabs,icon,repaint,showWave,update,error,toast,sheet,close,pretty} from './ui.js'
 import {preview,unpack,filename,projectDir,sources,resolveMedia,mono} from './audio.js'
 import {library,save,loadAudio,offline,share} from './storage.js'
 import {editor} from './editor.js'
 
 const player=$('#player'),keys=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
-let C,worker,cancelJob,session,clip,rec,recTimer,pads=[],padStart,history=[],pendingFiles=[],busy=false,micPending=false
-let drumClip,phraseRevision=0
+let C,worker,cancelJob,session,clip,rec,recTimer,pads=[],padStart,history=[],pendingFiles,busy=false,micPending=false
+let drumClip,phraseRevision=0,opening=0
 let cacheReady,memory,auditionUrl
 const samplePlayer=new Audio()
 const memoryKey='sib-beat-memory-v1'
@@ -18,7 +18,7 @@ function updateMemory(next){
  memoryStatus()
 }
 function memoryStatus(){
- const count=Object.values(memory?.recent_songs||{}).reduce((n,items)=>n+items.length,0)
+ const count=Object.values(memory?.recent_songs||{}).reduce((n,items)=>n+(Array.isArray(items)?items.length:0),0)
  $('#memoryState').textContent=`${memory?.ratings||0} ratings · ${count} recent takes on this device`
 }
 $('#forget').onclick=()=>sheet('Reset Beat Maker memory?',el('p','Your saved beats and lyrics will stay on this device.'),
@@ -32,7 +32,7 @@ async function playAudio(audio){
  const source=audio.src
  try{await audio.play()}
  catch(e){
-  if(e.name==='AbortError'&&(audio.paused||audio.src!==source))return
+  if(audio.src!==source||e.name==='AbortError'&&audio.paused)return
   if(e.name==='NotAllowedError'){toast('Tap Play to listen.');return}
   if(audio.id==='phraseAudio'&&(audio.error?.code===4||e.name==='NotSupportedError')){
    toast('The phrase is ready. This browser cannot play the preview.')
@@ -56,7 +56,7 @@ $('#downloads').onclick=()=>{
  show('settings');$('#offlinePanel').open=true
  $('#offlinePanel').scrollIntoView({block:'center'})
 }
-$('#open').onclick=$('#browse').onclick=()=>$('#files').click()
+$('#open').onclick=$('#browse').onclick=()=>{pendingFiles=null;$('#files').click()}
 $('#offline').onclick=offline
 function progress(text,amount){
  $('#message').textContent=text
@@ -84,29 +84,50 @@ document.addEventListener('visibilitychange',keepAwake)
 function work(state,quiet=false){
  busy=state
  for(const b of all('#voiceControl button,#voiceControl select,#save,#share,#previewPhrase'))b.disabled=state
- refreshMini();$('#status').hidden=!state;$('#generate').disabled=state
+ // Non-audition jobs may replace the editor. A second edit during the
+ // render would otherwise vanish when we install the returned take.
+ $('#edits').inert=state&&!quiet
+ refreshMini();$('#status').hidden=!state;$('#generate').disabled=state||!C
  if(state)keepAwake()
  else if(wake){wake.release().catch(()=>{});wake=null}
   if(state){
+   ++opening
    $('#alert').hidden=true;samplePlayer.pause();pauseInputs()
    if(!quiet){player.pause();window.scrollTo(0,0)}
    progress('Preparing the studio',.01)
   }
 }
+function idleWorkerError(event){
+ if(worker&&event.currentTarget===worker){worker.terminate();worker=null}
+}
 async function request(data){
  if(busy)throw Error('Wait for the current render or cancel it first.')
+ if(!C&&['inspect','render','compose','guide','compare'].includes(data.action))
+  throw Error('Beat Maker needs the instrument list. Check Create to retry. Your current song is still here.')
+ if($('#write').hidden&&['render','compose','compare','master','recording','stems'].includes(data.action))releaseWriting()
  work(true,['rate','listen','audition','guide'].includes(data.action))
  if(data.action==='compose'||data.action==='rate'||data.edit?.reroll)data.memory=memory
  try{
+  // Claim the job before decoding either recording. A second tap must
+  // not start another decode or send an older phrase to a new worker.
+   const cancelled=new Promise((_,reject)=>{cancelJob=()=>reject(new DOMException('Render cancelled.','AbortError'))})
+  if(data.action==='guide'||data.action==='compose'){
+   if(clip||pads.length)progress('Reading your recording',.02)
+   Object.assign(data,await Promise.race([phraseData(),cancelled]))
+  }
   if(!worker&&cacheReady){
-   const cancelled=new Promise((_,reject)=>{cancelJob=()=>reject(Error('Render cancelled.'))})
    await Promise.race([cacheReady,cancelled,new Promise(resolve=>setTimeout(resolve,4000))])
   }
   return await new Promise((ok,no)=>{
    worker??=new Worker('worker.js')
-   cancelJob=()=>{worker?.terminate();worker=null;no(Error('Render cancelled. Your previous take is still available.'))}
-   worker.onerror=e=>{worker.terminate();worker=null;no(Error(e.message||'The audio engine stopped. Retry a shorter section.'))}
+   const active=worker
+   cancelJob=()=>{worker?.terminate();worker=null;no(new DOMException('Render cancelled. Your previous take is still available.','AbortError'))}
+   worker.onmessageerror=worker.onerror=e=>{
+    if(worker!==active)return
+    active.terminate();worker=null;no(Error(e.message||'The audio engine stopped. Retry a shorter section.'))
+   }
    worker.onmessage=({data:m})=>{
+     if(worker!==active)return
      if(m.message)progress(m.message,m.progress)
      if(m.error){
       // A failed first download can leave an incomplete WebAssembly
@@ -122,7 +143,15 @@ async function request(data){
    }
    worker.postMessage(data,[data.audio,data.drumAudio].filter(Boolean))
   })
- }finally{work(false);cancelJob=null}
+ }finally{
+  // Resolve/reject handlers can keep the completed WAV or ZIP alive for
+  // the lifetime of an idle worker. Keep only a handler for late failures.
+  if(worker){
+   worker.onmessage=null
+   worker.onmessageerror=worker.onerror=idleWorkerError
+  }
+  work(false);cancelJob=null
+ }
 }
 $('#cancel').onclick=()=>cancelJob?.()
 const audition=guard(async data=>{
@@ -169,6 +198,7 @@ function setField(id,value){
 }
 function preset(i){
  initialPreset=false
+ resetSinger()
  clearTheme()
  $('#preset').value=i
  const p=i===''?{}:C.presets[+i]
@@ -200,6 +230,7 @@ function selectTheme(){
   return toast('Finish and reset your recording or taps before choosing a Songbook theme.')
  }
  if(val('source')==='reference'){$('#source').value='replay';captureFields()}
+ resetSinger()
  // Release only the untouched startup preset. A chosen preset can score the theme.
  if(val('preset')==='0'&&val('idea')===C.presets[0].idea&&initialPreset){
   for(const [id,original] of Object.entries(inherited))if(val(id)===original)setField(id,C.defaults[id])
@@ -212,12 +243,30 @@ function selectTheme(){
  metadata()
 }
 let initialPreset=true
+if('serviceWorker' in navigator){
+ cacheReady=navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready)
+   .catch(()=>toast('Offline mode needs HTTPS.'))
+}
 async function init(){
- if('serviceWorker' in navigator){
-  cacheReady=navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready)
-    .catch(()=>toast('Offline mode needs HTTPS.'))
+ const retry=$('#retryCatalog'),hint=$('#catalogState p')
+ retry.hidden=true
+ hint.textContent='Loading instruments…'
+ try{
+  const response=await fetch('catalog.json')
+  if(!response.ok)throw Error('Catalog unavailable')
+  const data=await response.json()
+  const list=['creators','presets','songbook','moods','scales','ideas','sketchBars']
+  const maps=['styles','themeModes','defaults','melodic','kits','flows','density','forms','clipPlayers']
+  if(!list.every(k=>Array.isArray(data?.[k]))||!data.presets.length||
+     !maps.every(k=>data[k]&&typeof data[k]==='object'&&!Array.isArray(data[k]))||
+     ![0,1].every(i=>Array.isArray(data.sketchBars[i]))||!data.creators.every(Array.isArray))
+    throw Error('Incomplete instrument list')
+  C=data
+ }catch{
+  hint.textContent='Instruments unavailable. Retry when connected. Library and Lyrics still work.'
+  retry.hidden=false
+  return
  }
- C=await(await fetch('catalog.json')).json()
  $('#version').textContent='SIB Studio Mixer · '+C.version
  $('#voiceCredit').textContent=C.credit
  $('#dedication').textContent=C.dedication
@@ -290,6 +339,7 @@ async function init(){
  idea.oninput=()=>{
   $('#preset').value=''
   if(replaceIdea||!idea.value.trim()){
+   resetSinger()
    for(const [id,original] of Object.entries(inherited))if(val(id)===original)setField(id,C.defaults[id])
    inherited={}
   }
@@ -298,12 +348,16 @@ async function init(){
  $('#compose').oninput=metadata
  for(const field of ['#idea','#bpm'])$(field).addEventListener('input',resetGuide)
  preset('');preset('0');initialPreset=true
- $('#generate').disabled=false
+ $('#generate').disabled=busy
  $('#voice option[value=off]')?.remove()
  $('#layers').append($('#voice').parentElement,$('#environment').parentElement)
  resetLayers()
- show('make')
+ $('#catalogState').hidden=true
+ $('.hero').inert=$('#compose').inert=false
+ if(!$('#make').hidden)repaint()
 }
+show('make')
+$('#retryCatalog').onclick=guard(init)
 init().catch(error)
 function values(){
  const options={}
@@ -318,33 +372,47 @@ function values(){
  const edit={}
  for(const k of ['bass','fills'])if(val(k)&&val(k)!=='auto')edit[k]=val(k)
  options.beat_vocals=vocals.checked
+ const spec=val('preset')!==''&&C.presets[+val('preset')]
+ if(vocals.checked&&spec?.vocalIdea&&options.idea===spec.idea&&!val('voice'))options.idea=spec.vocalIdea
  options.environment=atmosphere.checked?val('environment')||'rain':'off'
  if(vocals.checked&&val('voice'))edit.voice=val('voice')
  return {options,edit}
 }
 const vocals=$('#beatVocals'),atmosphere=$('#atmosphere')
 function showLayers(){
+ if(!C||!$('#voice'))return
+ $('#singerHint').hidden=!vocals.checked
  $('#layers').hidden=!vocals.checked&&!atmosphere.checked
  $('#voice').parentElement.hidden=!vocals.checked
  $('#environment').parentElement.hidden=!atmosphere.checked
+ for(const id of ['lead','harmony','reply']){
+  const select=$('#'+id)
+  for(const option of select.options)if(C.vocalSounds?.includes(option.value))option.disabled=!vocals.checked
+  if(!vocals.checked&&C.vocalSounds?.includes(select.value)){select.value='';select.onchange()}
+ }
 }
-function resetLayers(){
- vocals.checked=atmosphere.checked=false
+function resetLayers(keepSinger=false){
+ if(!keepSinger)resetSinger()
+ atmosphere.checked=false
  showLayers()
 }
 vocals.onchange=atmosphere.onchange=showLayers
 const submit=guard(async()=>{
  if(rec||micPending)return toast('Finish recording before generating a beat.')
- const data=await request({action:'compose',...values(),...await phraseData(),takes:$('#takes').checked,part:'Hook'})
- resetLayers()
+ if(!busy&&C&&!leaveEditor())return
+ const input=values()
+ const data=await request({action:'compose',...input,takes:$('#takes').checked,part:'Hook'})
+ resetLayers(!!(input.options.idea?.trim()||input.options.theme_id))
  attachWriting(takeTitle(data.takes[0].plan),data.takes[0].plan.bpm)
  history=[];playResult(data,0,'Hook')
 })
 $('#compose').onsubmit=e=>{e.preventDefault();submit()}
-function takeTitle(p){return p.title||C.styles[p.style]||'SIB beat'}
+function takeTitle(p){return p.title||C?.styles[p.style]||'SIB beat'}
 function transport(blob,title,detail,tag,loop,resume){
  const old=player.src
- player.pause();samplePlayer.pause()
+ player.pause();samplePlayer.pause();pauseInputs()
+ session.playback=blob
+ session.position=resume?.position||0
  $('#nowTitle').textContent=title
  player.src=URL.createObjectURL(blob)
  if(old.startsWith('blob:'))URL.revokeObjectURL(old)
@@ -357,80 +425,170 @@ function transport(blob,title,detail,tag,loop,resume){
  if(resume?.position)player.currentTime=resume.position
  if(!resume?.paused)playAudio(player).catch(error)
 }
+function hasEditor(info){
+ return Array.isArray(info?.passages)&&Array.isArray(info.parts)&&Array.isArray(info.markers)
+}
 function playResult(data,index,part,group,resume){
  const info=data.takes[data.clips?index:0],p=info.plan,takes=group||data.takes
  takes[index]=info
- part=data.part||part
- if(part!=='full'&&!info.passages.includes(part))part=info.passages[0]||'full'
- const clips=data.clips,mode=clips?resume?.mode||'stereo':'stereo'
+ // A render reports the passage actually printed. A cached WAV may predate
+ // the current passage names. Never substitute the first passage's timing.
+ part=data.part||part||''
+ // Editor callbacks need passage names, not the source bytes copied to audio.
+ const {clips,shared}=data,mode=clips?resume?.mode||'stereo':'stereo'
  const audio=new Blob([clips?clips.stereo[index]:data.bytes],{type:'audio/wav'})
  const title=takeTitle(p)
- session={name:title,audio,info,takes,index,part,clips,mode,shared:data.shared}
- function switchTo(i,next){
-  if(busy||session.takes!==takes)return
-  const position=player.currentTime,paused=player.paused
-  playResult({clips,takes,shared:data.shared},i,part,takes,{position,paused,mode:next,stay:true})
+ session={name:title,audio,info,takes,index,part,clips,mode,shared}
+ function switchTo(i){
+  if(busy||session?.takes!==takes||i===index)return
+  if(!clips)return rerender({},part,i)
+  if(!leaveEditor())return
+  ++opening // A pending file read must not replace the newly selected take.
+  playResult({clips,takes,shared},i,part,takes,
+   {position:player.currentTime,paused:player.paused,mode:session.mode,loop:player.loop,stay:true})
  }
  const holder=$('#takeTabs');holder.replaceChildren()
  if(takes.length>1)takes.forEach((t,i)=>{
-   const b=btn(t.plan.take||'Take '+(i+1),()=>clips?switchTo(i,mode):rerender({},part,i))
+   const b=btn(t.plan.take||'Take '+(i+1),()=>switchTo(i))
    b.setAttribute('aria-pressed',index===i);holder.append(b)
  })
  const monitors=$('#monitor');monitors.replaceChildren()
  if(clips)for(const [id,text] of Object.entries(C.monitors)){
-  const b=btn(text,()=>switchTo(index,id));b.setAttribute('aria-pressed',mode===id);monitors.append(b)
+  const b=btn(text,()=>{
+   if(busy||session?.info!==info||session.mode===id)return
+   // Monitoring changes only playback. Leave pending notes, mixer controls
+   // and the stereo WAV used by Save and Share on the current take.
+   session.mode=id
+   for(const button of monitors.children)button.setAttribute('aria-pressed',button===b)
+   transport(monitorAudio(id),session.name,detail,tag,player.loop,
+    {position:player.currentTime,paused:player.paused,stay:true})
+  })
+  b.setAttribute('aria-pressed',mode===id);monitors.append(b)
  }
  else if(takes.length===3)monitors.append(btn('Compare four bars',()=>compareTakes(part==='full'?'Hook':part)))
- const playing=mode==='stereo'?audio:new Blob([clips[mode][index]],{type:'audio/wav'})
- transport(playing,title,[C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' · '),part==='full'?'FULL MIX':(clips?'MATCHED':'4 BARS')+'  /  '+part.toUpperCase(),part!=='full'||p.length.startsWith('loop')&&!p.custom_sections,resume)
- editor(info,C,(ops,section=part,notice)=>rerender(ops,section,index,true,notice),
-   section=>data.shared?.includes(section)?compareTakes(section):rerender({},section),part,history.length?undo:null,
+ const monitorAudio=id=>id==='stereo'?audio:new Blob([clips[id][index]],{type:'audio/wav'})
+ const bar=info.passages.includes(part)?info.passageBars?.[part]:undefined
+ const timed=Number.isInteger(bar)&&bar>=0&&Number.isFinite(+p.bpm)&&p.bpm>0
+ const range=timed?'BARS '+(bar+1)+'–'+(bar+4):'4 BARS'
+ const tag=part==='full'?'FULL MIX':(clips?'MATCHED · ':'')+range+(part?'  /  '+part.toUpperCase():'')
+ player.dataset.songOffset=part==='full'?'0':timed?String(bar*240/p.bpm):'unknown'
+ const detail=[C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' · ')
+ const loop=resume?.loop??(part!=='full'||p.length.startsWith('loop')&&!p.custom_sections)
+ transport(monitorAudio(mode),title,detail,tag,loop,resume)
+ session.hasPending=editor(info,C,(ops,section=part,notice)=>rerender(ops,section,index,true,notice),
+   section=>section===part?$('#restart').click():shared?.includes(section)?compareTakes(section):rerender({},section),part,history.length?undo:null,
    req=>audition({plan:p,action:'listen',...req}),guard(async liked=>{
     await request({action:'rate',plan:p,liked})
     toast('Rating saved on this device')
-   }))
+   }),takes)
+}
+function leaveEditor(){
+ if(session?.hasPending?.()&&!confirm('Discard unapplied changes to this take? Cancel to keep editing.'))return false
+ $('#alert').hidden=true
+ return true
 }
 const compareTakes=guard(async part=>{
+ if(!busy&&!leaveEditor())return
  const {takes,index,mode}=session
  const result=await request({action:'compare',plans:takes.map(t=>t.plan),part})
  playResult(result,index,result.part,undefined,{mode})
 })
 const rerender=guard(async(ops,part,index=session.index,edited=false,notice)=>{
  const prev=session,plan=prev.takes[index].plan
- const position=player.currentTime,paused=player.paused
+ const position=player.currentTime,paused=player.paused,loop=player.loop
  const switching=notice||Object.hasOwn(ops,'beatVocals')
+ if(!busy&&(!edited||switching)&&!leaveEditor())return
  const data=await request({action:'render',plan,part,edit:ops})
  if(edited){history.push({index,plan,part:prev.part});if(history.length>10)history.shift()}
- playResult(data,index,part,prev.takes,switching||index!==prev.index&&part===prev.part?{position,paused}:null)
+ const resume=(switching||index!==prev.index)&&(data.part||part)===prev.part
+ playResult(data,index,part,prev.takes,resume?{position,paused,loop}:null)
  if(switching){
    toast(notice||(ops.beatVocals?'Beat vocals on':'Beat vocals off'))
  }
 })
 const undo=guard(async()=>{
+ if(!busy&&!leaveEditor())return
  const entry=history.at(-1)
  const result=await request({action:'render',plan:entry.plan,part:entry.part})
  history.pop();playResult(result,entry.index,entry.part,session.takes)
 })
-player.onplay=player.onpause=()=>{
- document.body.classList.toggle('playing',!player.paused)
+player.onplay=player.onpause=player.onended=playbackState
+function playbackState(){
+ const playing=!player.paused&&!player.error&&!player.ended&&!!player.getAttribute('src')
+ if(playing){samplePlayer.pause();pauseInputs()}
+ document.body.classList.toggle('playing',playing)
  for(const b of all('#play,#miniPlay')){
-  icon(b,player.paused?'play':'pause')
-  b.setAttribute('aria-label',player.paused?'Play':'Pause')
+  icon(b,playing?'pause':'play')
+  b.setAttribute('aria-label',playing?'Pause':'Play')
  }
 }
+function refreshPlayback(){
+ if(!session||document.hidden)return
+ playbackState();update();refreshMini()
+}
+document.addEventListener('visibilitychange',refreshPlayback)
+addEventListener('pageshow',refreshPlayback)
 $('#miniPlay').onclick=()=>$('#play').click()
 $('#miniShare').onclick=()=>$('#share').click()
-player.ontimeupdate=player.onloadedmetadata=update
-player.onerror=()=>error(Error(session?.info?'This browser could not play the mix. You can still save it or share the WAV.':'This browser could not play this file. Try WAV or AAC.'))
-$('#play').onclick=()=>player.paused?playAudio(player).catch(error):player.pause()
-$('#restart').onclick=()=>{player.currentTime=0;playAudio(player).catch(error)}
+player.ontimeupdate=player.onloadedmetadata=player.onseeked=()=>{
+ if(session&&player.readyState&&!player.error)session.position=player.currentTime
+ update()
+}
+player.onerror=()=>{
+ if(!session||!player.error)return
+ playbackState()
+ if(player.error.code===1||player.error.code===2)return error(Error('Playback was interrupted. Tap Play to retry.'))
+ error(Error(session.info?'This browser could not play the mix. You can still save it or share the WAV.':'This browser could not play this file. Try WAV or AAC.'))
+}
+function resumePlayback(restart=false){
+ if(!session)return
+ if(restart)session.position=0
+ // After an interruption an errored media element can reject play() until
+ // its source is reloaded. Retry only on a tap, using the selected monitor.
+ if(player.error||!player.getAttribute('src')){
+  const old=player.src
+  player.src=URL.createObjectURL(session.playback)
+  if(old.startsWith('blob:'))URL.revokeObjectURL(old)
+  if(session.position)player.currentTime=session.position
+  $('#alert').hidden=true
+ }else if(restart)player.currentTime=0
+ return playAudio(player).catch(error)
+}
+$('#play').onclick=()=>player.paused||player.error||player.ended||!player.getAttribute('src')?resumePlayback():player.pause()
+$('#restart').onclick=()=>resumePlayback(true)
 $('#loop').onclick=()=>{player.loop=!player.loop;$('#loop').setAttribute('aria-pressed',player.loop)}
 $('#seek').oninput=e=>{if(player.duration)player.currentTime=player.duration*+e.target.value/1000}
 
+function clearEditor(){
+ resetSinger()
+ history=[]
+ player.dataset.songOffset='0'
+ for(const k of ['#takeTabs','#monitor','#locations','#edits','#songActions','#voiceControl','#project'])$(k).replaceChildren()
+}
+function resetSinger(){
+ const toggle=$('#beatVocals')
+ if($('#voice'))$('#voice').value=''
+ if(toggle?.checked){
+  toggle.checked=false
+  toggle.onchange?.()
+ }
+}
+function clearTransport(){
+ const old=player.src
+ player.pause();samplePlayer.pause()
+ session=null
+ player.removeAttribute('src');player.load()
+ if(old.startsWith('blob:'))URL.revokeObjectURL(old)
+ player.loop=false;$('#loop').setAttribute('aria-pressed','false')
+ clearEditor()
+ for(const k of ['#title','#subtitle','#nowTitle','#playTag'])$(k).textContent=''
+ $('#empty').hidden=false;$('#loaded').hidden=true
+ showWave()
+}
 function raw(audio,name,description,project=null){
+ clearEditor()
  if(project||description==='From Files')attachWriting(name,project?.bpm,undefined,project)
  session={audio,name,part:'full',medium:project?'tape':'cd'}
- for(const k of ['#takeTabs','#monitor','#locations','#edits','#songActions','#voiceControl'])$(k).replaceChildren()
  transport(audio,name,description,project?'PROJECT PREVIEW':'AUDIO',false)
  if(project){
   const target=$('#project')
@@ -438,63 +596,125 @@ function raw(audio,name,description,project=null){
 
  }
 }
-async function openBeat(plan,project){
- const part=plan.length?.startsWith('loop')?'full':'Hook'
+async function openBeat(plan,project,saved){
+ if(!busy&&C&&!leaveEditor())return
+ const part=saved?.part||(plan.length?.startsWith('loop')?'full':'Hook')
  const result=await request({action:'render',plan,part})
- attachWriting(takeTitle(plan),plan.bpm,undefined,project)
+ resetSinger()
+ attachWriting(saved?.name||takeTitle(plan),plan.bpm,saved?.draftId||saved?.id,project,saved?.snapshot)
  history=[];playResult(result,0,part)
 }
 async function readBeat(file,project){
  if(file.size>25e6)throw Error('This plan is too large for mobile. Use a WAV preview.')
- return openBeat(JSON.parse(await file.text()),project)
+ const ticket=++opening
+ const plan=JSON.parse(await file.text())
+ if(ticket===opening)return openBeat(plan,project)
 }
-const openFiles=guard(async selected=>{
+const labelFile=f=>f.projectPath||f.name
+function listeningChoice(files){
+ return btn(files.length===1?'Play '+labelFile(files[0]):'Listen to audio files',()=>{
+  close();return openFiles(files)
+ },'main')
+}
+const openProject=guard(async(files,doc,beats=[])=>{
+ if(busy)return
+ const ticket=++opening
+ if(doc.size>25e6)throw Error('This project is too large for mobile. Use a desktop preview.')
+ const p=JSON.parse(await doc.text()),folder=projectDir(doc)
+ if(ticket!==opening)return
+ if(!Array.isArray(p?.tracks)||!p.files||p.tracks.some(t=>!Array.isArray(t?.clips)))throw Error('This is not a SIB desktop session.')
+ if(beats.length){
+  const choices=beats.map(f=>btn(beats.length===1?'Open editable beat':f.name,guard(async()=>{
+   close()
+   await readBeat(f,p)
+  }),'main'))
+  sheet('Open session',el('p','Edit the beat in Beat Maker or listen to the project mix.'),...choices,
+   btn('Preview project',()=>{close();openProject(files,doc)}))
+  return
+ }
+ const printed=resolveMedia(files,'SIB preview.wav',folder)
+ if(printed){
+  if(leaveEditor())raw(printed,p.name,'Desktop print · effects included',p)
+  return
+ }
+ const clips=sources(p)
+ if(!clips.length&&p.lyrics?.text){projectLyrics(p);return}
+ const missing=[...new Set(clips.map(({c})=>p.files[c.file_id]?.path).filter(s=>!s||!resolveMedia(files,s,folder)))]
+ if(missing.length){
+  sheet('Add project audio',el('p','The .sibproj stores edits separately from the recordings. Select the matching files from Audio, or open a ZIP containing the project and Audio folder.'),el('p',missing.slice(0,8).join(' · ')),
+   ...(p.lyrics?.text?[btn('Open lyrics without audio',()=>{close();projectLyrics(p)})]:[]),
+   btn('Select matching audio',()=>{close();pendingFiles={files,doc};$('#files').click()},'main'),btn('Cancel',close))
+  return
+ }
+ if(!leaveEditor())return
+ work(true);$('#cancel').hidden=true
+ try{raw(await preview(p,files,folder,progress),p.name,'Clip preview · levels, fades and pan · desktop effects bypassed',p)}
+ finally{work(false);$('#cancel').hidden=false}
+})
+const openFiles=guard(async(selected,previous)=>{
  if(!selected.length||busy)return
- $('#alert').hidden=true
+ const ticket=++opening
+ // The editor remains usable during file reads and file selection. Check
+ // its current state only once a choice can replace the song or start work().
  const files=await unpack(selected)
- const beats=files.filter(f=>/\.sibbeat\.json$/i.test(f.name)),doc=files.find(f=>/\.sibproj$/i.test(f.name))
- if(doc){
-  const p=JSON.parse(await doc.text()),folder=projectDir(doc)
-  if(!Array.isArray(p.tracks)||!p.files)throw Error('This is not a SIB desktop session.')
-   if(beats.length){
-    const choices=beats.map(f=>btn(beats.length===1?'Open editable beat':f.name,guard(async()=>{
-     close()
-     await readBeat(f,projectDir(f)===folder?p:undefined)
-    }),'main'))
-    sheet('Open session',el('p','Edit the beat in Beat Maker or listen to the project mix.'),...choices,
-      btn('Preview project',()=>{close();openFiles(files.filter(f=>!beats.includes(f)))}))
-    return
-   }
-  const printed=resolveMedia(files,'SIB preview.wav',folder)
-  if(printed)return raw(printed,p.name,'Desktop print · effects included',p)
-  if(!sources(p).length&&p.lyrics?.text){openWriting(p);show('write');return}
-  const missing=[...new Set(sources(p).map(({c})=>p.files[c.file_id]?.path).filter(s=>!s||!resolveMedia(files,s,folder)))]
-  if(missing.length){
-   pendingFiles=files
-   sheet('Add project audio',el('p','The .sibproj stores edits separately from the recordings. Select the matching files from Audio, or open a ZIP containing the project and Audio folder.'),el('p',missing.slice(0,8).join(' · ')),
-    ...(p.lyrics?.text?[btn('Open lyrics without audio',()=>{pendingFiles=[];close();openWriting(p);show('write')})]:[]),
-    btn('Select matching audio',()=>{close();$('#files').click()},'main'),btn('Cancel',()=>{pendingFiles=[];close()}))
-   return
+ if(ticket!==opening)return
+ const beats=files.filter(f=>/\.sibbeat\.json$/i.test(f.name))
+ const docs=files.filter(f=>/\.sibproj$/i.test(f.name))
+ if(previous&&!docs.length&&!beats.length){
+  return openProject([...previous.files,...files],previous.doc)
+ }
+ if(docs.length){
+  const owners=new Map()
+  for(const beat of beats){
+   const nearby=docs.filter(f=>f.archiveIndex===beat.archiveIndex&&projectDir(f)===projectDir(beat))
+   const name=beat.name.toLowerCase().replace(/\.sibbeat\.json$/,'')
+   const matches=nearby.length===1?nearby:nearby.filter(f=>f.name.toLowerCase()===name+'.sibproj')
+   if(matches.length===1)owners.set(beat,matches[0])
   }
-  work(true);$('#cancel').hidden=true
-  try{raw(await preview(p,files,folder,progress),p.name,'Clip preview · levels, fades and pan · desktop effects bypassed',p)}
-  finally{work(false);$('#cancel').hidden=false}
- }else if(beats.length>1){
-   sheet('Choose a beat',...beats.map(f=>btn(f.name,()=>{close();openFiles([f])})))
- }else if(beats.length||files.find(f=>/\.json$/i.test(f.name))){
-   const f=beats[0]||files.find(f=>/\.json$/i.test(f.name))
-   await readBeat(f)
+  // An ambiguous beat stays available on its own, without attaching
+  // another session's lyrics or rehearsal cues to it.
+  const extra=beats.filter(f=>!owners.has(f))
+  // Keep a separate listening ZIP accessible when Files also supplies a
+  // project. Its own clip sources and stems still belong to the project.
+  const projects=new Set(docs.map(f=>f.archiveIndex))
+  const listening=new Set(beats.filter(f=>f.archiveIndex!=null&&!projects.has(f.archiveIndex)).map(f=>f.archiveIndex))
+  const prints=files.filter(f=>listening.has(f.archiveIndex)&&audioSuffix.test(f.name))
+  const pick=doc=>{
+   const folder=projectDir(doc)
+   const same=docs.filter(f=>projectDir(f)===folder)
+   // Several .sibproj files in a single directory can share recordings.
+   // A single SIB preview.wav cannot unambiguously describe them all.
+   const media=files.filter(f=>!beats.includes(f)&&!docs.includes(f)&&!prints.includes(f)&&
+    (same.length===1||!/^SIB preview\.wav$/i.test(f.name)))
+   return openProject(media,doc,beats.filter(f=>owners.get(f)===doc))
+  }
+  if(docs.length===1&&!extra.length&&!prints.length)return pick(docs[0])
+  sheet('Choose a project',...docs.map(f=>btn(labelFile(f),()=>{close();pick(f)})),
+   ...(prints.length?[listeningChoice(prints)]:[]),
+   ...extra.map(f=>btn(labelFile(f),()=>{close();openFiles([f])})))
+  return
+ }
+ const prints=beats.length?files.filter(f=>audioSuffix.test(f.name)):[]
+ if(beats.length>1||prints.length){
+  // A listening pack can hold both studio masters and editable beat plans.
+  // Let the listener play those files without loading the renderer. Never
+  // assume the recording and plan share a timeline, title or lyric draft.
+  sheet('Choose a beat',...(prints.length?[listeningChoice(prints)]:[]),
+   ...beats.map(f=>btn(labelFile(f),()=>{close();openFiles([f])})))
+ }else if(beats.length||files.some(f=>/\.json$/i.test(f.name))){
+  await readBeat(beats[0]||files.find(f=>/\.json$/i.test(f.name)))
+ }else if(files.length>1){
+  sheet('Choose audio',...files.map(f=>btn(labelFile(f),()=>{close();openFiles([f])})))
  }else if(files.length){
-   const f=files[0]
-   raw(f,f.name,'From Files')
+  if(leaveEditor())raw(files[0],files[0].name,'From Files')
  }else throw Error('No SIB project, beat plan or audio found.')
 })
+$('#files').oncancel=()=>{pendingFiles=null}
 $('#files').onchange=e=>{
- const list=[...e.target.files]
+ const list=[...e.target.files],previous=pendingFiles
  e.target.value=''
- if(!list.length)return
- const files=list.some(f=>/\.(zip|sibproj|json)$/i.test(f.name))?list:[...pendingFiles,...list]
- pendingFiles=[];openFiles(files)
+ pendingFiles=null
+ if(list.length)openFiles(list,previous)
 }
 $('#save').onclick=()=>{
  const field=el('input');field.value=session.name;field.maxLength=90
@@ -504,35 +724,116 @@ $('#save').onclick=()=>{
    const s=session,name=filename(field.value)
    const plan=s.info?{...s.info.plan,title:name}:null
    const {plan:original,...editor}=s.info||{}
-    await save({name,plan,draftId:draftId(),part:s.part,audio:s.audio,editor:original?editor:null,medium:plan?'vinyl':s.medium})
+   const snapshot=draftSnapshot()
+   await save({name,plan,draftId:snapshot.id,snapshot,part:s.part,audio:s.audio,editor:hasEditor(editor)?editor:null,medium:plan?'vinyl':s.medium})
    s.name=name;if(plan)s.info.plan=plan
-   if(session===s)$('#nowTitle').textContent=$('#title').textContent=name;toast('Saved to Library')
+   if(session===s){
+    rememberWriting(snapshot)
+    $('#nowTitle').textContent=$('#title').textContent=name
+   }
+   toast('Saved to Library')
  }),'main'))
+}
+// Opening a project from Files replaces the current song. The separate
+// Import lyrics command in Write still keeps the beat for rehearsal.
+function projectLyrics(project){
+ if(!leaveEditor())return
+ openWriting(project,{standalone:true})
+ clearTransport()
+ show('write')
+}
+function recover(item,reason){
+ const id=item.draftId||item.id
+ const options=[el('p',reason)]
+ if(item.plan)options.push(btn('Send editable beat',()=>send(new File([JSON.stringify(item.plan,null,1)],
+   filename(item.name)+'.sibbeat.json',{type:'application/json'})),'main'))
+ if(hasWriting(id,item.snapshot))options.push(btn('Open lyrics without audio',()=>{
+  if(!leaveEditor())return
+  close()
+  clearTransport()
+  attachWriting('',item.plan?.bpm,id,undefined,item.snapshot)
+  show('write')
+ }))
+ if(canRecoverWriting(id,item.snapshot))options.push(btn('Recover saved lyrics as new draft',()=>{
+  if(!leaveEditor())return
+  close()
+  clearTransport()
+  recoverWriting(item.snapshot,{standalone:true})
+  show('write')
+ }))
+ sheet('Audio unavailable',...options,btn('Cancel',close))
 }
 const load=guard(async item=>{
  if(busy)return toast('Finish or cancel the render first.')
+ const ticket=++opening
  const file=await loadAudio(item.id)
- attachWriting(item.name,item.plan?.bpm,item.draftId||item.id)
- if(!file){if(item.plan)return openBeat(item.plan);throw Error('Audio unavailable. Reopen the original file.')}
- $('#alert').hidden=true
+ if(ticket!==opening)return
+ if(!file?.data?.byteLength&&!file?.data?.size){
+  if(item.plan){
+   try{return await openBeat(item.plan,undefined,item)}
+   catch(e){
+    if(e.name==='AbortError')throw e
+    return recover(item,'Could not rebuild the saved preview. '+e.message)
+   }
+  }
+  return recover(item,'Open the original recording in Files to hear it again.')
+ }
+ if(!leaveEditor())return
+ resetSinger()
+ attachWriting(item.name,item.plan?.bpm,item.draftId||item.id,undefined,item.snapshot)
  if(item.plan){
   // Playback must work offline, even if the engine hasn't been downloaded.
   history=[]
-  if(file.editor)return playResult({takes:[{...file.editor,plan:item.plan}],bytes:file.data},0,item.part)
-  // Legacy entries have no cached editor data. Play immediately and load the editor on demand.
-  raw(new Blob([file.data],{type:item.type}),item.name,'On this device')
-  session.info={plan:item.plan};session.part=item.part;session.takes=[session.info];session.index=0
-  if(item.part!=='full')$('#playTag').textContent='4 BARS'
-  $('#songActions').append(btn('Open editor',guard(async()=>{
-    const result=await request({action:'inspect',plan:item.plan})
-    playResult({...result,bytes:file.data},0,item.part)
+  const stored=hasEditor(file.editor),cached=stored&&!!C
+  if(cached){
+   playResult({takes:[{...file.editor,plan:item.plan}],bytes:file.data},0,item.part)
+   if(player.dataset.songOffset!=='unknown')return
+  }else{
+   // Legacy entries can have a missing or empty editor. Play the WAV first.
+   raw(new Blob([file.data],{type:item.type}),item.name,'On this device')
+   session.info={...(stored?file.editor:{}),plan:item.plan}
+   session.part=item.part;session.takes=[session.info];session.index=0
+   if(item.part!=='full'){
+    $('#playTag').textContent='4 BARS'
+    const bar=stored&&file.editor.passages.includes(item.part)?file.editor.passageBars?.[item.part]:undefined
+    player.dataset.songOffset=Number.isInteger(bar)&&bar>=0&&Number.isFinite(+item.plan.bpm)&&item.plan.bpm>0?
+     String(bar*240/item.plan.bpm):'unknown'
+   }
+  }
+  $('#songActions').append(btn(cached?'Load passage timing':'Open editor',guard(async()=>{
+    if(!busy&&C&&!leaveEditor())return
+    const s=session,resume={position:player.currentTime,paused:player.paused}
+    if(C&&!cached&&stored&&player.dataset.songOffset!=='unknown'){
+     playResult({takes:[s.info],bytes:s.audio},0,s.part,undefined,resume)
+     return
+    }
+    const result=await request({action:'inspect',plan:s.info.plan})
+    if(session!==s)return
+    playResult({...result,bytes:s.audio},0,s.part,undefined,resume)
+    if(player.dataset.songOffset==='unknown')toast('Render a full mix to sync lyrics.')
   }),'main'))
  }else{
-  raw(new Blob([file.data],{type:item.type}),item.name,item.medium==='tape'?'Project preview':'On this device')
+  const original=new File([file.data],item.audioName||item.name,{type:item.type})
+  raw(original,item.name,item.medium==='tape'?'Project preview':'On this device')
   session.medium=item.medium||'cd'
  }
 })
 function send(file){close();return share(file)}
+function shareExport(file,title){
+ // Keep the completed export available if the share sheet is cancelled.
+ // A delayed share must not dismiss a newer sheet after the user moves on.
+ const button=btn(title,async()=>{
+  if(button.disabled)return
+  button.disabled=true
+  try{
+   if(await share(file)&&button.isConnected)close()
+  }catch(e){
+   if(button.isConnected)button.textContent='Try sharing again'
+   error(e)
+  }finally{button.disabled=false}
+ },'main')
+ return button
+}
 async function chooseRate(info, action, title, render){
  const rates=info.exportRates||(await request({action:'inspect',plan:info.plan})).takes[0].exportRates
  const options=rates[action==='stems'?'stems':'mix']
@@ -553,10 +854,19 @@ async function chooseRate(info, action, title, render){
  if(options[0]<44100)items.push(plan)
  sheet(title,...items)
 }
+const audioSuffix=/\.(m4a|mp4|mp3|wav|aac|flac|oga|ogg|aiff?|webm|opus)$/i
+function extension(audio,title){
+ const mime=audio.type.toLowerCase().split(';')[0].trim()
+ const types={'audio/mpeg':'.mp3','audio/mp3':'.mp3','audio/mp4':'.m4a','audio/x-m4a':'.m4a',
+  'audio/aac':'.aac','audio/flac':'.flac','audio/x-flac':'.flac','audio/ogg':'.ogg',
+  'audio/aiff':'.aiff','audio/x-aiff':'.aiff','audio/wav':'.wav','audio/x-wav':'.wav','audio/webm':'.webm'}
+ return types[mime]||audioSuffix.exec(audio.name||title)?.[0]||'.wav'
+}
 $('#share').onclick=()=>{
  const s=session,base=filename(s.name),p=s.info?.plan
- const ext=s.audio.type==='audio/wav'||s.audio.type==='audio/x-wav'?'.wav':(/\.[a-z0-9]{2,5}$/i.exec(s.audio.name||s.name)?.[0]||'.wav')
-  const buttons=[btn(s.part==='full'?'Audio file':'Four-bar preview',()=>send(new File([s.audio],base.replace(/\.(m4a|mp3|wav|aac|flac)$/i,'')+(s.part==='full'?'':' - Preview')+ext,{type:s.audio.type||'audio/wav'})))]
+ const ext=extension(s.audio,s.name)
+ const buttons=[btn(s.part==='full'?'Audio file':'Four-bar preview',()=>send(new File([s.audio],
+  base.replace(audioSuffix,'')+(s.part==='full'?'':' - Preview')+ext,{type:s.audio.type||'application/octet-stream'})))]
  if(p){
    if(s.part!=='full')buttons.unshift(btn('Render full mix',async()=>{
     close()
@@ -575,13 +885,13 @@ $('#share').onclick=()=>{
       const details=[file.name,file.size<1e5?Math.ceil(file.size/1000)+' KB':(file.size/1e6).toFixed(1)+' MB']
       if(data.sr)details.push(data.sr+' Hz')
       if(action==='recording')details.push('Unmastered · at least 6 dB of headroom')
-      sheet(label,el('p',details.join(' · ')),btn('Share or save to Files',()=>send(file),'main'))
+      sheet(label,el('p',details.join(' · ')),shareExport(file,'Share or save to Files'))
      }
      if(['master','recording','stems'].includes(action))await chooseRate(s.info,action,label,render)
      else await render()
     })))
   }
-  if(p.vocal_hook)buttons.push(el('p',C.credit))
+  if(p.vocal_hook&&C?.credit)buttons.push(el('p',C.credit))
  }
  buttons.push(btn('Windows project with lyrics',()=>$('#toWindows').click()))
  sheet('Export',...buttons)
@@ -620,7 +930,7 @@ function captureFields(){
  $('#extraDrums').hidden=!melody
  $('#drumTake').hidden=!extra
  $('#pads').hidden=follow||drums
- $('#padInfo').textContent=follow?(clip?'Groove ready':'Choose a beat'):extra?'Using paired drums':drums?'Using recorded rhythm':pads.length?pads.length+' hits captured':'Tap a rhythm'
+ $('#padInfo').textContent=follow?(clip?'Groove ready':'Choose a beat'):extra?'Using paired drums':drums?'Using recorded rhythm':pads.length?(pads.length===1?'1 hit captured':pads.length+' hits captured'):'Tap a rhythm'
  $('#previewPhrase').textContent=follow?'Analyze groove':instrument?'Preview & find starts':'Preview phrase'
  if(!extra)$('#drumAudio').pause()
 }
@@ -663,7 +973,7 @@ $('#previewPhrase').onclick=guard(async()=>{
  if(rec||micPending)return toast('Finish recording before previewing the phrase.')
  player.pause()
  const rev=phraseRevision
- const data=await request({action:'guide',options:values().options,...await phraseData()})
+ const data=await request({action:'guide',options:values().options})
  if(rev!==phraseRevision)return
  if(data.reference){
   $('#phraseInfo').textContent=[data.bpm+' BPM',data.key,data.style,data.kit.length?'Found '+data.kit.join(', '):'No clear individual hits'].join(' · ')
@@ -685,8 +995,13 @@ $('#previewPhrase').onclick=guard(async()=>{
  audioSource('#phraseAudio',new Blob([data.bytes],{type:'audio/wav'}))
  await playAudio($('#phraseAudio'))
 })
+samplePlayer.onplay=()=>{
+ if(samplePlayer.paused)return
+ player.pause();pauseInputs()
+}
 for(const a of all('#capture audio'))a.onplay=()=>{
- player.pause()
+ if(a.paused)return
+ player.pause();samplePlayer.pause()
  for(const other of all('#capture audio'))if(other!==a)other.pause()
 }
 $('#source').onchange=()=>{
@@ -704,37 +1019,67 @@ $('#pairDrums').onclick=()=>{
 }
 $('#clearDrums').onclick=()=>attach(null,true)
 function microphone(button,drums){
+ let stop
  return guard(async()=>{
-  if(micPending)return
-  if(rec){if(rec.state==='recording')rec.stop();return}
-  player.pause();pauseInputs()
+  if(stop){stop();return}
+  if(rec||micPending||busy||!C)return
+  if(!navigator.mediaDevices?.getUserMedia||!globalThis.MediaRecorder)
+   throw Error('Microphone recording is unavailable. Open SIB over HTTPS or choose an audio file.')
+  player.pause();samplePlayer.pause();pauseInputs()
   const chunks=[]
-  let stream
+  let stream,recorder,done=false
+  const stopTracks=()=>{stream?.getTracks().forEach(t=>t.stop());stream=null}
   function release(){
-   stream?.getTracks().forEach(t=>t.stop())
+   if(done)return
+   done=true
+   removeEventListener('pagehide',stop)
+   stop=null
+   stopTracks()
    clearTimeout(recTimer)
    micPending=false
    rec=null
    button.classList.remove('recording');button.textContent='Record';icon(button,'mic')
    for(const b of all('#capture button,#capture select'))b.disabled=false
+   $('#previewPhrase').disabled=busy
   }
+  stop=()=>{
+   if(done)return
+   if(!recorder){release();return}
+   if(recorder.state==='inactive')return
+   try{recorder.stop();stopTracks()}catch(e){release();error(e)}
+  }
+  addEventListener('pagehide',stop)
   for(const b of all('#capture button,#capture select'))b.disabled=true
+  button.disabled=false;button.textContent='Cancel'
   try{
    micPending=true
    stream=await navigator.mediaDevices.getUserMedia({audio:true})
-   rec=new MediaRecorder(stream)
+   // A permission prompt can resolve after Cancel or after a newer attempt.
+   if(done){stopTracks();return}
+   rec=recorder=new MediaRecorder(stream)
    micPending=false
-   rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
-   rec.onstop=()=>{
-    const file=new Blob(chunks,{type:rec.mimeType})
+   recorder.ondataavailable=e=>{if(!done&&e.data.size)chunks.push(e.data)}
+   recorder.onerror=()=>{
+    if(done)return
+    release()
+    error(Error('Recording was interrupted. Try again or choose an audio file.'))
+   }
+   recorder.onstop=()=>{
+    if(done)return
+    const file=new Blob(chunks,{type:recorder.mimeType||chunks[0]?.type})
     release()
     if(file.size)attach(file,drums)
     else toast('No audio recorded. Try again.')
    }
-   rec.start();button.disabled=false;button.classList.add('recording');button.textContent='Stop'
+   recorder.start();button.classList.add('recording');button.textContent='Stop'
    const short=drums||['beatbox','taps','hum'].includes(val('source'))
-   recTimer=setTimeout(()=>{if(rec?.state==='recording')rec.stop()},short?C.takeSeconds*1000:60000)
-  }catch(e){release();throw e}
+   recTimer=setTimeout(stop,short?C.takeSeconds*1000:60000)
+  }catch(e){
+   if(done)return
+   release()
+   if(e.name==='NotAllowedError')throw Error('Allow microphone access to record, or choose an audio file.')
+   throw e
+  }
  })
 }
 for(const [record,load,input,drums] of [['#record','#clip','#clipFile',false],['#recordDrums','#loadDrums','#drumFile',true]]){
@@ -743,8 +1088,7 @@ for(const [record,load,input,drums] of [['#record','#clip','#clipFile',false],['
  $(record).onclick=microphone($(record),drums)
 }
 let context
-for(const b of all('[data-hit]'))b.onpointerdown=e=>{
- e.preventDefault()
+function strikePad(b){
  if(rec||micPending||b.disabled)return
  if(val('themeId')){clearTheme();metadata()}
  const now=performance.now(),type=b.dataset.hit
@@ -760,6 +1104,16 @@ for(const b of all('[data-hit]'))b.onpointerdown=e=>{
  osc.frequency.exponentialRampToValueAtTime(type==='kick'?42:180,t+.08)
  g.gain.setValueAtTime(.21,t);g.gain.exponentialRampToValueAtTime(.001,t+.12)
  osc.connect(g).connect(context.destination);osc.start();osc.stop(t+.13)
+}
+for(const b of all('[data-hit]')){
+ // Time fingers at contact. Key and assistive activations send a click
+ // without a pointer event. Ignore the follow-up click from a real tap.
+ b.onpointerdown=e=>{
+  if(e.button!==0)return
+  e.preventDefault()
+  strikePad(b)
+ }
+ b.onclick=e=>{if(e.detail===0)strikePad(b)}
 }
 $('#resetCapture').onclick=()=>{
  pads=[]
@@ -782,6 +1136,7 @@ $('#toWindows').onclick=()=>{
  }
  if(s?.info&&s.part==='full'){
   options.push(btn('Beat and lyrics · ZIP',guard(async()=>{
+   const project=windowsProject(44100,s.info)
    const bytes=new Uint8Array(await s.audio.arrayBuffer())
    const view=new DataView(bytes.buffer)
    const rate=view.getUint32(24,true),channels=view.getUint16(22,true),block=view.getUint16(32,true)
@@ -791,7 +1146,6 @@ $('#toWindows').onclick=()=>{
    }
    if(offset+8>bytes.length||!block||!rate){close();throw Error('Could not package this WAV.')}
    const length=Math.floor(Math.min(view.getUint32(offset+4,true),bytes.length-offset-8)/block)
-   const project=windowsProject(44100)
    project.name=filename(project.lyrics.title||s.name)
    project.files.beat={name:s.name,path:'Audio/Beat.wav',channels}
    project.tracks=[{name:s.name,kind:'beat',role:'Beat',clips:[{file_id:'beat',start:0,length:Math.round(length*project.sr/rate),name:s.name}]},
@@ -801,7 +1155,7 @@ $('#toWindows').onclick=()=>{
     'Audio/Beat.wav':bytes,'Beat.sibbeat.json':fflate.strToU8(JSON.stringify(s.info.plan))},{level:0})
    const file=new File([zip],project.name+' - SIB.zip',{type:'application/zip'})
    sheet('Ready for Windows',el('p','Extract the ZIP on your PC, then open Song.sibproj. The mix, lyrics and an empty lead vocal track are ready together.'),
-    btn('Share or save ZIP',()=>send(file),'main'))
+     shareExport(file,'Share or save ZIP'))
   })))
  }else if(s?.info){
   options.push(btn('Render full mix for Windows',async()=>{

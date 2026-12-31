@@ -9,9 +9,10 @@ from PySide6 import QtMultimedia as media
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
-from sib_studio.core import audio_io, phone_audio, vocal_source
+from sib_studio.core import audio_io, vocal_source
 from sib_studio.core.beatgen import instrument
 from sib_studio.core.project import Project
+from sib_studio.gui import phone_audio
 
 
 class _Decoder(QObject):
@@ -45,10 +46,18 @@ def memo(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(media, "QAudioDecoder", _Decoder)
     monkeypatch.setattr(audio_io, "find_ffmpeg", lambda: None)
+    monkeypatch.setattr(audio_io, "_memo_decoder", None)
+    audio_io.set_memo_decoder(phone_audio.decode)
     name = tmp_path / "Take.M4A"
     name.write_bytes(b"\x00\x00\x00\x1cftypM4A " + bytes(24))
     yield name
     assert app is QApplication.instance()
+
+
+def test_headless_engine_without_a_memo_decoder(memo):
+    audio_io.set_memo_decoder(None)
+    with pytest.raises(ValueError, match="WAV file or install FFmpeg"):
+        audio_io.load_import(memo, 44100)
 
 
 def test_qt_memo_isolated_vocal_and_instrument_excerpt(memo, monkeypatch):

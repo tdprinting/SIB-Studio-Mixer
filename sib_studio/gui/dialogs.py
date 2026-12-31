@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from PySide6.QtCore import Qt, QSettings
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QDialog, QFormLayout, QComboBox, QSpinBox, QDoubleSpinBox, QDialogButtonBox,
@@ -12,6 +13,17 @@ from .. import APP_NAME, APP_LONG_NAME, __version__, CREATORS, DEDICATION
 from . import theme, glass
 from .audio_engine import list_devices, default_devices
 from ..core.audition import find_audition
+from ..core.audio_io import portable_basename
+from ..core.delivery import show_mix_path
+
+
+@contextmanager
+def temporary_dialog(dialog):
+    """Read the result while the dialog lives, then release its widgets and song."""
+    try:
+        yield dialog
+    finally:
+        dialog.deleteLater()
 
 
 def settings():
@@ -224,6 +236,7 @@ class ExportDialog(QDialog):
     def __init__(self, project, has_selection, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Export audio")
+        self._project = project
         self.resize(520, 440)
         f = self.form = QFormLayout(self)
         self.delivery_preset = QComboBox()
@@ -234,7 +247,8 @@ class ExportDialog(QDialog):
         self.delivery_preset.currentIndexChanged.connect(self._apply_delivery_preset)
         f.addRow("Delivery preset", self.delivery_preset)
         row = QHBoxLayout()
-        self.path = QLineEdit(os.path.join(project.folder, "Exports", f"{project.name}.wav"))
+        title = portable_basename(project.name, "Mix")
+        self.path = QLineEdit(os.path.join(project.folder, "Exports", f"{title}.wav"))
         b = QPushButton("…")
         b.clicked.connect(self._browse)
         row.addWidget(self.path, 1)
@@ -344,8 +358,16 @@ class ExportDialog(QDialog):
             return
         path = os.path.abspath(self._with_extension(path))
         self.path.setText(path)
-        if self.mixdown.isChecked() and os.path.exists(path) and QMessageBox.question(
-                self, "Replace mixdown?", f"Replace the existing file?\n\n{path}",
+        outputs = ([path] if self.mixdown.isChecked() else []) + ([show_mix_path(path)] if self.show_mix.isChecked() else [])
+        existing = [target for target in outputs if os.path.exists(target)]
+        if existing:
+            pool = self._project.pool
+            if any(pool.owns_path(target) for target in existing):
+                QMessageBox.warning(self, APP_NAME, "This export would replace source audio used by this project. "
+                                    "Choose a different filename.")
+                return
+        if existing and QMessageBox.question(
+                self, "Replace exported audio?", "Replace the following exported audio?\n\n" + "\n".join(existing),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
@@ -402,6 +424,13 @@ class NewProjectDialog(QDialog):
         f = QFormLayout(self)
         self.name = QLineEdit("New Song")
         f.addRow("Song name", self.name)
+        self.filename_hint = QLabel()
+        self.filename_hint.setTextFormat(Qt.PlainText)
+        self.filename_hint.setWordWrap(True)
+        self.filename_hint.setObjectName("muted")
+        self.filename_hint.hide()
+        self.name.textChanged.connect(self._show_filename)
+        f.addRow("", self.filename_hint)
         row = QHBoxLayout()
         self.dir = QLineEdit(default_dir)
         b = QPushButton("…")
@@ -434,6 +463,27 @@ class NewProjectDialog(QDialog):
         f.addRow(bb)
         self.template.currentIndexChanged.connect(self._tmpl_changed)
         self._tmpl_changed()
+
+    def project_name(self):
+        return portable_basename(self.name.text().strip(), "New Song", 90)
+
+    def _show_filename(self):
+        name = self.project_name()
+        self.filename_hint.setText(f"Will save as {name}.sibproj")
+        self.filename_hint.setVisible(name != self.name.text().strip())
+
+    def accept(self):
+        if not self.dir.text().strip():
+            self.dir.setFocus()
+            QMessageBox.warning(self, APP_NAME, "Choose a projects folder.")
+            return
+        path = os.path.join(self.dir.text().strip(), self.project_name())
+        if os.path.lexists(os.path.join(path, self.project_name()+".sibproj")):
+            self.name.setFocus()
+            self.name.selectAll()
+            QMessageBox.warning(self, APP_NAME, "That project already exists. Choose a new name.")
+            return
+        super().accept()
 
     def _tmpl_changed(self):
         from ..core import templates as T

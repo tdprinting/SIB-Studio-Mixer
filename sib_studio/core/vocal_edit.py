@@ -190,7 +190,8 @@ def plan_alignment(project: Project, guide: Track, target: Track, max_shift_ms=8
             trim = max(0, -start)
             if trim and (trim >= piece.length or np.max(np.abs(excerpt[:trim])) > 0.004):
                 shift = 0
-            if shift and any(c.start < piece.end + shift and max(0, start) < c.end for c in occupied):
+            outside = span is not None and (max(0, start) < span[0] or piece.end + shift > span[1])
+            if shift and (outside or any(c.start < piece.end + shift and max(0, start) < c.end for c in occupied)):
                 shift = 0
                 plan.protected += 1
             if shift:

@@ -257,6 +257,7 @@ def test_studio_coach_gui_integration_offscreen(tmp_path, monkeypatch):
         if win.state.project is not None:
             win.state.project.dirty = False
         win.close()
+        win.deleteLater()
         app.processEvents()
 
 
@@ -476,4 +477,5 @@ def test_studio_polish_macro_and_mixer_group_trim_and_fx_copy(tmp_path, monkeypa
     finally:
         p.dirty = False
         win.close()
+        win.deleteLater()
         app.processEvents()

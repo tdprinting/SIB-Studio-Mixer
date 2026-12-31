@@ -314,6 +314,8 @@ class PitchEditor(QWidget):
         self.ptrack = None
         self.notes = []
         self.audio = None
+        self._preview_generation = 0
+        self._playing_preview = False
         self._loading = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
@@ -420,7 +422,7 @@ class PitchEditor(QWidget):
             v = QLabel("")
             v.setFixedWidth(52)
             s.valueChanged.connect(lambda val, v=v, s=s: v.setText(self._slider_text(s, val)))
-            s.valueChanged.connect(self._sliders_changed)
+            s.valueChanged.connect(lambda _value, slider=s: self._sliders_changed(slider))
             v.setText(self._slider_text(s, s.value()))
             ctl.addWidget(v, r, 2)
         el.addLayout(ctl)
@@ -445,7 +447,8 @@ class PitchEditor(QWidget):
         orig.clicked.connect(lambda: self._preview(False))
         stop = QPushButton("■")
         stop.setFixedWidth(36)
-        stop.clicked.connect(_stop)
+        stop.setAccessibleName("Stop pitch preview")
+        stop.clicked.connect(self._stop_preview)
         self.apply_btn = QPushButton("Apply to clip")
         self.apply_btn.setObjectName("primary")
         self.apply_btn.setToolTip("Write the tuned notes into the clip (Ctrl+Z undoes it)")
@@ -552,6 +555,7 @@ class PitchEditor(QWidget):
 
     # ------------------------------------------------------------------ note editor
     def _project_replaced(self):
+        self._stop_preview()
         self.track_ref, self.ptrack, self.notes, self.audio = None, None, [], None
         self.canvas.set_data(None, [], None, np.ones(12, bool))
         self._enable_editor(False)
@@ -565,18 +569,27 @@ class PitchEditor(QWidget):
         p = self.state.project
         if not p:
             return None, None
-        for t in p.tracks:
-            for c in t.clips:
-                if c.id in self.state.selected_clips and t.kind == "vocal":
-                    return t, c
+        if self.state.selected_clips:
+            for t in p.vocal_tracks():
+                for c in reversed(t.clips):
+                    if c.id in self.state.selected_clips:
+                        return t, c
+            return None, None
         t = self._track()
         if t and t.clips:
+            # Later takes and comps are heard on top of earlier recordings.
+            audible = [c for c in reversed(t.clips) if not c.muted and c.length > 0]
             if self.state.has_range:
-                a, b = self.state.range()
-                for c in t.clips:
-                    if c.start < b and c.end > a:
+                span = self.state.range_for_track(t.id)
+                if span:
+                    for c in audible:
+                        if c.start < span[1] and c.end > span[0]:
+                            return t, c
+            elif audible:
+                for c in audible:
+                    if c.start <= self.state.playhead < c.end:
                         return t, c
-            return t, t.clips[0]
+                return t, min(audible, key=lambda c: c.start)
         return None, None
 
     def _key_mask(self):
@@ -593,6 +606,7 @@ class PitchEditor(QWidget):
                 and (clip.file_id, clip.src_in, clip.length) == region)
 
     def analyze(self):
+        self._stop_preview()
         t, c = self._clip()
         p = self.state.project
         if c is None:
@@ -649,14 +663,15 @@ class PitchEditor(QWidget):
     def _slider_text(self, s, v):
         return f"{v} ms" if s is self.trans else f"{v}%"
 
-    def _sliders_changed(self, *_):
+    def _sliders_changed(self, slider):
         if self._loading or not self.notes:
             return
+        # For a group, each control displays the average of the selected notes.
+        # Do not copy those averages back into unrelated per-note settings.
+        field, scale = {self.center: ("center_amt", 100), self.drift: ("drift_fix", 100),
+                        self.vib: ("vibrato", 100), self.trans: ("transition_ms", 1)}[slider]
         for nt in self._targets():
-            nt.center_amt = self.center.value() / 100.0
-            nt.drift_fix = self.drift.value() / 100.0
-            nt.vibrato = self.vib.value() / 100.0
-            nt.transition_ms = float(self.trans.value())
+            setattr(nt, field, slider.value() / scale)
             nt.edited = True
         self._notes_changed()
 
@@ -686,23 +701,50 @@ class PitchEditor(QWidget):
         self._notes_changed()
         self.canvas.update()
 
+    def _stop_preview(self):
+        self._preview_generation += 1
+        if self._playing_preview:
+            _stop()
+            self._playing_preview = False
+        self.prev_btn.setEnabled(bool(self.notes))
+
     def _preview(self, tuned):
-        if self.audio is None:
+        self._stop_preview()
+        if self.audio is None or not self.track_ref:
             return
         p = self.state.project
+        source = self.track_ref
+        if not self._source_current(*source):
+            self.info.setText("That clip changed. Press Find notes again.")
+            return
+        engine = getattr(self.window(), "engine", None)
+        if getattr(engine, "recording", False):
+            self.state.status.emit("Stop recording before previewing pitch edits.")
+            return
+        generation = self._preview_generation
         audio, tr, notes, sr, a4 = self.audio, self.ptrack, [E.Note(**n.to_dict()) for n in self.notes], p.sr, p.a4
+
+        def ready(y):
+            if generation != self._preview_generation:
+                return
+            self.prev_btn.setEnabled(bool(self.notes))
+            if (y is not None and self.track_ref is source and self._source_current(*source)
+                    and not getattr(engine, "recording", False)):
+                self._playing_preview = True
+                _play(y, sr)
+
         if not tuned:
-            _play(audio[: sr * 30], sr)
+            ready(audio[: sr * 30])
             return
         self.prev_btn.setEnabled(False)
 
         def job(task):
             return E.render(audio[: sr * 30], sr, tr, notes, a4)
 
-        run_task(job, lambda y: (self.prev_btn.setEnabled(True), _play(y, sr)),
-                 lambda tb: self.prev_btn.setEnabled(True))
+        run_task(job, ready, lambda tb: ready(None))
 
     def _apply(self):
+        self._stop_preview()
         if not self.track_ref or not any(n.edited for n in self.notes):
             self.state.status.emit("No note edits to apply yet.")
             return

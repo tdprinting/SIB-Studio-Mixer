@@ -30,6 +30,57 @@ def switch(plan, key, on):
     return dict(plan, vocal_hook=hook)
 
 
+def entrance(plan, bar, notes, lead):
+    """Hint at the answer before the first chorus and open up a returning call."""
+    from . import flow
+    hook = plan.get("vocal_hook") or {}
+    if (not notes or bar.role not in ("Intro", "Hook")
+            or (plan.get("design") or {}).get("sung_answers") != 1
+            or not hook.get("vary") or hook.get("mode") not in ("ensemble", "refrain")
+            or not supports(plan, "vary") or not flow.mode(plan) or plan.get("vocal_fit")
+            or plan.get("custom_sections") or plan.get("songbook") or plan.get("instrument_clip")
+            or {"melody", "chords"}.intersection(plan.get("edited_parts", ()))):
+        return notes
+    if bar.role == "Intro":
+        # Keep the actual hook tones. Enter partway through the call, then
+        # hold just the destination vowel under the final chord of the intro.
+        if not bar.last:
+            heard = notes[-2:] if len(notes) >= 3 else notes[-1:]
+            return [(t, d, m, max(1, round(v*.84))) for t, d, m, v in heard]
+        t, d, m, v = notes[-1]
+        end = min(bar.cut-1, t+d)
+        start = max(notes[0][0], end-7)
+        for s, length, *_ in lead:
+            if s < end and s+length > start:
+                start = max(start, s+length+.5)
+        if end-start < 2:
+            return []
+        return [(start, end-start, m, max(1, round(v*.82)))]
+
+    if bar.i != 2 or bar.last or len(notes) < 2:
+        return notes
+    t, d, m, v = notes[0]
+    dest, _, pitch, _ = notes[1]
+    if d < 4 or abs(t+d-dest) > .001:
+        return notes
+    if bar.final_hook and 4 <= abs(pitch-m) <= 8:
+        # Approach a wide leap from inside the held vowel, leaving the
+        # consonant on its original beat. Use one short step of the scale.
+        scale = phrases.pitches(plan["root"], plan["scale"])
+        options = [p for p in scale if min(pitch,m) < p < max(pitch,m)
+                   and abs(p-pitch) <= 2 and abs(p-m) <= 5]
+        if options:
+            through = min(options, key=lambda p: abs(p-m))
+            glide = max(.75, min(1.6, plan["bpm"]*.009))
+            return [(t, d-glide, m, v), (dest-glide, glide, through, max(1, round(v*.8))),
+                    *notes[1:]]
+    if (len(notes) == 3 and m == notes[-1][2] and abs(m-pitch) <= 3
+            and not bar.visit and t < 2):
+        # A repeated three-note question gets an eighth of breathing room.
+        return [(t+2, d-2, m, max(1, round(v*.92))), *notes[1:]]
+    return notes
+
+
 def ending(plan, bar, notes):
     """First sing the motif, then shorten the answer and finally turn back to the chord."""
     if (not plan["vocal_hook"].get("vary") or bar.role != "Hook" or not bar.visit

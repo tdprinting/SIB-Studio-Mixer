@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushB
                                QListWidgetItem, QTextEdit, QSplitter)
 
 from . import glass, theme
+from .text_offsets import qt_length
+from shiboken6 import isValid
 from .workers import run_task
 from ..core import flow as F
 
@@ -25,6 +27,7 @@ class FlowPanel(QWidget):
         self.report = None
         self._token = 0
         self._last_text = None
+        self._last_context = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
         lay.setSpacing(4)
@@ -82,24 +85,38 @@ class FlowPanel(QWidget):
 
     # ------------------------------------------------------------------ analysis
     def _text_changed(self):
-        if self.edit.toPlainText() != self._last_text:
+        if self.edit.toPlainText() != self._last_text or self.context() != self._last_context:
             self._timer.start()
+
+    def reset(self):
+        self._token += 1
+        self.report = self._last_text = self._last_context = None
+        self._timer.stop()
+        self.issues.clear()
+        self.sugg.clear()
+        self.ins_btn.setEnabled(False)
+        self.detail.clear()
+        self.clear_marks()
 
     def refresh(self, force=False):
         text = self.edit.toPlainText()
-        if text == self._last_text and not force:
+        context = self.context()
+        if text == self._last_text and context == self._last_context and not force:
             return
         self._last_text = text
-        bpl, bpm, concept = self.context()
+        self._last_context = context
+        bpl, bpm, concept = context
         self._token += 1
         tok = self._token
         run_task(lambda task: F.analyse(text, bpl, bpm, concept),
                  lambda rep: self._show(rep, tok), lambda tb: None)
 
     def _show(self, rep, tok):
-        if tok != self._token or self.edit.toPlainText() != self._last_text:
+        if (not isValid(self) or tok != self._token or self.edit.toPlainText() != self._last_text
+                or self.context() != self._last_context):
             return
         self.report = rep
+        self._report_source = self._last_text, self._last_context
         keep = self.issues.currentRow()
         self.issues.blockSignals(True)
         self.issues.clear()
@@ -136,14 +153,22 @@ class FlowPanel(QWidget):
                 block = doc.findBlockByNumber(ln.index)
                 if not block.isValid():
                     continue
-                off = block.position() + block.text().find(ln.text) if ln.text else block.position()
+                text = block.text()
+                start = text.find(ln.text)
+                if start < 0:
+                    continue
+                off = block.position() + qt_length(text[:start])
+
+                def pos(index):
+                    return off + qt_length(ln.text[:index])
+
                 for iss in ln.issues:
                     s, e = iss.span if iss.span else (0, len(ln.text))
-                    sels.append(self._sel(off + s, off + e, SEV_COL[iss.severity], QTextCharFormat.WaveUnderline))
+                    sels.append(self._sel(pos(s), pos(e), SEV_COL[iss.severity], QTextCharFormat.WaveUnderline))
                 for s, e, _snd in ln.allit:
-                    sels.append(self._sel(off + s, off + e, theme.BLUE, QTextCharFormat.DotLine))
+                    sels.append(self._sel(pos(s), pos(e), theme.BLUE, QTextCharFormat.DotLine))
                 for s, e in ln.internal:
-                    sels.append(self._sel(off + s, off + e, theme.BLUE, QTextCharFormat.DotLine))
+                    sels.append(self._sel(pos(s), pos(e), theme.BLUE, QTextCharFormat.DotLine))
         self.edit.setExtraSelections(sels)
 
     def _sel(self, a, b, col, style):
@@ -204,6 +229,11 @@ class FlowPanel(QWidget):
         it = self.sugg.currentItem()
         if it is None:
             return
+        # A suggestion may span two lines. Checking only the first one can
+        # erase a newer edit on the second while analysis is still running.
+        if getattr(self, "_report_source", None) != (self.edit.toPlainText(), self.context()):
+            self.refresh(force=True)
+            return
         ln, sg = it.data(Qt.UserRole)
         doc = self.edit.document()
         first = doc.findBlockByNumber(ln.index)
@@ -217,7 +247,7 @@ class FlowPanel(QWidget):
         c = QTextCursor(doc)
         c.beginEditBlock()
         c.setPosition(first.position())
-        c.setPosition(last.position() + len(last.text()), QTextCursor.KeepAnchor)
+        c.setPosition(last.position() + last.length() - 1, QTextCursor.KeepAnchor)
         c.insertText(sg.new_text)
         c.endEditBlock()
         self.edit.setTextCursor(c)

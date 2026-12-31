@@ -1,7 +1,15 @@
 // Read a project entirely on the device. Never interpret a path as a URL.
 const normalize=s=>String(s).replaceAll('\\','/').replace(/^\.\//,'').toLowerCase()
 const basename=s=>normalize(s).split('/').at(-1)
-export function filename(s){return String(s || 'SIB beat').replace(/[\\/:*?"<>|\x00-\x1f]/g,' ').trim().slice(0,90)||'SIB beat'}
+export function filename(s){
+  // Leave room for export suffixes on 255-byte filesystems. Keep an emoji
+  // together at the 90-unit input limit and avoid Windows device filenames.
+  const clean=String(s||'').trim().slice(0,90).replace(/[\\/:*?"<>|\x00-\x1f\ud800-\udfff]/gu,' ').trim()
+  const chars=[...clean],encoder=new TextEncoder()
+  while(encoder.encode(chars.join('')).length>220)chars.pop()
+  const name=chars.join('').replace(/[. ]+$/,'')||'SIB beat'
+  return /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)?'_'+name:name
+}
 const db=n=>Math.pow(10,Math.max(-100,Math.min(18,Number(n||0)))/20)
 export function wav(samples,rate) {
   const n=samples[0].length, ch=samples.length
@@ -103,30 +111,137 @@ function decoder(channels,rate){
     return pcmWave(await file.arrayBuffer(),rate,limit)
   }
 }
+// Windows previews use DEFLATE. Phone stems are stored with trailing data
+// descriptors, so get their sizes from the directory, never from WAV data.
+// Let fflate handle small archives, ZIP64 and unusual directory layouts.
+async function zipDirectory(zip){
+  if(zip.size<8*1024*1024)return null
+  const tail=new DataView(await zip.slice(-65557).arrayBuffer())
+  let i=tail.byteLength-22
+  while(i>=0&&(tail.getUint32(i,true)!==0x06054b50||i+22+tail.getUint16(i+20,true)!==tail.byteLength))i--
+  if(i<0||tail.getUint32(i+4,true))return null
+  const count=tail.getUint16(i+10,true),size=tail.getUint32(i+12,true),start=tail.getUint32(i+16,true)
+  if(count===65535||count!==tail.getUint16(i+8,true)||size>2e6||start+size!==zip.size-tail.byteLength+i)return null
+  const dir=new DataView(await zip.slice(start,start+size).arrayBuffer()),entries=[]
+  let p=0
+  for(let n=0;n<count;n++){
+    if(p+46>size||dir.getUint32(p,true)!==0x02014b50)return null
+    const flags=dir.getUint16(p+8,true),compression=dir.getUint16(p+10,true)
+    const packed=dir.getUint32(p+20,true),originalSize=dir.getUint32(p+24,true),offset=dir.getUint32(p+42,true)
+    const length=dir.getUint16(p+28,true),next=p+46+length+dir.getUint16(p+30,true)+dir.getUint16(p+32,true)
+    if(next>size||dir.getUint16(p+34,true)||[packed,originalSize,offset].includes(0xffffffff))return null
+    const name=fflate.strFromU8(new Uint8Array(dir.buffer,p+46,length),!(flags&0x800))
+    entries.push({name,flags,compression,packed,originalSize,offset})
+    p=next
+  }
+  return {entries,start}
+}
+
+async function zipParts(zip,{flags,compression,packed,originalSize,offset},limit){
+  const invalid=()=>{throw Error('Could not read the ZIP. Choose a complete, unencrypted archive.')}
+  if(offset+30>limit||flags&1||![0,8].includes(compression))invalid()
+  const header=new DataView(await zip.slice(offset,offset+30).arrayBuffer())
+  if(header.getUint32(0,true)!==0x04034b50||header.getUint16(6,true)&1||header.getUint16(8,true)!==compression)invalid()
+  const start=offset+30+header.getUint16(26,true)+header.getUint16(28,true),end=start+packed
+  if(end>limit)invalid()
+  if(!compression){
+    if(packed!==originalSize)invalid()
+    return [zip.slice(start,end)]
+  }
+  if(!packed)invalid()
+  let decoded=0
+  const parts=[]
+  const stream=new fflate.Inflate(chunk=>{
+    decoded+=chunk.length
+    if(decoded>originalSize)invalid()
+    if(chunk.length)parts.push(new Blob([chunk]))
+  })
+  // Read in batches, then feed smaller chunks to the inflater so that
+  // highly compressed audio doesn't expand into a song-sized JS array.
+  for(let pos=start;pos<end;){
+    const next=Math.min(pos+524288,end)
+    const bytes=new Uint8Array(await zip.slice(pos,next).arrayBuffer())
+    for(let j=0;j<bytes.length;j+=32768)stream.push(bytes.subarray(j,j+32768),next===end&&j+32768>=bytes.length)
+    pos=next
+  }
+  if(decoded!==originalSize)invalid()
+  return parts
+}
+
 export async function unpack(files) {
-  const zip=files.find(f=>/\.zip$/i.test(f.name))
-  if(!zip)return files
-  if(zip.size>270e6)throw Error('Choose a project ZIP under 270 MB or the desktop preview.')
-  let total=0,count=0
-  const result=fflate.unzipSync(new Uint8Array(await zip.arrayBuffer()),{filter:entry=>{
-    if(!/\.(wav|flac|mp3|m4a|ogg|aiff?|aac|sibproj|sibbeat\.json)$/i.test(entry.name)||entry.name.startsWith('__MACOSX'))return false
-    total+=entry.originalSize
-    if(++count>350||total>300e6||entry.originalSize>150e6)throw Error('This ZIP is too large. Export a desktop preview instead.')
-    return true
-  }})
-  return Object.entries(result).map(([path,bytes])=>Object.assign(new File([bytes],basename(path)),{projectPath:path}))
+  const archives=files.filter(f=>/\.zip$/i.test(f.name))
+  if(!archives.length)return files
+  if(archives.reduce((size,f)=>size+f.size,0)>270e6)throw Error('Choose fewer ZIPs or a desktop preview under 270 MB.')
+  const items=files.filter(f=>!archives.includes(f))
+  let total=items.reduce((size,f)=>size+f.size,0),count=items.length
+  const types={wav:'audio/wav',flac:'audio/flac',mp3:'audio/mpeg',m4a:'audio/mp4',ogg:'audio/ogg',
+    aif:'audio/aiff',aiff:'audio/aiff',aac:'audio/aac',json:'application/json'}
+  for(const [index,zip] of archives.entries()){
+    function filter(entry){
+      if(!/\.(wav|flac|mp3|m4a|ogg|aiff?|aac|sibproj|sibbeat\.json)$/i.test(entry.name)||
+         /(^|[\\/])(__MACOSX[\\/]|\._)/i.test(entry.name))return false
+      total+=entry.originalSize
+      if(++count>350||total>300e6||entry.originalSize>150e6)throw Error('These files are too large. Open one song or use a desktop preview.')
+      return true
+    }
+    // Keep Song.sibproj, its plan and its Audio folder together even when
+    // Files supplies more than one ZIP with identical internal filenames.
+    const prefix=archives.length>1?(index+1)+' · '+zip.name+'/':''
+    function add(path,parts){
+      const name=path.split(/[\\/]/).at(-1),type=types[name.toLowerCase().split('.').at(-1)]||''
+      items.push(Object.assign(new File(parts,name,{type}),{archiveIndex:index,projectPath:prefix+path.replace(/^\.[\\/]/,'')}))
+    }
+    const directory=await zipDirectory(zip)
+    if(directory){
+      // Check every selected entry before reading a track. As in fflate,
+      // the last entry for an identical path supplies the file's contents.
+      const selected=new Map()
+      for(const entry of directory.entries)if(filter(entry))selected.set(entry.name,entry)
+      for(const [path,entry] of selected)add(path,await zipParts(zip,entry,directory.start))
+    }else{
+      const result=fflate.unzipSync(new Uint8Array(await zip.arrayBuffer()),{filter})
+      for(const [path,bytes] of Object.entries(result))add(path,[bytes])
+    }
+  }
+  return items
 }
 export function resolveMedia(files,name,folder='') {
-  const path=normalize(name)
-  const exact=files.filter(f=>normalize(f.projectPath||f.name)===normalize(folder)+path)
-  if(exact.length===1)return exact[0]
-  const matches=files.filter(f=>basename(f.name)===basename(path))
+  if(!name)return null
+  const path=normalize(name),dir=normalize(folder)
+  const exact=files.filter(f=>normalize(f.projectPath||f.name)===dir+path)
+  if(exact.length)return exact.length===1?exact[0]:null
+  // iOS Files picks have no directory information. A ZIP does, so don't borrow
+  // another project's print or recording just because its filename matches.
+  const matches=files.filter(f=>basename(f.name)===basename(path)&&
+    (!f.projectPath||projectDir(f)===dir||projectDir(f)===dir+'audio/'))
   return matches.length===1?matches[0]:null
 }
 export const projectDir=file=>normalize(file.projectPath||'').replace(/[^/]*$/,'')
 export function sources(p){
-  const solo=p.tracks.some(t=>t.solo)
-  return p.tracks.filter(t=>solo?t.solo:!t.mute).flatMap(t=>t.clips.filter(c=>!c.muted&&c.length>0).map(c=>({t,c})))
+  const mix=p.tracks.filter(t=>t.kind!=='reference'),solo=mix.some(t=>t.solo)
+  return mix.filter(t=>solo?t.solo:!t.mute).flatMap(t=>t.clips.filter(c=>!c.muted&&c.length>0).map(c=>({t,c})))
+}
+// Splitting or trimming a clip can retain just a slice of the desktop fade.
+// Round timeline positions, including the original fade boundaries, so
+// adjacent slices stay on the same curve when downsampled to the phone.
+function fade(c,scale,out){
+  const edge=out?c.start+c.length:c.start,sign=out?-1:1
+  const length=(out?c.fade_out:c.fade_in)||0
+  const visible=Math.max(0,Math.min(c.length,length))
+  const curve=out?c.fade_out_curve:c.fade_in_curve
+  const valid=Array.isArray(curve)&&curve.length===2&&curve.every(Number.isSafeInteger)
+    &&curve[0]>=0&&length>0&&length<curve[1]&&length===Math.min(c.length,curve[1]-curve[0])
+  const [offset,full]=valid?curve:[0,visible]
+  const pos=n=>sign*Math.round((edge+sign*n)*scale)
+  const origin=pos(-offset)
+  return {length:pos(visible)-pos(0),offset:pos(0)-origin,span:Math.max(1,pos(full-offset)-origin-1)}
+}
+// Match desktop dsp.apply_fade("log"). Both fades apply where they overlap.
+function weight(clip,frame){
+  const a=frame-clip.start,b=clip.end-1-frame
+  const x=a<clip.fi.length?(clip.fi.offset+a)/clip.fi.span:1
+  const y=b<clip.fo.length?(clip.fo.offset+b)/clip.fo.span:1
+  return Math.sqrt(x*y)
 }
 export async function preview(p,files,folder,progress){
   const sr=Number(p.sr), events=sources(p)
@@ -135,6 +250,16 @@ export async function preview(p,files,folder,progress){
   if(!Number.isSafeInteger(len)||len<1||len>rate*600||events.length>5000||sr<4000||sr>384000)throw Error('Use a printed desktop preview for a large session.')
   const left=new Float32Array(len),right=new Float32Array(len)
   const decode=decoder(2,rate)
+  const tracks=new Map()
+  for(const event of events){
+    const {c,t}=event
+    if(!tracks.has(t))tracks.set(t,[])
+    const track=tracks.get(t)
+    // Round boundaries together so that adjacent clips share a frame boundary.
+    const start=Math.round(c.start*scale),end=Math.round((c.start+c.length)*scale)
+    Object.assign(event,{start,end,fi:fade(c,scale,false),fo:fade(c,scale,true),layer:track.length})
+    track.push(event)
+  }
   const ids=[...new Set(events.map(x=>x.c.file_id))]
   for(const [idx,id] of ids.entries()){
     progress('Opening audio '+(idx+1)+' of '+ids.length,idx/ids.length)
@@ -142,17 +267,31 @@ export async function preview(p,files,folder,progress){
     if(!file||file.size>150e6)throw Error('Add the matching project audio or a smaller desktop preview.')
     const data=await decode(file)
     const a=data.getChannelData(0), b=data.getChannelData(data.numberOfChannels>1?1:0)
-    for(const {c,t} of events.filter(row=>row.c.file_id===id)){
-      const start=Math.round(c.start*scale),offset=Math.round((c.src_in||0)*scale)
-      const n=Math.min(len-start,Math.round(c.length*scale),a.length-offset)
-      if(start<0||offset<0||n<=0)continue
+    for(const event of events.filter(row=>row.c.file_id===id)){
+      const {c,t,start,end,layer}=event
+      // Both halves of a split share the source's timeline origin.
+      const offset=start-Math.round((c.start-(c.src_in||0))*scale)
+      const n=Math.min(len-start,end-start,a.length-offset)
+      if(offset<0||n<=0)continue
+      // Later takes cover earlier takes on the same track, even across files.
+      // Apply the remaining weight here to keep just one decoded file in memory.
+      const above=tracks.get(t).slice(layer+1).filter(v=>v.start<end&&v.end>start)
+      if(above.some(v=>v.start+v.fi.length<=start&&v.end-v.fo.length>=end))continue
+      above.sort((a,b)=>a.start-b.start)
       const angle=(1+Math.max(-1,Math.min(1,t.pan||0)))*Math.PI/4
       const gain=db(t.volume_db)*db(c.gain_db)*db(p.master_volume_db)*Math.SQRT2
       const l=gain*Math.cos(angle),r=gain*Math.sin(angle)
-      const fi=c.fade_in*scale,fo=c.fade_out*scale, curve=(t.automation||[]).slice().sort((a,b)=>a[0]-b[0])
-      let node=0
-      for(let i=0;i<n;i++){
-        let x=Math.min(1,fi>0?i/fi:1,fo>0?(n-1-i)/fo:1)
+      const curve=(t.automation||[]).slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1])
+      let node=0,first=0
+      for(let i=Math.max(0,-start);i<n;i++){
+        const frame=start+i
+        let x=event.fi.length||event.fo.length?weight(event,frame):1
+        while(first<above.length&&above[first].end<=frame)first++
+        for(let j=first;j<above.length&&above[j].start<=frame;j++){
+          if(frame<above[j].end)x*=1-weight(above[j],frame)
+          if(!x)break
+        }
+        if(!x)continue
         if(curve.length){
           const t=(start+i)/scale
           while(node+1<curve.length&&curve[node+1][0]<=t)node++

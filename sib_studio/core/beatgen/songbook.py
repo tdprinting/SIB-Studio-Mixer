@@ -1,7 +1,9 @@
 """Historical scores played by SIB's band, with no recordings or web requests."""
 from __future__ import annotations
 
-from . import classical_book, old_songbook, theory, phrases
+import random
+
+from . import classical_book, ensemble, old_songbook, theory, phrases
 
 
 def _prelude():
@@ -21,16 +23,25 @@ def _prelude():
 
 THEMES = {s["id"]: s for s in (*classical_book.THEMES, _prelude(), *old_songbook.THEMES)}
 MODES = {"replay": "Play the theme", "flip": "Chop & flip"}
-# Three playable leads per source. The generator can rank timbre and
-# accompaniment while keeping the selected notes and key across takes.
+# Keep quick broken chords clear, leave room for a bowed country melody
+# and use a short, articulate player for the blues pickups.
 _PLAYERS = {
-    "elise": ("melodic_trap", "c5grand", "felt", "grand"),
-    "nachtmusik": ("trap", "pizz", "c5grand", "grand"),
-    "mountain_king": ("drill", "felt", "pizz", "c5grand"),
-    "bach_prelude": ("melodic_trap", "grand", "stage73", "felt"),
-    "entertainer": ("boombap", "c5grand", "wurli", "grand"),
-    "hard_times": ("country", "grand", "nylon", "c5grand"),
-    "memphis_blues": ("boombap", "wurli", "c5grand", "pianet"),
+    "elise": ("melodic_trap", "c5grand", "harp", "vibes", "felt"),
+    "nachtmusik": ("trap", "strings", "c5grand", "vibes", "pizz"),
+    "mountain_king": ("drill", "pizz", "marimba", "c5grand", "felt"),
+    "bach_prelude": ("melodic_trap", "harp", "nylon", "c5grand"),
+    "entertainer": ("boombap", "c5grand", "vibes", "grand", "marimba"),
+    "hard_times": ("country", "solo", "grand", "mando", "nylon"),
+    "memphis_blues": ("boombap", "jazzgtr", "wurli", "trumpet"),
+}
+# Conservative registers for the recorded players. At the top of its
+# sample map the pizzicato turns a high run into a series of clicks.
+# Keep these in the score writer so a phone needs no samples to choose.
+_REGISTER = {
+    "pizz": (43, 81), "harp": (38, 83), "nylon": (40, 83), "solo": (55, 83),
+    "strings": (55, 86), "c5grand": (30, 99), "wurli": (33, 92),
+    "vibes": (53, 88), "marimba": (41, 89), "grand": (36, 88), "felt": (36, 88),
+    "mando": (55, 88), "trumpet": (58, 81), "jazzgtr": (42, 84),
 }
 
 
@@ -68,14 +79,31 @@ def credit(plan):
             'Arranged from historical sheet music and performed with SIB instruments.')
 
 
-def defaults(source, mode, seed, parsed, sounds, recorded):
+def defaults(source, mode, seed, parsed, sounds, recorded, *, root, scale, style):
     if mode not in MODES:
         raise ValueError("Choose Play the theme or Chop & flip.")
-    style, *options = _PLAYERS[source["id"]]
+    default_style, *options = _PLAYERS[source["id"]]
     if (not recorded or (sounds or {}).get("melody") or parsed["roles"] or parsed.get("players")
             or parsed.get("excluded_sounds") or parsed.get("excluded_players")):
-        return style, sounds
-    return style, dict(sounds or {}, melody="live:"+options[seed % len(options)])
+        return default_style, sounds
+    pitches = [m for _, _, m, _ in _transpose(source, root, scale)]
+    lo, hi = min(pitches), max(pitches)
+    usable = [name for name in options if _REGISTER[name][0] <= lo and hi <= _REGISTER[name][1]]
+    pinned = [(sounds or {}).get(part) for part in ("chords", "counter")]
+    choices = [name for name in usable if not any(
+        other and ensemble.same_family("live:"+name, other) for other in pinned)] or usable
+    # A repeated entry is a preference. Let a replay favor the original
+    # idiom, and give short or ringing alternatives more chances in a flip.
+    if (style or default_style) == "country":
+        favor = ("solo", "mando", "nylon")
+    elif mode == "flip":
+        favor = ("pizz", "harp", "vibes", "nylon", "jazzgtr", "trumpet")
+    else:
+        favor = (options[0],)
+    pool = choices + [name for name in choices if name in favor]
+    # Independent from the drum, chop and arrangement random streams.
+    lead = random.Random(seed ^ 0x50B0).choice(pool)
+    return default_style, dict(sounds or {}, melody="live:"+lead)
 
 
 # A chop is a cut in the score, never a recording or a free-running loop.
@@ -103,13 +131,13 @@ def _cut(row, index, salt):
     return notes or row
 
 
-def write(plan, source, mode):
-    shift = (plan["root"]-source["key"]+5) % 12-5
+def _transpose(source, root, scale):
+    shift = (root-source["key"]+5) % 12-5
     # A key change preserves every interval. When the artist explicitly
     # changes mode too, carry diatonic notes to the same scale degrees.
     # Keep chromatic approach tones one semitone from their destinations.
     before = theory.SCALES[source_scale(source)]
-    after = theory.SCALES[plan["scale"]]
+    after = theory.SCALES[scale]
     def modal_pitch(index, pitch):
         note = pitch+shift
         if before == after:
@@ -123,10 +151,15 @@ def write(plan, source, mode):
             if abs(pitch-lead) == 1 and target in before:
                 return note + after[before.index(target)] - target
         return note
+    for index,(t, duration, pitch, velocity) in enumerate(source["notes"]):
+        yield t, duration, modal_pitch(index, pitch), velocity
+
+
+def write(plan, source, mode):
     count = len(source["degrees"])
     rows = [[] for _ in range(count)]
-    for index,(t, duration, pitch, velocity) in enumerate(source["notes"]):
-        rows[int(t//16)].append((t % 16, duration, modal_pitch(index, pitch), velocity))
+    for t, duration, pitch, velocity in _transpose(source, plan["root"], plan["scale"]):
+        rows[int(t//16)].append((t % 16, duration, pitch, velocity))
     notes = []
     for i in range(plan["loop_bars"]):
         row = rows[i % count]

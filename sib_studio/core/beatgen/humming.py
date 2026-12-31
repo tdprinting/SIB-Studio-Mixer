@@ -7,6 +7,8 @@ import numpy as np
 from scipy import fft, signal
 from scipy.ndimage import median_filter
 
+from .sketching import mono_input
+
 
 _RATE = 12000
 _HOP = 120                         # 10 ms between readings
@@ -115,7 +117,7 @@ def detect(audio, sr) -> list[tuple[float, float, int, int]]:
     seconds = len(data) / sr
     x = np.nan_to_num(data.astype(np.float32), copy=False, posinf=0., neginf=0.)
     if x.ndim == 2:
-        x = x.mean(axis=1)
+        x = mono_input(x)
     x -= x.mean()
     if np.max(np.abs(x)) < 1e-5:
         return []

@@ -176,6 +176,12 @@ def signature(p, *, played=None):
         if country.enabled(p) and songcraft.supported(p):
             kicks = rhythm.opening_kicks(p)
     feel = (p.get("rap") or {}).get("flow")
+    # A counter change alone can hide the very same band in the legacy
+    # colors list. Keep the audible lead, accompaniment and kit separate.
+    # Do not store a desktop plug-in path, clip or reference in this field.
+    players = {k: sid for k in ("melody", "chords", "drums")
+               if k not in omitted and (sid := p["sounds"].get(k, "")).startswith(("live:", "kit:", "synth:"))
+               and sid != "kit:ref" and (not comparison or any(t < 64 for t, *_ in played[k]))}
     return dict(onsets=[t for t,m in phrase], contour=[m-phrase[0][1] for t,m in phrase],
                 **({"flow": feel} if feel else {}),
                 **({"backing": True} if backing else {}),
@@ -183,6 +189,7 @@ def signature(p, *, played=None):
                 comp=None if "chords" in omitted else p["chord_rhythm"],
                 voicing=[] if "chords" in omitted else list(p.get("chord_qualities") or ()),
                 kick=kicks,
+                players=players,
                 colors=[p["sounds"][k] for k in ("melody","chords","counter") if k not in omitted],
                 form=design.get("structure",design.get("form")), intro=design.get("intro"),
                 effect=(p.get("effect") or {}).get("mode"))

@@ -1,5 +1,5 @@
 // Compare live Pyodide generation and MIDI/PCM with the same checkout on Windows.
-// node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ [--webkit] [--all]
+// node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ [--webkit] [--all | --ranked]
 const {chromium,webkit}=require('playwright-core')
 const {spawn}=require('node:child_process')
 const {createInterface}=require('node:readline')
@@ -29,12 +29,12 @@ const wk=process.argv.includes('--webkit')
   page.on('pageerror',e=>errors.push(e.message))
   await page.goto(url,{timeout:120000})
   await page.locator('#generate:enabled').waitFor({timeout:120000})
-  const catalog=await page.evaluate(async()=>{
+  const catalog=await page.evaluate(async timeout=>{
    const c=await (await fetch('catalog.json')).json()
    const w=new Worker('worker.js')
    window.workerRequest=data=>new Promise((resolve,reject)=>{
     let step=data.action
-    const t=setTimeout(()=>reject(Error('Worker timed out during '+step)),300000)
+    const t=setTimeout(()=>reject(Error('Worker timed out during '+step)),timeout)
     w.onerror=e=>{clearTimeout(t);reject(Error(e.message))}
     w.onmessage=({data})=>{
      if(data.message)step=data.message
@@ -46,8 +46,8 @@ const wk=process.argv.includes('--webkit')
     w.postMessage(data)
    })
    return c
-  })
-  const chosen=process.argv.includes('--all')?catalog.presets:catalog.presets.slice(-5)
+  },Number(process.env.SIB_BROWSER_TIMEOUT)||300000)
+  const chosen=process.argv.includes('--all')?catalog.presets:catalog.presets.slice(-8)
   const cases=chosen.map((row,i)=>{
    const spec={...catalog.defaults,...row}
    const options={idea:row.idea,seed:3200+i,beat_vocals:false,environment:'off',palette:'session',
@@ -76,12 +76,33 @@ const wk=process.argv.includes('--webkit')
    cases.push([full_song?'Instrumental return after a desktop vocal':'Backing for a desktop vocal',
     {vocal_fixture:true,full_song,score}])
   }
-  for(const [name,options] of cases){
-   const data=await page.evaluate(async options=>{
+  if(process.argv.includes('--ranked'))cases.length=0
+  if(process.argv.includes('--ranked')||process.argv.includes('--all')){
+   for(const [label,part,options] of [
+    ['Strings','Hook',{style:'trap',idea:'dark strings and low piano chords. Cross stick kit',seed:61375,bpm:138,root:5,sounds:{melody:'live:strings'}}],
+    ['Drill','Verse',{style:'drill',idea:'UK drill with sliding 808s and icy piano',seed:8392,bpm:142,root:6}],
+    ['Guitar','Hook',{style:'country',idea:'fingerpicked country ballad with fiddle and brush room drums',seed:73019,bpm:87,root:4}],
+    ['Slow verse','Verse',{style:'boombap',idea:'Reflective boom bap beat. Dusty upright piano and double bass, with a little guitar answering the hook.',mood:'emotional',seed:75393,bpm:87,root:0}],
+    ['Singer','Hook',{style:'melodic_trap',idea:'female vocals, strings and soft keys',seed:73192,bpm:148,root:0,beat_vocals:true}]
+   ])cases.push(['Auto Producer '+label,{scale:'minor',length:'auto_song',flow:'auto',environment:'off',beat_vocals:false,...options},part])
+  }
+  for(const [name,options,rankedPart] of cases){
+   const data=await page.evaluate(async ({options,rankedPart})=>{
     const b64=bytes=>{
      let s=''
      for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384))
      return btoa(s)
+    }
+    if(rankedPart){
+     const first=await workerRequest({action:'compose',options,takes:true,part:rankedPart})
+     if(first.part!==rankedPart||first.takes.length!==3||!first.clips?.stereo)throw Error('No matched '+rankedPart)
+     const ranked=[]
+     for(const [i,{plan,substitutions}] of first.takes.entries()){
+      if(Object.keys(substitutions).length)throw Error(JSON.stringify(substitutions))
+      const midi=await workerRequest({action:'midi',plan})
+      ranked.push({plan,midi:b64(midi.bytes),wav:b64(first.clips.stereo[i])})
+     }
+     return {options,part:rankedPart,ranked}
     }
     const first=await workerRequest(options.vocal_fixture?
      {action:'render',plan:options.score,part:options.full_song?'Final hook':'full'}:
@@ -90,7 +111,7 @@ const wk=process.argv.includes('--webkit')
     if(Object.keys(substitutions).length)throw Error(JSON.stringify(substitutions))
     const midi=await workerRequest({action:'midi',plan})
     return {options,plan,part:first.part,midi:b64(midi.bytes),wav:b64(first.bytes)}
-   },options)
+   },{options,rankedPart})
    console.log(wk?'WebKit':'Chrome',name,await check(data))
   }
   assert.deepEqual(errors,[])

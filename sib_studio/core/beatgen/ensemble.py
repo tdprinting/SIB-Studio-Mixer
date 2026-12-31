@@ -43,6 +43,11 @@ def _family(sid):
     return next((i for i, group in enumerate(_FAMILIES) if name in group), name)
 
 
+def same_family(a, b):
+    """Would these players have much the same attack and tone?"""
+    return _family(a) == _family(b)
+
+
 def kit_request(text):
     if not prompt.KIT_REQUEST.search(text or ""):
         return None
@@ -75,16 +80,28 @@ def backing_players(style, feel, seed):
 
 
 def repetition(sounds, recent):
-    """A soft cost for recalling the previous lead and accompaniment."""
-    score = 0.
+    """A small tie-breaker for recent bands, newest first. Silence never matches."""
+    voices = kit = 0.
+    repeated_kit = 0
     for age, old in enumerate(recent[:4]):
-        lead = sounds["melody"] == old["melody"]
-        bed = sounds["chords"] == old["chords"]
-        band = sum(_family(sounds[p]) == _family(old[p]) for p in ("melody", "chords"))
-        kit = sounds["drums"] == old["drums"]
-        score = max(score, (.075*lead + .055*bed + .062*(lead and bed)
-                            + .019*band + .023*kit) * .68**age)
-    return score
+        if not isinstance(old, dict):
+            continue
+        shared = {k for k in ("melody", "chords", "drums")
+                  if isinstance(sounds.get(k), str) and sounds[k] and isinstance(old.get(k), str)}
+        exact = {k for k in shared if sounds[k] == old[k]}
+        families = sum(same_family(sounds[k], old[k]) for k in shared if k != "drums")
+        # Match the front line and drums independently. A familiar lead
+        # two songs ago mustn't hide the sound of yesterday's snare.
+        voices = max(voices, (.17*("melody" in exact) + .11*("chords" in exact)
+                              + .13*({"melody", "chords"} <= exact)
+                              + .06*families) * .68**age)
+        if "drums" in exact:
+            kit = max(kit, .35 * .55**age)
+            if age < 2:
+                repeated_kit += 1
+    # Always less than the cost of repeating an opening progression. No
+    # forced substitutions when the familiar take has the strongest hook.
+    return min(.74, 1.3*voices + kit + .12*(repeated_kit == 2))
 
 
 def cast(sounds, style, feel, seed, pinned, roles, blocked, *, color=False):

@@ -80,6 +80,45 @@ _PREFIX = re.compile(r"\b(?:(?P<counter>counter[ -]?melody|answering|responding)
                      r"(?P<melody>lead|(?:main |lead )?melody)|(?P<chords>rhythm|comping))\s+$", re.I)
 
 
+_PIANO = (r"(?:(?:soft felt|felt|upright|grand|electric|tape|fm|rhodes|c5|suitcase|tine) )?piano|"
+          r"(?:electric |felt |fm )?keys|stage ?73|rhodes|felt grand|muted grand")
+_RANGE = re.compile(
+    rf"\b(?:(?P<low>(?:deep )?(?:low(?:er)?(?:[ -](?:register|octave|pitched))?|down[ -]?tuned)|deep)"
+    rf"|(?P<high>high(?:er)?(?:[ -](?:register|octave|pitched))?))[ -]+(?P<name>{_PIANO})\b"
+    rf"|\b(?P<player>{_PIANO}) (?:an? |one )?octave (?P<where>down|up|higher|lower)\b", re.I)
+
+
+def keyboard_text(text):
+    """Keep 'lead on low piano' and 'without low piano' in the player grammar.
+
+    Index each register cue by its position in the cleaned prompt.
+    The omissions pass blanks excluded players without changing those offsets.
+    """
+    cues, result, last, removed = {}, [], 0, 0
+    for match in _RANGE.finditer(text):
+        name = match["name"] or match["player"]
+        low = match["low"] or (match["where"] or "").lower() in ("down", "lower")
+        cues[match.start()-removed] = name, -1 if low else 1
+        result.extend((text[last:match.start()], name))
+        last = match.end()
+        removed += len(match[0])-len(name)
+    return "".join(result) + text[last:], cues
+
+
+def keyboard_parts(requests, sounds):
+    """Address only the requested keyboard, even if a second one is playing."""
+    parts = {}
+    keys = player_sounds("piano")
+    for name, job, direction in requests:
+        specific = player_sounds(name)
+        order = (job,) if job else ("melody", "chords", "counter")
+        candidates = [k for k in order if sounds.get(k) in keys and k not in parts]
+        if candidates:
+            part = next((k for k in candidates if sounds[k] in specific), candidates[0])
+            parts[part] = direction
+    return parts
+
+
 def named_players(text, hits):
     """Read the job next to an instrument, separately from the order players are named."""
     jobs = {}
@@ -105,7 +144,7 @@ def named_players(text, hits):
 
 _FELT = r"(?:(?:soft )?felt (?:piano|grand|keys)|muted grand)"
 _CHORD_PLAYER = (rf"(?:{_PATCH}|{_FELT}|(?:electric |acoustic |nylon |steel[ -]string |jazz |clean )?guitar|"
-                 r"(?:upright |grand |electric |tape |fm )?piano|stage ?73|rhodes|strings?|keys|organ|harp|pad)")
+                 r"(?:upright |grand |electric |tape |fm )?piano|stage ?73|rhodes|strings?|(?:electric )?keys|organ|harp|pad)")
 _PART = (r"(?:(?:a|an|the) )?(?:drums?(?: kit)?|(?:(?:electric|upright|sub) )?bass(?: guitar)?|"
          r"(?:(?:deep|sliding|round|punchy|driven|melodic|moving) ){0,4}808s?(?: bass)?|"
          rf"chords? (?:played )?(?:on|with|by|from) (?:an? |the )?{_CHORD_PLAYER}|"
@@ -245,11 +284,16 @@ _MORE_SECTIONS = re.compile(
     r"(?! (?:melody|lead|guitar|vocals?|singer|bass|drums?|chords?|solo)\b)", re.I)
 _HATS = r"(?:hi(?:gh)?[ -]?)?hats?"
 PICKED_BASS = re.compile(r"\b(?:pick|picked|plectrum)[ -](?:electric )?bass\b", re.I)
-DRUM_KITS = {"flash pop": "flashpop", "flash": "flashpop", "dust cut": "dustcut", "night wire": "nightwire"}
-_KIT_NAME = "|".join(DRUM_KITS)
+DRUM_KITS = {"flash pop": "flashpop", "flash": "flashpop", "dust cut": "dustcut", "night wire": "nightwire",
+             "brush room": "brushroom", "cross stick": "crossstick", "cross-stick": "crossstick",
+             "wide clap": "wideclap", "wide-clap": "wideclap", "dry room": "dryroom",
+             "soft room": "softroom", "roadhouse": "roadhouse"}
 _KIT_SUFFIX = r"(?:drum kits?|kits?|drums?)"
+_KIT_NAME = "|".join(DRUM_KITS)
+# A direction like "no wide clap" describes a hand, not a whole kit.
+_OMIT_KIT = "|".join(name+(rf"(?= {_KIT_SUFFIX}\b)" if name.startswith("wide") else "") for name in DRUM_KITS)
 KIT_REQUEST = re.compile(rf"\b({_KIT_NAME}) {_KIT_SUFFIX}\b", re.I)
-_KIT = (r"kicks?(?: drums?)?|bass drums?|snares?(?: drums?)?|(?:hand[ -]?)?claps?|"
+_KIT = (r"kicks?(?: drums?)?|bass drums?|snares?(?: drums?)?|(?:wide[ -])?(?:hand[ -]?)?claps?|"
         r"rim(?:[ -]?(?:shot|click))?s?|side[ -]?sticks?|snaps?|shakers?|"
         rf"(?:closed|open) {_HATS}")
 _SOLO_PART = (rf"(?:(?:a|an|the) )?(?:{_CHORD_PLAYER}|fiddle|banjo|harmonica|pedal[ -]steel(?: guitar)?|"
@@ -277,7 +321,7 @@ _NO_VERSE = re.compile(
     r"(?:verse (?:melod(?:y|ies)|tune|lead(?: melody| line)?)|melodic verses?)\b"
     r"(?! (?:synth|guitar|vocal|singer)s?\b)", re.I)
 PLAYER = (rf"(?:{_PATCH}|{_FELT}|{PICKED_BASS.pattern}|(?:electric |acoustic |clean |nylon |jazz |steel[ -]string )?guitars?|"
-          r"(?:pedal|lap)[ -]steel(?: guitar)?|steel guitar|grand piano|electric piano|pianos?|"
+          r"(?:pedal|lap)[ -]steel(?: guitar)?|steel guitar|grand piano|electric (?:piano|keys)|pianos?|"
           r"keys|rhodes|stage ?73|fiddles?|banjos?|harmonicas?|strings|flutes?|pads?|organs?|"
           r"harps?|cellos?|sax(?:ophones?)?|brass|trumpets?|bells?|chimes?|hand ?pans?)")
 LEAD_PLAYER = re.compile(rf"\blead (?={PLAYER}\b|synths?\b)", re.I)
@@ -292,7 +336,7 @@ _OMIT_ITEM = re.compile(
     r"(?P<cuts>(?:vocal )?(?:chops?|chopping|stutters?|chopped vocals?))|"
     r"(?P<voice>(?:lead |female |male |wordless )*(?:vocals?|voices?|singers?|singing|duet))|"
     rf"(?P<hats>{_HATS})|(?P<backbeat>back[ -]?beat)|"
-    rf"(?P<named_kit>{_KIT_NAME})(?: {_KIT_SUFFIX})?|"
+    rf"(?P<named_kit>{_OMIT_KIT})(?: {_KIT_SUFFIX})?|"
     rf"(?P<kit>{_KIT}|crash(?:es| cymbals?)?|ride(?:s| cymbals?)?|cymbals?|toms?|percussion)|"
     r"(?P<synth>synth[ -]leads?|lead synths?|synth bass)|"
     r"(?P<low>808s?(?: bass)?|sub[ -]?bass)|"
@@ -335,7 +379,8 @@ def player_sounds(item):
         return {"live:grand", "live:c5grand", "live:felt", "synth:piano", "sf:0:0"}
     if item.startswith(("pedal", "lap", "steel guitar")):
         return {"live:pedalsteel"}
-    name = {"keys": "piano", "rhodes": "electric piano", "strings": "strings", "brass": "brass",
+    name = {"keys": "piano", "rhodes": "electric piano", "electric keys": "electric piano",
+            "strings": "strings", "brass": "brass",
             "saxophone": "sax", "saxophones": "sax"}.get(item, item.removesuffix("s"))
     blocked = {"live:"+x for x in _EXCLUDE.get(name, ())}
     if name in ("guitar", "acoustic guitar", "nylon guitar"):
@@ -637,16 +682,23 @@ def recast(sounds, blocked, pinned, *, recorded, by_part=None):
         if recorded:
             options = ("grand", "stage73", "strings", "organ", "harp", "clavi") if part == "chords" else (
                 "solo", "grand", "harmonica", "vibes", "harp", "glass", "marimba")
-            choices = ["live:"+name for name in options]
+            # Long exclusion lists can exhaust the whole first group.
+            # Only draw on another family if none of that group can play.
+            choices = ["live:"+name for name in options if "live:"+name not in avoid]
+            if not choices:
+                choices = ["live:"+name for name in ("nylon", "cello", "flute", "clean", "banjo")
+                           if "live:"+name not in avoid]
+            if not choices:
+                raise ValueError("Leave an instrument available for the "+part+" part.")
         else:
-            choices = ["synth:"+name for name in ("epiano", "pad", "pluck", "bell", "arp")]
-            if all(sid in avoid for sid in choices):
-                # The portable fallback still needs a playable voice when
-                # neither the recorded bank nor an external plugin is present.
-                choices = ["synth:nylon", "synth:piano", "synth:bell"]
-                if all(sid in avoid for sid in choices):
+            choices = ["synth:"+name for name in ("epiano", "pad", "pluck", "bell", "arp")
+                       if "synth:"+name not in avoid]
+            if not choices:
+                # A portable fallback still needs a voice when the recorded
+                # bank and external instruments are unavailable.
+                choices = [sid for sid in ("synth:nylon", "synth:piano") if sid not in avoid]
+                if not choices:
                     continue
-        choices = [sid for sid in choices if sid not in avoid]
         sounds[part] = next((sid for sid in choices if sid not in sounds.values()), choices[0])
 
 

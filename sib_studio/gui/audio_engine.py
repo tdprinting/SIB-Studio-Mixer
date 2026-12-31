@@ -244,10 +244,16 @@ class _RenderQueue:
         self.loop = loop
         self.source_revision = source_revision
         self.fifo = deque()
+        # Keep references to recently consumed blocks for the UI's 2048-frame
+        # channel meters. The device callback never scans their samples.
+        self.heard = deque(maxlen=5)
+        self.heard_start = 0
         self.produced = 0
         self.consumed = 0
         self.inputs = {}  # producer-owned cursors and latency alignment for each rack
         self.recovering = False
+        self.resume_at = 0  # first frame expected from the producer after a recovery gap
+        self.missed_deadline = False
 
 
 class TrackRunner:
@@ -296,6 +302,25 @@ class TrackRunner:
         meter = piece.meter
         if meter is not None and meter[0] == self.meter_target:
             self._meter_values.append(meter)
+
+    def meter_blocks(self, position, window):
+        """Only expose wet samples the output has consumed, split at loop boundaries."""
+        q = self._queue
+        end = q.consumed
+        if not self.running or not q.heard or transport.advance(q.position, end, q.loop) != position:
+            return []
+        blocks = []
+        for piece in q.heard.copy():
+            first = max(piece.start, end - window, q.heard_start)
+            count = min(piece.start + self.block, end) - first
+            if count <= 0:
+                continue
+            offset = first - piece.start
+            start = transport.advance(q.position, first, q.loop)
+            for pos, n, _ in transport.block(start, count, q.loop).spans:
+                blocks.append((piece.wet, slice(offset, offset + n), pos))
+                offset += n
+        return blocks
 
     @property
     def lead(self):
@@ -408,6 +433,10 @@ class TrackRunner:
         for index, t in enumerate(routes):
             rack, data, off = t["rack"], t["data"], t["off"]
             if not rack:
+                # The rack object survives bypass. Its input cursor does not
+                # advance while dry, so re-prime it at the current song time.
+                if rack is not None:
+                    q.inputs.pop(t["id"], None)
                 continue
             tid = t["id"]
             try:
@@ -470,7 +499,6 @@ class TrackRunner:
         q.recovering = False
 
     def _run(self, stop):
-        seen_misses = self.misses
         next_grow = time.monotonic()
         next_reduction = next_grow + 12.0
         while not stop.is_set():
@@ -480,8 +508,8 @@ class TrackRunner:
             # A slow burst of inserts can consume most of the headroom
             # without underrunning yet. Give it room before the next burst.
             low = q.consumed > 0 and -lag <= self.lead // 3
-            if self.misses != seen_misses or (low and now >= next_grow):
-                seen_misses = self.misses
+            if q.missed_deadline or (low and now >= next_grow):
+                q.missed_deadline = False
                 self.lead_s = min(self.MAX_LEAD_S, self.lead_s * 1.4)
                 next_reduction = now + 12.0
                 next_grow = now + 1.0
@@ -495,7 +523,8 @@ class TrackRunner:
                 guard = max(3 * self.block, int(0.06 * self.e.sr))
                 device_block = self.e.blocksize
                 guard = ((guard + device_block - 1) // device_block) * device_block
-                q.produced = q.consumed + guard
+                q.resume_at = q.consumed + guard
+                q.produced = q.resume_at
                 q.inputs.clear()
                 q.recovering = True
             if q.produced - q.consumed < self.lead:
@@ -515,6 +544,12 @@ class TrackRunner:
         while f and f[0].start + self.block <= start:
             f.popleft()
         if q.produced < end or not f or f[0].start > start:
+            q.heard.clear()
+            q.heard_start = end
+            # Report every fallback. Only unexpected gaps should expand the
+            # reserve, even if recovery spans many small device callbacks.
+            if start >= q.resume_at or end > q.produced:
+                q.missed_deadline = True
             self.misses += 1
             self.fallback_frames += frames
             self._fallback_run += frames
@@ -525,6 +560,8 @@ class TrackRunner:
         first = f[0]
         offset = start - first.start
         if offset + frames <= self.block:
+            if not q.heard or q.heard[-1] is not first:
+                q.heard.append(first)
             self._consumed(q, end)
             if first.meter is not None:
                 self._publish_meter(first)
@@ -537,6 +574,8 @@ class TrackRunner:
         cursor = start
         while cursor < end:
             piece = f[0]
+            if not q.heard or q.heard[-1] is not piece:
+                q.heard.append(piece)
             if piece.meter is not None:
                 self._publish_meter(piece)
             count = min(end, piece.start + self.block) - cursor
@@ -546,18 +585,21 @@ class TrackRunner:
             if cursor == piece.start + self.block:
                 f.popleft()
         self._consumed(q, end)
-        if all(piece.routes is routes for piece, _, _ in parts):
-            for piece, dest, source in parts:
+        for piece, dest, source in parts:
+            if piece.routes is routes:
                 out[dest] = piece.mix[source]
-            return True, None
-        else:
-            live = {}
-            for piece, dest, source in parts:
-                for tid, data in piece.wet.items():
-                    if tid not in live:
-                        live[tid] = np.zeros((frames, 2), np.float32)
-                    live[tid][dest] = data[source]
-            return False, live
+                continue
+            # A bypass can leave one piece wet and the next dry. Remix each
+            # piece with its own wet tracks so missing entries read the source
+            # instead of inserting silence into a callback-sized wet buffer.
+            target = out[dest]
+            target.fill(0)
+            position = transport.advance(q.position, piece.start + source.start, q.loop)
+            offset = 0
+            for pos, n, _ in transport.block(position, len(target), q.loop).spans:
+                _mix_tracks(target[offset:offset + n], pos, routes, piece.wet, source.start + offset)
+                offset += n
+        return True, None
 
 
 # ----------------------------------------------------------------------------- the engine
@@ -805,11 +847,27 @@ class AudioEngine:
         p = int(self.pos if pos is None else pos)
         start = max(0, p - window)
         end = max(start + 1, p)
+        blocks = self.runner.meter_blocks(p, window)
         out = {}
         for t in tracks:
             if not t.get("on"):
                 out[t["id"]] = (0.0, 0.0)
                 continue
+            auto = t.get("auto")
+            if blocks and (t.get("rack") is not None or t.get("bus_rack") is not None):
+                peak = None
+                for wet, span, at in blocks:
+                    if t["id"] not in wet:
+                        continue
+                    audio = wet[t["id"]][span]
+                    if auto is not None:
+                        gain = dsp.db_to_lin(np.interp(np.arange(at, at + len(audio)), *auto))
+                        audio = audio * gain[:, None]
+                    values = np.max(np.abs(audio), axis=0)
+                    peak = values if peak is None else np.maximum(peak, values)
+                if peak is not None:
+                    out[t["id"]] = (float(peak[0]) * t["gl"], float(peak[1]) * t["gr"])
+                    continue
             cached = t.get("fallback")
             if cached is not None and t.get("rack") is not None and cached[0] is t["rack"].revision:
                 t_off, data = cached[1], cached[2]
@@ -821,7 +879,6 @@ class AudioEngine:
                 continue
             seg = data[a - t_off:b - t_off]
             gain = 1.0
-            auto = t.get("auto")
             if auto is not None:
                 gain = float(dsp.db_to_lin(float(np.interp((a + b) * 0.5, *auto))))
             pl = float(np.max(np.abs(seg[:, 0]))) * float(t["gl"]) * gain
@@ -880,6 +937,29 @@ class AudioEngine:
                 result.append((f"__send_{name}__", float(dsp.db_to_lin(db)), None))
         return tuple(result)
 
+    @staticmethod
+    def _replace_route(tracks, index, updated):
+        """Publish the change and drop only stale live bus fallback renders."""
+        original = tracks[index]
+        routes = tracks[:index] + (updated,) + tracks[index + 1:]
+        if not original["sends"] and not updated["sends"]:
+            return routes
+
+        # A cached return already contains its contributors after the fader
+        # and before pan. It can surface again on any later seek or underrun.
+        def feeds(track):
+            if not track["on"]:
+                return {}
+            return {bus: (id(track["data"]), track["off"], track["fader"], gain, curve)
+                    for bus, gain, curve in track["sends"]}
+
+        before, after = feeds(original), feeds(updated)
+        if before == after:
+            return routes
+        return tuple(dict(t, data=t["data"][:0])
+                     if t["bus_rack"] is not None and len(t["data"]) and before.get(t["id"]) != after.get(t["id"])
+                     else t for t in routes)
+
     def update_track_params(self, tid, volume_db, pan, audible, sends=None, send_automation=None):
         gl, gr = dsp.pan_gains(pan)
         g = float(dsp.db_to_lin(volume_db))
@@ -891,7 +971,7 @@ class AudioEngine:
                     send_gains = t["sends"] if sends is None else self._send_gains(sends, send_automation)
                     if mix != (t["gl"], t["gr"], t["on"]) or send_gains != t["sends"]:
                         updated = dict(t, gl=mix[0], gr=mix[1], on=mix[2], fader=g, sends=send_gains)
-                        self.tracks = tracks[:i] + (updated,) + tracks[i + 1:]
+                        self.tracks = self._replace_route(tracks, i, updated)
                     break
 
     def set_reference_monitor(self, source):
@@ -924,7 +1004,7 @@ class AudioEngine:
             for i, t in enumerate(tracks):
                 if t["id"] == tid:
                     updated = dict(t, off=int(off), data=data, fallback=None)
-                    self.tracks = tracks[:i] + (updated,) + tracks[i + 1:]
+                    self.tracks = self._replace_route(tracks, i, updated)
                     if t["rack"] is not None:
                         self._source_revision += 1
                     break

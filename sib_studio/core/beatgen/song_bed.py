@@ -1,0 +1,464 @@
+"""Write the chord player's part against the actual band, in sixteenths."""
+from __future__ import annotations
+
+from dataclasses import replace
+from functools import lru_cache
+from itertools import combinations
+
+from . import drums, fretboard, interplay, registers
+
+_BOWS = ("live:strings", "live:cello", "live:horn", "live:solo", "live:choir")
+_PADS = ("synth:pad", "synth:choir", "surge:pad", "live:organ", "live:drawbar",
+         "sf:0:48", "sf:0:49", "sf:0:50", "sf:0:52", "sf:0:89", "sf:0:91", "sf:0:94")
+_PIANO = ("live:grand", "live:felt", "live:piano", "live:fmkeys", "live:stage73",
+          "live:cp80", "live:pianet", "live:wurli", "live:c5grand", "synth:piano", "synth:epiano")
+
+
+def active(plan):
+    design = plan.get("design") or {}
+    return (design.get("song_pocket") == 1 and not design.get("manual_comp")
+            and "chords" not in plan.get("edited_parts", ()) and plan.get("density") != "original"
+            and not any(plan.get(k) for k in ("reference", "sketch", "instrument_clip", "vocal_fit", "songbook"))
+            and (plan.get("guitar") or {}).get("mode") != "written")
+
+
+def _parts(output, count, swing):
+    """Include notes held into the next bar, especially a singer or an edited bass."""
+    front, bottom = [[] for _ in range(count)], [[] for _ in range(count)]
+    for part in ("bass", "melody", "counter"):
+        lane = bottom if part == "bass" else front
+        for t, d, key, *_ in output.get(part, ()):
+            start = drums.apply_swing(t, swing)
+            end = start + d
+            i = max(0, int(start // 16))
+            while i < count and i*16 < end:
+                lane[i].append((max(0., start-i*16), min(16., end-i*16), key))
+                i += 1
+    return front, bottom
+
+
+@lru_cache(maxsize=128)
+def _grips(keys, voices):
+    """One pitch per chord member. Keep close seconds out of the left hand."""
+    shapes = []
+    for grip in combinations(keys, voices):
+        pcs = frozenset(m % 12 for m in grip)
+        if len(pcs) != voices:
+            continue
+        cost = 2*max(0, grip[-1]-grip[0]-15)
+        for low, high in zip(grip, grip[1:]):
+            gap = high-low
+            cost += 3*max(0, (6 if low < 50 else 4 if low < 55 else 3)-gap)
+            cost += 12*(gap == 1) + 10*(gap == 2 and low < 60) + max(0, gap-10)
+        cost += 10*(grip[-1]-grip[0] == 13)
+        shapes.append((grip, pcs, cost))
+    return shapes
+
+
+def _cost(key, front, bass, start, stop):
+    cost = 0.
+    for a, b, other in bass:
+        if a < stop and b > start:
+            # A bass octave or the top of a slide can be in the piano's register.
+            cost += 7*max(0, 6-(key-other)) + 7*(key-other == 13)
+    for a, b, other in front:
+        overlap = min(stop, b)-max(start, a)
+        if overlap > 0:
+            distance = abs(key-other)
+            if distance in (0, 1, 13):
+                cost += (9 if distance == 13 else 22) + min(5, overlap)
+            elif distance == 2:
+                cost += min(3, overlap)
+            if key > other:
+                cost += .42*min(4, overlap)
+    return cost
+
+
+def _voicing(keys, bar, previous, center, front, bass, start, stop, full):
+    """Move the hands, keeping thirds, suspensions and an explicitly requested color."""
+    root = bar.root_pc
+    classes = {m % 12 for m in keys}
+    guides = set(bar.guides) & classes
+    anchored = any(a < stop and b > start and m % 12 == root for a, b, m in bass)
+    if root in classes and not anchored:
+        guides.add(root)
+    # When the bass states the chord, the third and seventh can carry its
+    # character without a doubled octave or a four-note stab.
+    voices = min(len(classes), max(3 if full else 2, len(guides)))
+    shapes = _grips(keys, voices)
+    weight = {key: _cost(key, front, bass, start, stop) for key in keys}
+    if previous:
+        for key in keys:
+            distance = min(abs(key-p) for p in previous)
+            weight[key] += .6*distance - 1.6*(distance == 0)
+    third = {pc for pc in classes if (pc-root) % 12 in (3, 4)}
+    if not third:
+        third = {pc for pc in classes if (pc-root) % 12 in (2, 5)}
+    seventh = {pc for pc in classes if (pc-root) % 12 in (10, 11)}
+
+    def cost(shape):
+        grip, pcs, spacing = shape
+        score = spacing + sum(weight[k] for k in grip)
+        score += .68*abs(sum(grip)/len(grip)-center)
+        score += 7*len(third-pcs) + 5*len(seventh-pcs)
+        if not anchored:
+            score += 4*(grip[0] % 12 != root)
+        if previous:
+            step = abs(grip[-1]-previous[-1])
+            score += .75*step + 1.4*max(0, step-4)
+            # The inner voice can otherwise borrow the old top note as
+            # its nearest neighbour and leap a full octave under a held tune.
+            low_step = abs(grip[0]-previous[0])
+            score += min(12, .4*low_step + max(0, low_step-5))
+        return score
+
+    return min((row for row in shapes if guides <= row[1]), key=cost)[0]
+
+
+def _cell(plan, bar, exposed, strings):
+    """A two-bar figure. Keep its entrance and answer in place on every return."""
+    sound = plan["sounds"]["chords"]
+    style = plan["style"]
+    family = plan.get("chord_rhythm", "sustain")
+    odd = bar.i % 2
+    quiet = bar.role == "Verse" or plan.get("take") == "Space" or plan.get("density") == "open"
+    lean = plan["design"].get("lean") == 1
+    ring = 11.5 if exposed else 8.5 if quiet or lean else 10.5
+    late = bool(plan.get("arrangement_seed", plan.get("seed", 0)) % 2)
+    ending = bar.role == "Outro" and bar.last
+    if ending or sound in _BOWS or (sound in _PADS and family not in ("pulse", "stabs")):
+        return "hold", 0, 12 if ending else ring, None
+    # A genuine picked or swept part stays playable on its original strings.
+    if strings:
+        mode = (plan.get("guitar") or {}).get("mode")
+        if mode == "pick" or mode == "auto" and (bar.role in ("Intro", "Bridge") or
+                                                  family in ("broken", "arp") and style != "country"):
+            return "pick", 0, ring, (5 if quiet else 6) if odd else 4
+        family = "pulse"
+    if family in ("broken", "arp"):
+        if quiet and not exposed and odd:
+            return "hold", 0, ring, None
+        # Only one upper finger moves. No permanent low pedal under the 808.
+        if family == "broken":
+            return "roll", 0, ring, (6 if odd else 3) if late else (4 if odd else 6)
+        return "roll", 0, ring, 4 if odd else 2
+    if family in ("stabs", "syncopated", "pulse"):
+        answer = 8 if family == "pulse" and not strings else 6
+        if style in ("westcoast", "rnb", "lofi", "boombap"):
+            answer = 7 if late else 9
+        if exposed:
+            return "pulse", 0, ring, answer if not odd else None
+        if quiet or odd:
+            duration = (6 if odd else 7.5) - (1.5 if lean else 0)
+            return "pulse", 3 if odd and family != "pulse" else 0, duration, None
+        return "pulse", 0, max(answer+2, 9.5) if lean else 11, answer
+    return "hold", 0, ring, None
+
+
+def _sustain(plan, bar, family, front, exposed):
+    """Give each hand its own release and let the two-bar answer enter a little later."""
+    if (family not in ("hold", "roll") or bar.cut < 16 or bar.role == "Outro" and bar.last
+            or plan.get("chord_rhythm") == "stabs"):
+        return None
+    sound = plan["sounds"]["chords"]
+    space = sum(b-a for a, b, _ in front) < 10
+    slow = sound in _BOWS or sound in _PADS
+    if not slow and not (sound in _PIANO and space):
+        return None
+    # Don't double the same snare cutoff on every harmony. One note
+    # supports the second half of the bar while the other takes a breath.
+    phase = bar.i % 4
+    verse = bar.role == "Verse"
+    lower = (10.5, 14.25, 11.75, 8.5) if verse else (11.75, 14.25, 14.5, 9.)
+    upper = (13.75, 10., 14.5, 10.5) if verse else (14.25, 11.25, 10., 11.)
+    floor = 11. if exposed else 0.
+    lift = 0 if space else 1.75
+    delay = 0
+    if family == "hold" and space:
+        early = plan.get("arrangement_seed", plan.get("seed", 0)) % 3 == 0
+        delay = ((0, 4, 0, 2) if verse else (0, 4, 0, 0) if early else (2, 6, 0, 0))[phase]
+    return delay, max(floor, lower[phase]-lift), max(floor, upper[phase]-lift)
+
+
+def _answer(pulse, bar, pitch, start, end, front, swing, slow):
+    """Echo an offbeat from the tune with one finger, at most once per pair."""
+    if bar.role not in ("Intro", "Verse") or bar.i % 2 or bar.size < 2 or bar.cut < 10:
+        return None
+    call, reply = pulse if bar.i % 4 == 0 else pulse[::-1]
+    for step in (call, reply, 6, 3):
+        at = drums.apply_swing(step, swing)
+        if at-start < 2 or end-at < (4.3 if slow else 2.5):
+            continue
+        if any(a-.95 < at < b+.4 or (a < end and b > at and abs(pitch-m) in (0, 1, 13))
+               for a, b, m in front):
+            continue
+        return step
+    return None
+
+
+def _join(notes, first, offset, front, bottom, i, swing):
+    """Carry a common upper note into the answering bar, never across a four-bar seam."""
+    if not first or first == len(notes):
+        return
+    attack, _, key, _ = notes[-1]
+    if attack-offset < 3.5:
+        return
+    t, d, prior, velocity = notes[first-1]
+    onset = drums.apply_swing(t, swing)
+    if prior != key or onset+d < offset-3 or t < offset-16:
+        return
+    arrival = drums.apply_swing(attack, swing)
+    # Check the tail and pickup on the same clock as the instrument. A
+    # late singer, bass slide or a different harmony can veto the tie.
+    if (_cost(key, front[i-1], bottom[i-1], onset+d-offset+16, 16)
+            or _cost(key, front[i], bottom[i], 0, arrival-offset)):
+        return
+    end = min(offset+4.25, arrival-1.2)
+    notes[first-1] = t, round(end-onset, 5), prior, velocity-4
+    if not front[i] and any(a < .25 for a, _, _ in bottom[i]):
+        # The held bow and the bass have the downbeat. Bring the lower
+        # hand back on the following eighth, keeping its original release.
+        entry = offset+2
+        for j in range(first, len(notes)-1):
+            t, d, m, v = notes[j]
+            if t == offset and d > 6:
+                notes[j] = entry, round(d+offset-drums.apply_swing(entry, swing), 5), m, v
+
+
+def _stroke(notes, keys, start, stop, velocity, swing, strings, fingers, bpm, front, up=False):
+    """One attack, including the pick's actual travel across a guitar grip."""
+    if not keys:
+        return
+    if up:
+        keys = keys[::-1]
+    for n, m in enumerate(keys):
+        travel = 0.
+        if strings:
+            width = abs(strings[keys[0]]-strings[m])
+            travel = min(.42, (6 if up else 10)*bpm/15000*width)
+        t = round(start+travel, 5)
+        onset = drums.apply_swing(t, swing)
+        end = stop
+        # A required suspension may have nowhere else to go. Let it sound,
+        # then lift just that finger before the singer's resolving note.
+        for a, _, lead in front:
+            entry = 16*(start//16)+a
+            if onset+1.5 < entry <= end+.65 and abs(m-lead) in (0, 1, 13):
+                end = min(end, entry-.35-.09*(entry-onset))
+        d = round(end-onset, 5)
+        if d >= .35:
+            notes.append((t, d, m, velocity-(4 if n else 0)))
+            if strings:
+                fingers[t, m] = strings[m]
+
+
+def _two_guitars(bar, start, stop, grip, answer, front, low, swing, play):
+    """Let the melody's moving fingers answer a held low string.
+
+    Keep the thumb on its original pulse. A second pick can sound in a
+    genuine rest or under a sustained note, with a gap from the lead pick.
+    """
+    if not grip or stop-start < 2:
+        return False
+    top = grip[-1]
+    a = answer if answer is not None else (6 if bar.i%2 else 4)
+    candidates = sorted({a, 2, 4, 6, 8, 10}, key=lambda s: (abs(a-s), -s))
+    slot = None
+    for proposed in candidates:
+        actual = drums.apply_swing(proposed, swing)
+        if actual-start < 2 or actual+1.5 > stop:
+            continue
+        if any(abs(t-actual) < 1.65 or (t < stop and end > actual and abs(m-top) in (0, 1, 11, 12, 13))
+               for t, end, m in front):
+            continue
+        slot = proposed
+        break
+    thumb = next((k for k in grip if not any(
+        abs(k-m) <= 1 and begin < start+1 and end > start+1.5 for begin, end, m in low+front)), grip[0])
+    # A written extension takes precedence over simplifying the grip.
+    played = {thumb % 12} if slot is None else {thumb % 12, top % 12}
+    if any(key not in played for key in bar.guides):
+        return False
+    if slot is None or thumb == top:
+        play((thumb,), start, stop, -4)
+    else:
+        play((thumb,), start, min(stop, slot+1.5), -3)
+        play((top,), slot, stop, -8)
+    return True
+
+
+def arrange(plan, output, chart, *, gestures=None):
+    """Replace only automatic chord notes. The chart and stored source loop are immutable."""
+    if not active(plan) or "chords" not in output or not chart or not plan.get("chords", True):
+        return
+    from . import key_answers, songcraft
+    from . import country_player, guitar
+    pulse = key_answers._pulse(plan) if songcraft.active(plan, "key_answers") else None
+    duet = guitar.active(plan, "melody") and plan["guitar"].get("mode") in ("auto", "pick")
+    bows = plan["sounds"]["chords"] in _BOWS and plan.get("style") != "country"
+    slow = plan["sounds"]["chords"] in key_answers._SLOW
+    track = output["chords"]
+    source = [[] for _ in chart]
+    for row in track:
+        index = int(row[0]//16)
+        if 0 <= index < len(chart):
+            source[index].append(row)
+    swing = drums.swing_for(plan) if plan.get("swing") else 0.
+    front, bottom = _parts(output, len(chart), swing)
+    direction = (plan["design"].get("keyboard_ranges") or {}).get("chords", 0)
+    low, high = registers.bounds(plan["sounds"]["chords"], (47+5*direction, 73+6*direction))
+    closed = interplay.available(plan, "voicing") and not interplay.active(plan, "voicing")
+    center = min(high-5, max(low+6, 58+7*direction-2*closed))
+    solos = set(getattr(output.get("melody"), "solos", ())) | set(getattr(output.get("counter"), "solos", ()))
+    original = getattr(track, "fingers", {})
+    fretted = bool(original) or (hasattr(track, "fingers") and (plan.get("guitar") or {}).get("comp"))
+    previous = None
+    notes, fingers = [], {}
+    for i, (bar, pcs, parts) in enumerate(chart):
+        if not bar.has_chords or "chords" not in parts or not pcs or bar.cut < .5:
+            previous = None
+            continue
+        if not bar.i:
+            previous = None
+        if not source[i] and (bottom[i] or front[i]):
+            continue  # An existing rest has another player to carry it.
+        root = bar.root_pc
+        if root is None:
+            root = source[i][0][2] % 12 if source[i] else min(pcs)
+            bar = replace(bar, root_pc=root)
+        strings = {m: original[t, m] for t, _, m, *_ in source[i] if (t, m) in original and m % 12 in pcs}
+        if fretted and not strings:
+            # A previous backing pattern may have skipped an entire bar. Use
+            # the same fret search as the guitarist for this exposed change.
+            shape = fretboard._choose(frozenset(pcs), root, 55, plan["style"] == "country",
+                                      None, spaced=True, guides=bar.guides)
+            strings = fretboard.strings(shape)
+        keys = tuple(sorted(strings)) or tuple(m for m in range(low, high+1) if m % 12 in pcs)
+        if not keys:
+            continue
+        exposed = not bottom[i] and sum(b-a for a, b, _ in front[i]) < 4
+        family, start, length, answer = _cell(plan, bar, exposed, strings)
+        if start+1 >= bar.cut:
+            start = 0
+        stop = min(bar.cut, start+length)
+        acoustic = country_player.rhythm_guitar(plan, bar, exposed) if strings and i not in solos else None
+        if acoustic:
+            stop, answer, return_pick = acoustic
+        sustain = _sustain(plan, bar, family, front[i], exposed)
+        if sustain:
+            delay, lower, upper = sustain
+            stop = max(lower, upper)
+        if answer and answer + (3 if family == "pick" else 1.5) >= stop:
+            answer = None
+        if (strings and family == "pick" and answer and not front[i] and i not in solos
+                and bar.role == "Verse" and bar.cut >= 16 and not bar.last
+                and plan["style"] in ("boombap", "westcoast", "lofi", "rnb")
+                and plan.get("density") == "balanced" and not plan.get("vocal_hook")
+                and not any(b > 10 for _, b, _ in bottom[i])):
+            # A short bass note and a picked chord used to lift together
+            # halfway through a slow bar. Leave the two upper strings
+            # ringing through beat three, lifting early before a turnaround.
+            stop = max(stop, (12.5, 11., 13., 9.5)[bar.i % 4])
+        full = closed or exposed or family == "pick" or (plan["style"] in ("rnb", "lofi") and not front[i])
+        grip = _voicing(keys, bar, previous, center, front[i], bottom[i], start, stop, full)
+        previous = grip
+        peak = max((row[3] for row in source[i]), default=78)
+        level = min(85, max(54, round(.72*peak + 17*bar.energy)))
+        if bar.i % 4 == 3:
+            level -= 4
+        offset = i*16
+
+        def play(pitches, attack, end, accent=0, up=False):
+            _stroke(notes, pitches, offset+attack, offset+min(stop, end), level+accent,
+                    swing, strings, fingers, plan["bpm"], front[i], up)
+
+        # Vary the returning hook after choosing the grip. Its last answer
+        # must not change the next inversion or undermine a featured solo.
+        gesture = (gestures or {}).get(i) if i not in solos else None
+        first = len(notes)
+        # Reposition the top note inside the existing release. Keep the
+        # low hand, the next inversion and any written strum in place.
+        echo = None
+        if pulse and i not in solos and not strings and len(grip) > 1:
+            echo = _answer(pulse, bar, grip[-1], start, upper if sustain else stop, front[i], swing, slow)
+        if (duet and strings and len(front[i]) >= 2 and not gesture
+                and family in ("pick", "pulse")
+                and _two_guitars(bar, start, stop, grip, answer, front[i], bottom[i], swing, play)):
+            continue
+        if (bows and sustain and bar.role == "Verse" and bottom[i] and not bar.guides
+                and not gesture and bar.i % 4 in (2, 3) and not closed):
+            # Leave a full breath after the two-bar swell. A single quiet
+            # string carries the change when there is no piano answer.
+            if bar.i % 4 == 2:
+                play(grip[-1:], 0., min(stop, 12.5), -6)
+            elif not front[i]:
+                if bar.i % 8 == 7 and "drums" in parts and not bar.last:
+                    continue
+                play(grip[:1], 0., min(stop, 7.5), -8)
+            continue
+        # If nobody answers the piano, let its upper finger ring across
+        # beat three. Keep the bass hand short and the fourth bar clear.
+        if (family == "pulse" and not answer and not front[i] and not gesture
+                and plan["sounds"]["chords"] in _PIANO and plan.get("chord_rhythm") != "stabs"
+                and bar.role in ("Hook", "Verse", "Loop", "Loop A", "Loop B")
+                and bar.cut == 16 and not bar.last and bar.i % 4 != 3 and len(grip) > 1
+                and not _cost(grip[-1], (), bottom[i], stop, 12.)):
+            damp = stop
+            stop = max(stop, 12. if bar.i % 2 else 10.75)
+            play(grip[:-1], start, damp)
+            play(grip[-1:], echo if echo is not None else start, stop, -4)
+        elif echo is not None and (family != "pulse" or answer is None):
+            play(grip[:-1], start, lower if sustain else stop)
+            play(grip[-1:], echo, upper if sustain else stop, -4)
+        elif sustain and len(grip) > 1:
+            if answer:
+                delay = answer + (-2 if answer > 3 else 2) if gesture else answer
+            elif gesture:
+                delay = 2 if gesture == "lift" else 4
+            # A delayed answer must not enter directly on a sung semitone.
+            if delay and any(a < delay+1.5 and b > delay and abs(lead-grip[-1]) in (0, 1, 13)
+                             for a, b, lead in front[i]):
+                delay = 0
+            play(grip[:-1], 0, lower, -3 if bar.i % 4 == 1 else 0)
+            play(grip[-1:], delay, upper, -4)
+            if (bar.i % 4 == 1 and bar.size % 2 == 0 and i and not gesture and
+                    chart[i-1][0].cut == 16 and i not in solos and i-1 not in solos):
+                _join(notes, first, offset, front, bottom, i, swing)
+        elif gesture and answer is None and len(grip) > 1 and stop-start >= 7 and not strings:
+            play(grip[:-1], start, stop)
+            delay = 2 if gesture == "lift" or stop-start < 8 else 4
+            play(grip[-1:], start+delay, stop, -4)
+        elif answer is None or len(grip) == 1:
+            if gesture and strings and stop-start >= 5:
+                stop -= 1.5
+            play(grip, start, stop)
+        elif family == "roll":
+            if gesture and (answer > 3 or answer+3.5 < stop):
+                answer += -2 if answer > 3 else 2
+            play(grip[:-1], start, stop)
+            play(grip[-1:], answer, stop, -4)
+        elif acoustic and family == "pick":
+            country_player.fingerpick(grip, answer, return_pick, stop, front[i], swing, gesture, play)
+        elif family == "pick":
+            if gesture and answer == 6:
+                answer = 5
+            play(grip[:1], start, answer+1)
+            play(grip[-1:], answer, stop, -3)
+            if len(grip) == 3:
+                third = 6 if gesture and answer == 4 else (9 if answer >= 5 else 7)
+                play(grip[1:2], min(third, stop-1.5), stop, -6)
+        else:
+            play(grip, start, answer-(1 if exposed else 2.5))
+            play(grip[-1:] if gesture or echo else grip[-2:], answer, stop, -7, up=True)
+        if family == "pick" and len(notes)-first > 1 and "bass" not in plan.get("edited_parts", ()):
+            # In a partial grip the bottom string may be the bassist's
+            # exact downbeat note. Let the thumb rest, keeping the other
+            # fingers on their original strings and at their original times.
+            t, d, thumb, _ = notes[first]
+            if (thumb == grip[0] and thumb % 12 not in bar.guides and
+                    any(key == thumb and a <= .5 and min(d, b)-a >= 2 for a, b, key in bottom[i])):
+                del notes[first]
+                del fingers[t, thumb]
+    track[:] = notes
+    if hasattr(track, "fingers"):
+        track.fingers = fingers

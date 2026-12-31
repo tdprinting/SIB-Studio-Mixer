@@ -11,6 +11,7 @@ const wk=process.argv.includes('--webkit'),all=process.argv.includes('--all')
   const c=await browser.newContext({isMobile:true,hasTouch:true,viewport:{width:390,height:844},reducedMotion:'reduce'})
   const page=await c.newPage()
   const errors=[],packs=new Set()
+  c.on('requestfailed',r=>console.log('Request failed',r.url(),r.failure()?.errorText))
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',m=>{if(m.type()==='error')console.log(m.text().slice(-500))})
   c.on('response',r=>{if(r.url().includes('/packs/')){
@@ -23,13 +24,13 @@ const wk=process.argv.includes('--webkit'),all=process.argv.includes('--all')
   await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true))
   await page.reload()
   await page.locator('#generate:enabled').waitFor()
-  const count=await page.evaluate(async all=>{
+  const count=await page.evaluate(async ({all,timeout})=>{
    const catalog=await (await fetch('catalog.json')).json()
    window.openPlayer=()=>{
     const worker=new Worker('worker.js')
     window.playReq=data=>new Promise((resolve,reject)=>{
-     const timer=setTimeout(()=>reject(Error('Worker timed out: '+JSON.stringify(data).slice(0,80))),180000)
-     worker.onerror=e=>{clearTimeout(timer);reject(Error(e.message))}
+     const timer=setTimeout(()=>reject(Error('Worker timed out: '+JSON.stringify(data).slice(0,80))),timeout)
+     worker.onerror=e=>{clearTimeout(timer);reject(Error(e.message||'Could not start worker for '+data.action+' '+(data.sound||'')))}
      worker.onmessage=({data})=>{
       if(data.error||data.result){
        clearTimeout(timer)
@@ -61,7 +62,7 @@ const wk=process.argv.includes('--webkit'),all=process.argv.includes('--all')
     'sf:0:0','sf:0:33','sf:0:52','sf:0:73','sf:0:110','kit:808','kit:standard','kit:electronic',
     'live:cp80','live:wurli','live:mando','live:drawbar','live:pianet','synth:alloy','synth:vapor',
     'live:c5grand','live:bridgegtr','live:handpan','live:chimes','live:pickbass',
-    'kit:flashpop','kit:dustcut','kit:nightwire']
+    'kit:flashpop','kit:dustcut','kit:nightwire','kit:brushroom','kit:crossstick']
    const ids=all?[...new Set([...chosen,...Object.keys(catalog.sounds),...Object.keys(catalog.kits)])]:chosen
    window.measures={}
    for(const sound of ids){
@@ -71,7 +72,7 @@ const wk=process.argv.includes('--webkit'),all=process.argv.includes('--all')
     }catch(e){throw Error(sound+': '+e.message)}
    }
    return {sounds:ids.length,unique:new Set(Object.values(measures).map(JSON.stringify)).size}
-  },all)
+  },{all,timeout:Number(process.env.SIB_BROWSER_TIMEOUT)||180000})
   console.log(wk?'WebKit':'Chrome',count,'packs requested',packs.size)
   assert.ok(count.unique>count.sounds*.75)
   const compare=await page.evaluate(async()=>{
@@ -88,10 +89,16 @@ const wk=process.argv.includes('--webkit'),all=process.argv.includes('--all')
   assert.equal(compare.first.emotion,'nostalgia')
   assert.equal(compare.second.arc,'recover')
   assert.equal(compare.changed,true)
+  await page.evaluate(async()=>{
+   if(!navigator.serviceWorker.controller)throw Error('Page has no active service worker')
+   for(const file of ['worker.js','engine.zip']){
+    if(!(await caches.match(file)))throw Error('Missing offline file '+file)
+   }
+  })
   await c.setOffline(true)
   const res=await page.evaluate(async()=>{
    openPlayer()
-   for(const sound of ['sf:0:52','surge:lead','live:mando','live:pianet','dexed:29','kit:808']){
+   for(const sound of ['sf:0:52','surge:lead','live:mando','live:pianet','dexed:29','kit:808','kit:brushroom','kit:crossstick']){
     const {bytes}=await playReq({action:'audition',sound,root:2})
     if(String(checkAudio(bytes))!==String(measures[sound]))throw Error('Offline mismatch: '+sound)
    }

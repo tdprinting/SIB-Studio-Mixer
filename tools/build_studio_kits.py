@@ -1,4 +1,4 @@
-"""Rebuild the three layered studio kits from pinned single hits.
+"""Rebuild the original studio kits, or --room for acoustic and rap players.
 
 Run from the repository with Python 3.12 and the SIB requirements.
 No performances or loops are used. Cache files are verified even on repeat runs.
@@ -32,11 +32,15 @@ CYMBALS = (1, 4, 5)
 # SIB additionally applies a kit envelope, gain and saturation at playback.
 # The following targets refer to the first 80 ms before that stage.
 TARGET = {
+    "brushroom": (.134, .115, .129, .126),
+    "crossstick": (.178, .162, .129, .142),
     "flashpop": (.176, .165, .144, .160, .138, .115, .135),
     "dustcut": (.175, .157, .155, .158, .125, .108, .143),
     "nightwire": (.179, .154, .115, .149, .127, .103, .131),
 }
 SECONDS = {
+    "brushroom": (.35, .58, .36, .84),
+    "crossstick": (.31, .36, .22, .65),
     "flashpop": (.40, .58, .35, .94, .42, .34, .43),
     "dustcut": (.34, .42, .34, .65, .30, .27, .37),
     "nightwire": (.29, .35, .16, .53, .33, .19, .33),
@@ -44,11 +48,11 @@ SECONDS = {
 MAXLEN = RATE
 
 
-def obtain(entry, cache):
+def obtain(entry, cache, sources=SOURCES):
     name, (source, path, digest) = entry
     target = cache / source / path
     if not target.exists():
-        spec = SOURCES["sources"][source]
+        spec = sources["sources"][source]
         url = f"https://raw.githubusercontent.com/{spec['repo']}/{spec['commit']}/{quote(path)}"
         for i in range(4):
             try:
@@ -231,6 +235,57 @@ def design(pool, kit, pad, layer, rr):
             y = tap(f"Darbuka.{n}", 3.2, hp=247, lp=7800, tail=.105)
             y += (.34 if loud else .20)*wood(n, pitch=-2, hp=1120)
 
+    return finish(y, kit, pad, layer, rr)
+
+
+def room_voice(pool, kit, pad, layer, rr):
+    """Each pad has three different performances at each dynamic."""
+    pool.trace.clear()
+    tap = pool.tap
+    i = rr + 1
+    if kit == "brushroom":
+        if pad == "Kick":
+            # A lightly struck head, with the top of the room microphone
+            # carrying the beater. Leave the long low note to the upright.
+            v = 1 + layer
+            y = tap(f"kickmic.kick.{v}.{i}", hp=46, tail=.062)
+            y += .29*tap(f"mid.kick.{v}.{i}", hp=260, lp=4800, tail=.044, ms=1.6)
+        elif pad == "Snare":
+            # Keep the head under the wire. The center mic comes forward
+            # on a firmer backbeat. The soft stroke leaves a longer swish.
+            y = tap(f"brush.btm.{layer}.{i}", hp=380, lp=10400, tail=.080)
+            y += (.61 if layer else .44)*tap(f"brush.top.{layer}.{i}", hp=169, lp=5900, tail=.065)
+            y += (.245 if layer else .115)*tap(f"center.{layer}.{i}", hp=134, lp=2800, tail=.062)
+            flutter = tap(f"flutter.{i}", hp=1050, lp=9050)
+            t = np.arange(MAXLEN)/RATE
+            y *= 1.-.48*np.exp(-t/.010)
+            y += (.32 if layer else .39)*flutter*np.minimum(1., t/.018)*np.exp(-t/.198)
+        elif pad == "Hat":
+            y = tap(f"brush.closed.{layer}.{i}", hp=1400, lp=15400, tail=.135)
+        else:
+            y = tap(f"brush.quarter.{layer}.{i}", hp=1450, lp=13800, tail=.34)
+            y += .26*tap(f"brush.closed.{layer}.{i}", hp=2050, tail=.034)
+    else:
+        # Shorten the low cycles, then put the beater and side stick in
+        # the gap between the low strings and the hat.
+        if pad == "Kick":
+            v = 3 + layer
+            y = tap(f"kickmic.kick.{v}.{i}", .95, hp=52, tail=.046, punch=.68)
+            y += .45*tap(f"mid.kick.{v}.{i}", 1.5, hp=375, tail=.034, punch=.5)
+            y = np.tanh(1.72*y)
+        elif pad == "Snare":
+            y = tap(f"muted.{layer}.{i}", -1.1, hp=130, tail=.068)
+            y += (.6 if layer else .43)*tap(f"crossstick.{layer}.{i}", -1.65,
+                                             hp=480, lp=11500, ms=1.7+.54*rr, tail=.053)
+            y = np.tanh(1.35*y)
+        elif pad == "Hat":
+            y = tap(f"mid.closed.{layer}.{i}", .75, hp=1710, tail=.058, punch=.36)
+        else:
+            y = tap(f"mid.half.{layer}.{i}", 1., hp=1170, lp=12800, tail=.24, punch=.6)
+    return finish(y, kit, pad, layer, rr)
+
+
+def finish(y, kit, pad, layer, rr):
     seconds = SECONDS[kit][PADS.index(pad)]
     y = y[:round(seconds * RATE)].copy()
     # Make the final onset click-free but keep a fast beater edge. The last
@@ -238,7 +293,8 @@ def design(pool, kit, pad, layer, rr):
     y[:9] *= np.sin(np.linspace(0., np.pi/2, 9))**2
     tail = round(.024 * RATE)
     y[-tail:] *= np.cos(np.linspace(0., np.pi/2, tail))**2
-    target = TARGET[kit][PADS.index(pad)] * (1. if loud else .957)
+    soft = .80 if kit == "brushroom" and pad == "Snare" else .957
+    target = TARGET[kit][PADS.index(pad)] * (1. if layer else soft)
     # Match power between alternate takes. Compress only high outliers, so
     # sticks do not lurch in level when a particularly sharp attack is chosen.
     front = round(.08 * RATE)
@@ -253,10 +309,10 @@ def design(pool, kit, pad, layer, rr):
     return y
 
 
-def build(cache, dest, credits):
-    entries = {**SOURCES["samples"], **SOURCES["notices"]}
+def build(cache, dest, credits, *, sources=SOURCES, kits=KIT_NAMES, pads=PADS, voice=design, folder="kits"):
+    entries = {**sources["samples"], **sources["notices"]}
     with ThreadPoolExecutor(4) as pool:
-        files = dict(pool.map(lambda item: obtain(item, cache), entries.items()))
+        files = dict(pool.map(lambda item: obtain(item, cache, sources), entries.items()))
     strikes = Strikes(files)
     index, trace = {}, {}
     def put(name, data, metadata=True):
@@ -269,26 +325,26 @@ def build(cache, dest, credits):
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(dest, 'w') as z:
-        for kit in KIT_NAMES:
-            for pad in PADS:
+        for kit in kits:
+            for pad in pads:
                 group = kit + pad
                 rows = index[group] = []
                 for layer in range(2):
                     for rr in range(3):
-                        name = f"kits/{group}/{3*layer+rr}.flac"
-                        y = design(strikes, kit, pad, layer, rr)
+                        name = f"{folder}/{group}/{3*layer+rr}.flac"
+                        y = voice(strikes, kit, pad, layer, rr)
                         out = BytesIO()
                         sf.write(out, y, RATE, format="FLAC", subtype="PCM_16")
                         put(name, out.getvalue(), False)
                         rows.append([0, layer, name])
                         trace[name] = strikes.trace.copy()
-        unused = set(SOURCES["samples"]) - strikes.used
+        unused = set(sources["samples"]) - strikes.used
         if unused:
             raise ValueError(f"Unused source recordings: {sorted(unused)}")
         put("index.json", json.dumps(index, separators=(",", ":")))
-        put("sources.json", json.dumps(dict(**SOURCES, outputs=trace), separators=(",", ":")))
-        put("Studio-Kits-credits.txt", credits.read_text(encoding="utf8").encode("utf8"))
-        for key in SOURCES["notices"]:
+        put("sources.json", json.dumps(dict(**sources, outputs=trace), separators=(",", ":")))
+        put(credits.name, credits.read_text(encoding="utf8").encode("utf8"))
+        for key in sources["notices"]:
             put(key, files[key].read_bytes())
     print(f"Built {len(index)} voices from {len(strikes.used)} unique single-hit recordings")
     print(f"{dest} ({dest.stat().st_size:,} bytes, SHA256 {sha256(dest.read_bytes()).hexdigest()})")
@@ -297,7 +353,14 @@ def build(cache, dest, credits):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, default=Path("build/studio-kit-samples"))
-    parser.add_argument("--dest", type=Path, default=Path("sib_studio/data/studio-kits.zip"))
-    parser.add_argument("--credits", type=Path, default=Path("sib_studio/data/Studio-Kits-credits.txt"))
+    parser.add_argument("--dest", type=Path)
+    parser.add_argument("--credits", type=Path)
+    parser.add_argument("--room", action="store_true", help="Build Brush room and Cross stick.")
     args = parser.parse_args()
-    build(args.cache, args.dest, args.credits)
+    data = Path("sib_studio/data")
+    if args.room:
+        src = json.loads(INFO.with_name("room-kit-sources.json").read_bytes())
+        build(args.cache, args.dest or data/"room-kits.zip", args.credits or data/"Room-Kits-credits.txt",
+              sources=src, kits=("brushroom", "crossstick"), pads=PADS[:4], voice=room_voice, folder="room")
+    else:
+        build(args.cache, args.dest or data/"studio-kits.zip", args.credits or data/"Studio-Kits-credits.txt")

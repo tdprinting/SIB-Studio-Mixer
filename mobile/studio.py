@@ -87,6 +87,16 @@ def check(plan):
     return plan
 
 
+def read_plan(data):
+    """The Files picker can also hand us JSON unrelated to Beat Maker."""
+    if not isinstance(data, dict):
+        raise ValueError("Choose an editable SIB beat (.sibbeat.json).")
+    try:
+        return check(E.deserialize_plan(data))
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ValueError("This beat plan is incomplete. Open an editable SIB beat (.sibbeat.json).") from exc
+
+
 def portable(plan):
     """Audition a computer-only plugin with a local player, preserving the saved choice."""
     return workstation.playback_plan(plan)
@@ -155,7 +165,7 @@ def compose(req, memory=None):
         "idea","style","mood","bpm","root","scale","length","seed","swing","humanize",
         "glide","energy","bass_drive","chord_rhythm","palette","direction","density","environment","emotion","arc",
         "flow","progression","sounds","vocal_pocket","beat_vocals","theme_id","theme_mode") and v is not None}
-    options.setdefault("beat_vocals",False)
+    options["beat_vocals"] = options.get("beat_vocals") is True
     options.setdefault("environment","off")
     options.setdefault("flow","auto")
     # A requested seed should be repeatable on a different device, even after ratings.
@@ -171,13 +181,23 @@ def compose(req, memory=None):
         options["bpm"]=options["sketch"].bpm
         if not options.get("idea","").strip() and not options.get("style"):
             options["style"] = "melodic_trap"
-    elif not options.get("idea","").strip() and not options.get("style") and not options.get("theme_id"):
+    elif (not options.get("idea","").strip() and not options.get("style")
+          and not options.get("mood") and not options.get("theme_id")):
         options["idea"] = random.Random(options.get("seed")).choice(workstation.IDEAS)
     progress("Auto Producer · comparing 12 drafts" if req.get("takes") else "Writing the arrangement",.06)
     plans=workstation.compose(req.get("takes",False), **options)
     if hits:
         plans=[E.portable_kit.attach(p,hits,req["rate"]) for p in plans]
-    return [edit(p,req.get("edit",{})) for p in plans]
+    changes = dict(req.get("edit") or {})
+    if not options["beat_vocals"]:
+        # Creation may still carry the last singer style or sound selection.
+        # Editing an existing take through edit() remains independent.
+        changes.pop("voice", None)
+        changes.pop("beatVocals", None)
+        if changes.get("sounds"):
+            changes["sounds"] = {part:sid for part,sid in changes["sounds"].items()
+                                 if sid not in voices.VOCAL_SOUNDS}
+    return [edit(p,changes) for p in plans]
 
 
 def edit(p,ops,memory=None):
@@ -243,6 +263,9 @@ def edit(p,ops,memory=None):
 def data_for(p):
     pattern=E.pattern_for_editing(p)
     local=portable(p)
+    # A singer can alternate with the original Counter instrument. Include
+    # that player's substitution even when both plans show the same singer.
+    saved,heard=workstation._players(p),workstation._players(local)
     passages=compare.passages(p)
     return dict(plan=E.serializable_plan(p), vocalParts=sorted(voices.vocal_parts(p)), passages=list(passages),
                 passageBars={key:start//16 for key,(start,_) in passages.items()},
@@ -253,7 +276,7 @@ def data_for(p):
                 controls=workstation.settings(p,include_inactive=True), canFollow=E.can_follow_melody(p),
                 written=[part for part in E.PARTS if workstation.has_written_part(p,part)],
                 canHook=E.can_edit_hooks(p), chords=E.song_chords(p), effect=E.motion.effective(p),
-                substitutions={k:v for k,v in local["sounds"].items() if v!=p["sounds"][k]},
+                substitutions={k:v for k,v in heard.items() if v!=saved[k]},
                 notes={k:pattern[k] for k in ("melody","chords","counter","bass")},
                 grid=pattern.get("drum_grid_bars",[]))
 
@@ -277,7 +300,7 @@ def matched(plans, passage):
     clips=compare.render(local,passage,rate,progress=lambda text,f:progress(text,.1+.86*f))
     for mode in compare.MONITORS:
         for i,clip in enumerate(compare.monitor(clips,rate,mode)):
-            write_audio(f"{mode}-{i}.wav",clip if mode=="stereo" else clip[:,0],rate,plans[i])
+            write_audio(f"{mode}-{i}.wav",clip if mode=="stereo" else clip[:,0],rate,local[i])
     return dict(sr=rate, matched=list(compare.MONITORS), shared=common, part=passage)
 
 
@@ -371,17 +394,15 @@ def handle(req):
         return {}
     memory=brain.BeatBrain(str(TMP/"brain.json"))
     # The caller owns persistence. The worker's temporary store can outlive a reset.
-    memory.data = brain._empty()
-    if (req.get("memory") or {}).get("version")==brain.VERSION:
-        memory.data.update(req["memory"])
+    memory.load_data(req.get("memory"))
     if action=="compose":
         plans=compose(req,memory)
     elif action=="compare":
         if len(req["plans"]) != 3:
             raise ValueError("Choose the three Auto Producer takes.")
-        plans=[check(E.deserialize_plan(item)) for item in req["plans"]]
+        plans=[read_plan(item) for item in req["plans"]]
     else:
-        plans=[edit(check(E.deserialize_plan(req["plan"])),req.get("edit",{}),memory)]
+        plans=[edit(read_plan(req.get("plan")),req.get("edit",{}),memory)]
     p=plans[0]
     if action=="midi":
         E.write_midi(p,TMP/"song.mid")
@@ -405,7 +426,7 @@ def handle(req):
                                    start=req.get("start",0.),length=req.get("length"))
         if audio is None:
             raise ValueError("Choose a note or an active drum step.")
-        write_audio("output.wav",audio,24000,p)
+        write_audio("output.wav",audio,24000,local)
         return {}
     if action in ("stems","recording","master"):
         rates=export_rates(p)["stems" if action=="stems" else "mix"]

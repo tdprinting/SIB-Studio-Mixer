@@ -18,7 +18,7 @@ from . import theme, glass
 from .beat_playback import BeatPlayback
 from .beat_pianoroll import BeatPianoRollWidget, BeatPianoRollDialog
 from .workers import run_task
-from ..core import audio_io
+from ..core import audio_io, delivery
 from ..core.beatgen import engine as E, sounds as S, drums as D, theory as T, mixing as M, producer
 from ..core.beatgen.brain import BeatBrain
 
@@ -170,6 +170,7 @@ class DrumStepSequencer(QFrame):
         self.prefix = None
         self.rests = set()
         self.grid_bars: list[dict[str, list[dict]]] = D.events_to_grid_bars([], bars=4)
+        self._original_grid = []
         self.setObjectName("glassCard")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
@@ -347,7 +348,18 @@ class DrumStepSequencer(QFrame):
             self.grid_bars[b] = {v: [dict(c) for c in src[v]] for v in D.VOICES}
         self._load_bar_into_ui(self.cur_bar)
 
-    def load_events(self, events, grid_bars=None, *, hooks_only=False, prefix=None, kit=None):
+    def load_events(self, events, grid_bars=None, *, hooks_only=False, prefix=None, kit=None,
+                    keep_pending=False):
+        # Carry only the pads the user touched. The other pads and the
+        # audition source must follow the newly performed beat.
+        changes = []
+        count = 8 if grid_bars and len(grid_bars) == 8 else 4
+        if keep_pending and len(self._original_grid) == count:
+            for bar, row in enumerate(self.current_grid_bars()):
+                for voice in D.VOICES:
+                    for step, cell in enumerate(row[voice]):
+                        if cell != self._original_grid[bar][voice][step]:
+                            changes.append((bar, voice, step, cell))
         self.performed = tuple(events)
         self.prefix = prefix
         self.rests, players = kit or (set(), {})
@@ -357,11 +369,13 @@ class DrumStepSequencer(QFrame):
                 item.setText(label)
             for s, button in enumerate(self.buttons[row]):
                 button.setAccessibleName(f"{label} step {s+1}")
-        count = 8 if grid_bars and len(grid_bars) == 8 else 4
         self._show_bars(count)
+        hook_mode = hooks_only
+        if keep_pending and hooks_only and not self.hooks_only.isHidden():
+            hook_mode = self.hooks_only.isChecked()
         self.hooks_only.setVisible(hooks_only)
-        self.hooks_only.setChecked(hooks_only)
-        self._label_apply(hooks_only)
+        self.hooks_only.setChecked(hook_mode)
+        self._label_apply(hook_mode)
         if grid_bars:
             self.grid_bars = [
                 {v: [dict(c) for c in grid_bars[b % len(grid_bars)][v]] for v in D.VOICES}
@@ -369,6 +383,9 @@ class DrumStepSequencer(QFrame):
             ]
         else:
             self.grid_bars = D.events_to_grid_bars(events, bars=4)
+        self._original_grid = self._copy_grid()
+        for bar, voice, step, cell in changes:
+            self.grid_bars[bar][voice][step] = cell
         self._load_bar_into_ui(self.cur_bar)
 
     def current_grid(self):
@@ -378,7 +395,13 @@ class DrumStepSequencer(QFrame):
 
     def current_grid_bars(self):
         self._sync_active_bar_from_ui()
+        return self._copy_grid()
+
+    def _copy_grid(self):
         return [{v: [dict(c) for c in bar_d[v]] for v in D.VOICES} for bar_d in self.grid_bars]
+
+    def has_pending(self):
+        return bool(self._original_grid and self.current_grid_bars() != self._original_grid)
 
     def _clear_extras(self):
         for v in ("hat", "openhat", "rim", "perc"):
@@ -497,6 +520,7 @@ class BeatMakerPanel(QScrollArea):
         self.takes = []
         self.take_index = -1
         self._take_cache = {}
+        self._singer_mutes = {}  # per-take mutes introduced by Generated vocals
         self.stage = None
         self._busy_now = False
         self._locked_editors = []
@@ -538,7 +562,7 @@ class BeatMakerPanel(QScrollArea):
         self._preset_controls = ()
         self._replacing_idea = False
         groups = {}
-        for spec in E.BEAT_PRESETS:
+        for spec in workstation.PRESETS:
             style = spec.get("style")
             group = ("Rap" if spec.get("name","").startswith("Rap ·") else
                      "Trap & drill" if style in ("trap","melodic_trap","drill","rage","uk_drill") else
@@ -633,9 +657,9 @@ class BeatMakerPanel(QScrollArea):
                                "Try ‘three 16-bar verses, 8-bar hooks, 4-bar bridge’ or request a ‘4 bar loop’ or ‘8 bar loop’.")
         for key, (label, _spec) in E.SONG_FORMS.items():
             self.length.addItem(label, key)
-        self.pocket = QCheckBox("Vocal space")
+        self.pocket = QCheckBox("Room for vocals")
         self.pocket.setChecked(True)
-        self.pocket.setToolTip("Carves a Mid/Side center pocket around 1-4 kHz so your vocal cuts through wide pads")
+        self.pocket.setToolTip("Leave space in the mix for your recording. This adds no singing.")
         self.sound_mode = QComboBox()
         self.kit = QComboBox()
         if S.session.installed():
@@ -660,8 +684,13 @@ class BeatMakerPanel(QScrollArea):
             g.addWidget(w, i // 2, i % 2)
         g.setColumnStretch(0, 1)
         g.setColumnStretch(1, 1)
-        self.include_voice = QCheckBox("Beat vocals")
-        self.include_voice.setToolTip("Add a generated singer to this beat.")
+        self.include_voice = QCheckBox("Synthetic singing")
+        self.include_voice.setAccessibleName("Add synthetic singing to this beat")
+        self.include_voice.setToolTip("Add a generated singer to this idea and its retries. A new idea or song turns it off.")
+        self.include_voice.setAccessibleDescription(self.include_voice.toolTip())
+        if self.state:
+            self._voice_project = self.state.project
+            self.state.project_replaced.connect(self._voice_project_changed)
         self.include_atmosphere = QCheckBox("Atmospheric FX")
         self.include_atmosphere.setToolTip("Add background ambience. Choose the scene in advanced settings.")
         g.addWidget(self.include_voice, 4, 0)
@@ -757,7 +786,7 @@ class BeatMakerPanel(QScrollArea):
                 box.addItem(label, key)
             box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.density_combo.setCurrentIndex(self.density_combo.findData("balanced"))
-        self.density_combo.setToolTip("Spacious leaves more room for vocals. Full keeps more fills. Original uses the earlier mix.")
+        self.density_combo.setToolTip("Balanced builds around a recurring phrase. Spacious leaves longer gaps for a vocal. Full adds layers and fills. Original uses the earlier arrangement.")
         self.environment_combo.setEnabled(False)
         self.include_atmosphere.toggled.connect(self.environment_combo.setEnabled)
         self.environment_combo.setToolTip("Enable Atmospheric FX to choose a background scene.")
@@ -1123,7 +1152,7 @@ class BeatMakerPanel(QScrollArea):
         self.band_off = self.band_menu.addAction("Turn all off", lambda: self.set_band("all", False))
         self._sync_band({})
         self.effect_menu = voicings.addMenu("Instrument effect")
-        self.beat_vocals = voicings.addAction("Beat vocals")
+        self.beat_vocals = voicings.addAction("Generated vocals")
         self.beat_vocals.setCheckable(True)
         self.beat_vocals.setVisible(False)
         self.beat_vocals.triggered.connect(self._toggle_beat_vocals)
@@ -1376,7 +1405,7 @@ class BeatMakerPanel(QScrollArea):
             mute.setChecked(True)
             mute.setToolTip("Include this stem in the mix")
             mute.setAccessibleName(f"Include {E.PART_LABEL[part]} in the mix")
-            mute.toggled.connect(lambda *_: self._remix())
+            mute.toggled.connect(lambda _, p=part: self._part_mute_changed(p))
 
             solo = QToolButton()
             solo.setText("S")
@@ -1701,14 +1730,31 @@ class BeatMakerPanel(QScrollArea):
     def open_pianoroll_dialog(self):
         if not self.plan:
             return
-        dlg = BeatPianoRollDialog(E.pattern_for_editing(self.plan), self._apply_pianoroll_edits,
-                                  initial_part=self.pianoroll.canvas.part, parent=self)
-        dlg.editor.canvas.preview = self._audition_roll
-        dlg.exec()
-        dlg.deleteLater()
+        # Use a single editor so that expanding, applying and closing the
+        # window cannot leave two different drafts of the same part.
+        if not self.pianoroll.canvas.plan:
+            self.pianoroll.load_plan(E.pattern_for_editing(self.plan))
+        height = self.pianoroll.canvas.minimumHeight()
+        dlg = BeatPianoRollDialog(self.plan, self._apply_pianoroll_edits, parent=self,
+                                  editor=self.roll_scroll.takeWidget())
+        try:
+            dlg.exec()
+        finally:
+            self.pianoroll.canvas.setMinimumHeight(height)
+            self.roll_scroll.setWidget(self.pianoroll)
+            self.pianoroll.setVisible(self.pr_btn.isChecked())
+            dlg.deleteLater()
+
+    def _voice_project_changed(self):
+        # Restoring a version of this same song also emits project_replaced.
+        if self.state.project is not self._voice_project:
+            self._voice_project = self.state.project
+            self.include_voice.setChecked(False)
 
     def _theme_changed(self, index):
         key = self.theme_picker.itemData(index)
+        if key:
+            self.include_voice.setChecked(False)
         self.theme_mode.setVisible(bool(key))
         self.theme_note.setVisible(bool(key))
         if not key:
@@ -1741,6 +1787,7 @@ class BeatMakerPanel(QScrollArea):
         # entire brief releases its overrides, including those below the fold.
         # Sliders and menus the musician has since changed remain theirs.
         if not text.strip() or self._replacing_idea:
+            self.include_voice.setChecked(False)
             for control, chosen, default in self._preset_controls:
                 if isinstance(control, QComboBox):
                     if control.currentData() == chosen:
@@ -1751,6 +1798,7 @@ class BeatMakerPanel(QScrollArea):
         self._replacing_idea = False
 
     def _fill_preset(self, spec):
+        self.include_voice.setChecked(False)
         self.theme_picker.setCurrentIndex(0)
         controls = dict(style=self.style, mood=self.mood, emotion=self.emotion_combo, arc=self.arc_combo,
                         progression=self.prog_combo, chord_rhythm=self.rhythm_combo,
@@ -1772,6 +1820,7 @@ class BeatMakerPanel(QScrollArea):
 
     def apply_preset(self, spec: dict):
         """Fill Beat Maker controls from a one-click producer blueprint."""
+        spec = workstation._creation_preset(spec)
         self.preset_picker.setCurrentIndex(max(0,self.preset_picker.findText(spec.get("name",""))))
         self.idea.setText(spec.get("idea", ""))
         self.idea.setCursorPosition(0)
@@ -1937,8 +1986,19 @@ class BeatMakerPanel(QScrollArea):
     def _gains(self):
         return {part: slider.value()/100. for part, slider in self.part_sliders.items()}
 
-    def _mixer(self):
+    def _part_mute_changed(self, part):
+        # A manual mixer change supersedes the singer switch for that part.
+        if self.take_index in self._singer_mutes:
+            self._singer_mutes[self.take_index].discard(part)
+        self._remix()
+
+    def _mixer(self, *, creating=False):
         muted = [p for p in E.PARTS if not self.part_rows[p][2].isChecked()]
+        if creating:
+            # The next song can use the same bus for an instrument or a new
+            # singer. Preserve mixer choices, including mutes from saved plans.
+            switched = self._singer_mutes.get(self.take_index, ())
+            muted = [part for part in muted if part not in switched]
         if not self.fx_on.isChecked():
             muted.append("fx")
         solo = [p for p, button in self.part_solos.items() if button.isChecked()]
@@ -1949,7 +2009,11 @@ class BeatMakerPanel(QScrollArea):
 
     def _toggle_beat_vocals(self, enabled):
         if self.plan and not self._busy_now:
-            mix = E.voices.vocal_mixer(dict(self.plan, mixer=self._mixer()), enabled)
+            previous = self._mixer()
+            mix = E.voices.vocal_mixer(dict(self.plan, mixer=previous), enabled)
+            switched = self._singer_mutes.setdefault(self.take_index, set())
+            switched.intersection_update(mix["muted"])
+            switched.update(set(mix["muted"]) - set(previous["muted"]))
             self._sync_mixer(dict(self.plan, gains=self._gains(), mixer=mix))
             self._remix()
 
@@ -2133,6 +2197,7 @@ class BeatMakerPanel(QScrollArea):
 
     def _err(self, msg):
         self._busy(False)
+        self.pianoroll.recover_edits()
         QMessageBox.warning(self, "Beat Maker", f"Something went wrong:\n{msg}")
 
     # ------------------------------------------------------------------ reference
@@ -2213,8 +2278,12 @@ class BeatMakerPanel(QScrollArea):
         dr_val = self.drive_slider.value()
         gl_val = self.glide_slider.value()
         seed = int(self.seed_box.text() or "-1")
+        idea = self.idea.text()
+        preset = self.preset_picker.currentData() or {}
+        if self.include_voice.isChecked() and idea == preset.get("idea"):
+            idea = preset.get("vocalIdea", idea)
         return dict(
-            idea=self.idea.text(),
+            idea=idea,
             **(dict(theme_id=self.theme_picker.currentData(), theme_mode=self.theme_mode.currentData())
                if self.theme_picker.currentData() else {}),
             palette=self.sound_mode.currentData(),
@@ -2267,6 +2336,7 @@ class BeatMakerPanel(QScrollArea):
         return raw_stems, unit_proc, fx_stem, mix
 
     def surprise(self):
+        self.include_voice.setChecked(False)
         self.theme_picker.setCurrentIndex(0)
         self._preset_controls = ()
         self.preset_picker.setCurrentIndex(0)
@@ -2870,7 +2940,7 @@ class BeatMakerPanel(QScrollArea):
 
     def _fill_blank_idea(self):
         if (not self.idea.text().strip() and self.style.currentData() is None
-                and not self.ref and not self.theme_picker.currentData()):
+                and not self.mood.currentData() and not self.ref and not self.theme_picker.currentData()):
             seed = int(self.seed_box.text() or "-1")
             self.idea.setText(random.Random(seed if seed >= 0 else None).choice(IDEAS))
 
@@ -2887,7 +2957,8 @@ class BeatMakerPanel(QScrollArea):
         self._fill_blank_idea()
         opts = self._options()
         samples = self.ref[1] if self.ref and (opts["reference"] or {}).get("kit") else None
-        dialog = BeatComparison(self, opts, self._muted_parts(), samples)
+        mutes = E.mix_mutes({"mixer": self._mixer(creating=True)})
+        dialog = BeatComparison(self, opts, mutes, samples)
         try:
             if dialog.exec() and dialog.plans:
                 self._generate(selection=(dialog.plans, dialog.selected))
@@ -2909,7 +2980,7 @@ class BeatMakerPanel(QScrollArea):
             if self.bpm.value():
                 opts["bpm"] = sketch.bpm
         auto = self.auto_pick.isChecked()
-        mixer = self._mixer()
+        mixer = self._mixer(creating=True)
         mutes = E.mix_mutes({"mixer":mixer})
         gen = self._next_gen()
         self._busy(True, "Writing the beat…", sweep=True)
@@ -2944,7 +3015,6 @@ class BeatMakerPanel(QScrollArea):
                 if result[1].get("design"):
                     self.brain.remember_song(result[1])
                 if not selection:
-                    self.include_voice.setChecked(False)
                     self.include_atmosphere.setChecked(False)
             self._show(result)
 
@@ -2980,6 +3050,7 @@ class BeatMakerPanel(QScrollArea):
         self.result.setVisible(True)
         if not takes or takes[0] is not self.takes:
             self._take_cache.clear()
+            self._singer_mutes.clear()
             self._take_ref = (self.ref if (plan.get("reference") or plan["sounds"]["drums"] == "kit:ref")
                               and self._matches_reference(plan, self.ref) else None)
         if plan.get("embedded_kit"):
@@ -3024,7 +3095,7 @@ class BeatMakerPanel(QScrollArea):
                 bar = self.verticalScrollBar()
                 bar.setValue(bar.value() + y - 12)
 
-    def _sync_ui_from_plan(self, reset_seek: bool = False):
+    def _sync_ui_from_plan(self, reset_seek: bool = False, *, replace_draft=None):
         plan = self.plan
         if not plan or self.mix is None:
             return
@@ -3113,7 +3184,18 @@ class BeatMakerPanel(QScrollArea):
             self._seek_s = min(self._seek_s, max(0.0, dur_s - 0.2))
         self._update_loop_range()
         self._refresh_chord_strip()
-        self._rebuild_section_editor()
+        previous = self.pianoroll.canvas.plan
+        same_take = (not reset_seek and previous is not None
+                     and previous.get("loop_bars") == plan.get("loop_bars"))
+        if (not same_take or previous.get("transitions") != plan.get("transitions")
+                or E.sections(previous) != E.sections(plan)):
+            self._rebuild_section_editor()
+        else:
+            # Keep unsubmitted lengths and checkboxes while the instruments
+            # change. Their displayed names still follow the new sounds.
+            for _, _, _, checks in self._sec_widgets:
+                for part, check in checks.items():
+                    check.setText(self.part_labels[part].text())
         for part in E.PARTS:
             self._set_combo(part, plan["sounds"][part])
         edited = {"drums","bass"}.intersection(plan.get("edited_parts",()))
@@ -3125,13 +3207,14 @@ class BeatMakerPanel(QScrollArea):
         pattern = E.pattern_for_editing(plan)
         self.sequencer.load_events(pattern["drum_events"], pattern.get("drum_grid_bars"),
                                    hooks_only=E.can_edit_hooks(plan), prefix=pattern.get("_drum_prefix"),
-                                   kit=E.grid_kit(plan))
+                                   kit=E.grid_kit(plan), keep_pending=same_take and replace_draft != "drums")
         self._fit_dock()
-        self.pianoroll.load_plan(pattern)
+        self.pianoroll.load_plan(pattern, keep_pending=same_take, replace_draft=replace_draft)
         self._update_pos_badge(self._seek_s)
 
     # ------------------------------------------------------------------ partial stem edits
-    def _run_partial_update(self, label_txt: str, changed_part: str | None, transform_fn, render_parts: list[str] | None):
+    def _run_partial_update(self, label_txt: str, changed_part: str | None, transform_fn,
+                            render_parts: list[str] | None, replace_draft=None):
         if not self.plan or not self._unit_proc_stems or self._busy_now:
             return
         base_plan = dict(self.plan)
@@ -3164,14 +3247,15 @@ class BeatMakerPanel(QScrollArea):
                     todo = list(E.PARTS)
             bundle = self._render_session(new_plan, task, mutes, previous=cur_stems,
                                           parts=todo, reuse=reuse, arranged=arranged)
-            return gen, new_plan, bundle
+            return gen, new_plan, bundle, replace_draft
 
         run_task(job, self._after_part, self._err, lambda t, f: self._progress(t, f))
 
     def reroll(self, part):
         if not self.plan or self._busy_now:
             return
-        if workstation.has_written_part(self.plan, part):
+        pending = self.sequencer.has_pending() if part == "drums" else self.pianoroll.has_pending(part)
+        if pending or workstation.has_written_part(self.plan, part):
             name = E.PART_LABEL[part].lower()
             if QMessageBox.question(self, "Replace edits?", f"Replace your {name} edits with a new performance?",
                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
@@ -3183,11 +3267,26 @@ class BeatMakerPanel(QScrollArea):
             deps.append("counter")
         self._run_partial_update(
             f"New {E.PART_LABEL[part].lower()}…", part,
-            lambda pl: E.reroll(pl, part, self.brain), deps,
+            lambda pl: E.reroll(pl, part, self.brain), deps, part,
         )
 
+    def _update_notes(self, label, part, transform, render_parts):
+        if not self.pianoroll.has_pending(part):
+            self._run_partial_update(label, part, transform, render_parts)
+            return
+        # After confirmation, apply only this instrument before changing its
+        # octave or one chord. A failed render leaves the original draft open.
+        written = {part: self.pianoroll.canvas.export_tuples(part)}
+        self._run_partial_update(label, part, lambda pl: transform(E.apply_note_edits(pl, written)),
+                                 render_parts, replace_draft=part)
+
     def shift_octave(self, part: str, delta: int):
-        self._run_partial_update(
+        if self.pianoroll.has_pending(part) and QMessageBox.question(
+                self, "Apply notes?", f"Apply your pending {E.PART_LABEL[part].lower()} notes and shift them "
+                f"{'up' if delta > 0 else 'down'} an octave?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self._update_notes(
             f"Shifting {E.PART_LABEL[part].lower()} {'up' if delta > 0 else 'down'} an octave…",
             part, lambda pl: E.shift_part_octave(pl, part, delta), [part],
         )
@@ -3195,17 +3294,21 @@ class BeatMakerPanel(QScrollArea):
     def _can_replace_chord(self, bar_idx):
         if not self.plan or self._busy_now:
             return False
-        if "chords" not in self.plan.get("edited_parts", ()):
+        if self.pianoroll.has_pending("chords"):
+            message = f"Apply your pending chord notes and replace the chord in bar {bar_idx + 1}?"
+        elif "chords" in self.plan.get("edited_parts", ()):
+            message = f"Replace the chords you wrote in bar {bar_idx + 1}?"
+        else:
             return True
         return QMessageBox.question(
-            self, "Replace edits?", f"Replace the chords you wrote in bar {bar_idx + 1}?",
+            self, "Replace edits?", message,
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
 
     def _step_chord(self, bar_idx: int, delta: int):
         if not self._can_replace_chord(bar_idx):
             return
         cur_deg = self.plan["progression"][bar_idx % len(self.plan["progression"])]
-        self._run_partial_update(
+        self._update_notes(
             f"Updating Bar {bar_idx + 1} chord…", "chords",
             lambda pl: E.update_chord_bar(pl, bar_idx, degree=(cur_deg + delta) % 7),
             ["chords", "bass", "counter"],
@@ -3214,7 +3317,7 @@ class BeatMakerPanel(QScrollArea):
     def _set_chord_quality(self, bar_idx: int, quality: str):
         if not self._can_replace_chord(bar_idx):
             return
-        self._run_partial_update(
+        self._update_notes(
             f"Updating Bar {bar_idx + 1} voicing…", "chords",
             lambda pl: E.update_chord_bar(pl, bar_idx, quality=quality),
             ["chords"],
@@ -3225,6 +3328,7 @@ class BeatMakerPanel(QScrollArea):
         self._run_partial_update(
             "Updating the hooks…" if hooks else f"Updating {len(grid_bars)}-bar drum pattern and bass…", "drums",
             lambda pl: E.apply_drum_grid_bars(pl, grid_bars, hooks_only=hooks), ["drums", "bass"],
+            replace_draft="drums",
         )
 
     def _apply_pianoroll_edits(self, updates: dict[str, list[tuple]]):
@@ -3296,14 +3400,14 @@ class BeatMakerPanel(QScrollArea):
         self._run_partial_update(f"Changing {E.PART_LABEL[part].lower()} sound…", part, _upd, [part])
 
     def _after_part(self, res):
-        gen, plan, (stems, unit_proc, fx_stem, mix) = res
+        gen, plan, (stems, unit_proc, fx_stem, mix), replace_draft = res
         if gen != self._render_gen:
             return
         self._busy(False)
         if self._playing:
             self._seek_s = self._current_playhead_s()
         self.plan, self.stems, self._unit_proc_stems, self._fx_stem, self.mix = plan, stems, unit_proc, fx_stem, mix
-        self._sync_ui_from_plan(reset_seek=False)
+        self._sync_ui_from_plan(reset_seek=False, replace_draft=replace_draft)
         QTimer.singleShot(0, self, self._unclip_sound_controls)
         if self._changed_part and self._changed_part in self.part_rows:
             glass.flash(self.part_rows[self._changed_part][0], theme.BLUE, 22)
@@ -3548,15 +3652,18 @@ class BeatMakerPanel(QScrollArea):
     def save_plan_file(self):
         if not self.plan:
             return
+        title = audio_io.portable_basename(self.plan.get("title"), "Beat", 112)
         path, _ = QFileDialog.getSaveFileName(self, "Save Beat Maker Plan",
-                                              f"{self.plan['title']}.sibbeat.json", "SIB Beat Plan (*.sibbeat.json *.json)")
+                                              f"{title}.sibbeat.json", "SIB Beat Plan (*.sibbeat.json *.json)")
         if path:
             try:
+                delivery.check_destination(self.state.project if self.state else None, path, ".json")
                 plan = self._file_copy()
                 if plan is None:
                     return
-                E.save_plan_json(workstation.exchange_plan(plan), path)
-            except (OSError, ValueError) as exc:
+                with delivery.staged_file(path) as staged:
+                    E.save_plan_json(workstation.exchange_plan(plan), staged)
+            except (OSError, ValueError, RuntimeError, TypeError) as exc:
                 self._err(str(exc))
                 return
             self._status(f"Saved editable beat plan: {os.path.basename(path)}")
@@ -3580,6 +3687,9 @@ class BeatMakerPanel(QScrollArea):
         plan.pop("_fallbacks", None)
         source = self._take_ref if choice >= 0 else self.ref
         plan = workstation.playback_plan(plan, desktop=True, reference=self._matches_reference(plan, source))
+        # An uncached switch within the current group is still the same idea.
+        if choice < 0:
+            self.include_voice.setChecked(False)
         theme = plan.get("songbook") or {}
         self.theme_picker.setCurrentIndex(max(0, self.theme_picker.findData(theme.get("id"))))
         self.theme_mode.setCurrentIndex(max(0, self.theme_mode.findData(theme.get("mode"))))
@@ -3680,8 +3790,14 @@ class BeatMakerPanel(QScrollArea):
             rate = project.sr
         else:
             rate = sr
-            path, _ = QFileDialog.getSaveFileName(self, "Save recording mix", title+".wav", "WAV (*.wav)")
+            safe = audio_io.portable_basename(title, "Beat - Recording", 112)
+            path, _ = QFileDialog.getSaveFileName(self, "Save recording mix", safe+".wav", "WAV (*.wav)")
             if not path:
+                return
+            try:
+                delivery.check_destination(project, path, ".wav")
+            except ValueError as exc:
+                self._err(str(exc))
                 return
         self._busy(True, "Preparing the recording mix…")
 
@@ -3690,7 +3806,8 @@ class BeatMakerPanel(QScrollArea):
             audio = E.recording_mix(plan, units, fx, sr, output_sr=rate)
             if insert:
                 return audio
-            E.voices.save_mix(path, audio, rate, plan)
+            with delivery.staged_file(path) as staged:
+                E.voices.save_mix(staged, audio, rate, plan)
 
         def done(audio):
             self._busy(False)
@@ -3704,7 +3821,10 @@ class BeatMakerPanel(QScrollArea):
         """Put rendered audio on beat tracks (one undo step) and place section markers."""
         from ..core.project import Clip, Marker
         p = self.state.project
-        old = [t for t in p.beat_tracks() if t.clips and not t.mute]
+        if not items or not any(np.any(audio) for _, audio in items):
+            self._err("No audio is audible. Check the Beat Maker mutes, solos and levels.")
+            return
+        old = [t for t in p.beat_tracks() if t.clips and (not t.mute or t.solo)]
         mute_old = False
         if old:
             names = ", ".join(t.name for t in old[:3]) + ("…" if len(old) > 3 else "")
@@ -3717,21 +3837,26 @@ class BeatMakerPanel(QScrollArea):
             if ans == QMessageBox.Cancel:
                 return
             mute_old = ans == QMessageBox.Yes
-        self.state.push_undo("Add generated beat")
-        for t in old if mute_old else []:
-            t.mute = True
         source_rate = source_rate or self.sr
-        for name, a in items:
-            if source_rate != p.sr:
-                from ..core.beatgen.sounds import _resample
-                a = _resample(a, source_rate, p.sr)
-            fid = p.pool.add_array(np.asarray(a, np.float32), name)
-            empty = next((t for t in p.beat_tracks() if not t.clips), None)
+        from ..core.beatgen.sounds import _resample
+        try:
+            ids = p.pool.add_arrays((_resample(a, source_rate, p.sr) if source_rate != p.sr else a, name)
+                                    for name, a in items)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._err(f"Could not add the beat. {exc}")
+            return
+        self.state.push_undo("Add generated beat")
+        added = []
+        for (name, _), fid in zip(items, ids):
+            empty = next((t for t in p.beat_tracks() if not t.clips and not t.mute), None)
             tr = empty or p.add_track(name[:40], "beat", index=len(p.beat_tracks()))
             tr.name = name[:40]
             tr.clips.append(Clip(fid, 0, len(p.pool.get(fid)), 0, name=name))
+            added.append(tr)
+        solo = p.route_generated_tracks(added, old if mute_old else ())
         p.bpm = self.plan["bpm"]
         p.beat_offset_s = 0.0
+        p.time_sig = 4
         p.key_root, p.key_scale = self.plan["root"], self.plan["scale"].title()
         p.a4 = 440.
         from ..core.automatch import lock_beat
@@ -3741,13 +3866,13 @@ class BeatMakerPanel(QScrollArea):
             self.win.auto.sync()
         secs = E.section_markers(self.plan)
         placed_markers = 0
-        if len(secs) > 1:
-            if mute_old or not p.markers:
-                p.markers = [mk for mk in p.markers if getattr(mk, "kind", "") != "section"]
-                for t_s, label in secs:
-                    p.markers.append(Marker(int(round(t_s * p.sr)), label, kind="section"))
-                p.markers.sort(key=lambda m: m.pos)
-                placed_markers = len(secs)
+        if mute_old:
+            p.markers = [mk for mk in p.markers if mk.kind != "section"]
+        if len(secs) > 1 and not any(mk.kind == "section" for mk in p.markers):
+            for t_s, label in secs:
+                p.markers.append(Marker(int(round(t_s * p.sr)), label, kind="section"))
+            p.markers.sort(key=lambda m: m.pos)
+            placed_markers = len(secs)
         p.dirty = True
         self.state.tracks_changed.emit()
         self.state.modified()
@@ -3756,13 +3881,14 @@ class BeatMakerPanel(QScrollArea):
             self.win.timeline.rebuild()
         self._status(f"Added '{self.plan['title']}' to the song ({'stems' if as_stems else 'one track'})"
                      + (", muted the old beat" if mute_old else "")
+                     + (", included in Solo" if solo else "")
                      + (f", placed {placed_markers} section markers" if placed_markers else "") + ". Undo with Ctrl+Z.")
         glass.flash(self.add_btn, theme.TEAL, 24)
 
     def export_stems_folder(self):
         if not self.plan or not self._unit_proc_stems:
             return
-        folder = QFileDialog.getExistingDirectory(self, "Choose folder for Stems Pack")
+        folder = QFileDialog.getExistingDirectory(self, "Choose parent folder for a new Stems Pack")
         if not folder:
             return
         try:
@@ -3773,36 +3899,48 @@ class BeatMakerPanel(QScrollArea):
         if plan is None:
             return
         plan["gains"] = self._gains()
+        plan["mixer"] = self._mixer()
         stems, mix, sr = self.stems, self.mix, self.sr
         processed = self._unit_proc_stems, self._fx_stem
-        mutes = self._muted_parts()
         self._busy(True, "Exporting 24-bit WAV Stems Pack + MIDI…")
 
         def job(_task):
-            written = E.export_stems_pack(plan, stems, mix, sr, folder, mutes=mutes, processed=processed)
-            workstation.stem_metadata(plan, workstation.exchange_plan(plan), written)
-            return written
+            return delivery.write_beat_stems(folder, plan, stems, mix, sr, processed=processed)
 
-        def done(written):
+        def done(result):
+            count, destination = result
             self._busy(False)
-            self._status(f"Exported {len(written)} files (stems + mix + MIDI + .sibbeat) to {folder}")
+            self._status(f"Exported {count} files (stems + mix + MIDI + .sibbeat) to {destination}")
         run_task(job, done, self._err, lambda t, f: self._progress(t, f))
 
     def save_wav(self):
         if self.mix is None:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Save beat", f"{self.plan['title']}.wav", "WAV (*.wav)")
+        title = audio_io.portable_basename(self.plan.get("title"), "Beat", 112)
+        path, _ = QFileDialog.getSaveFileName(self, "Save beat", f"{title}.wav", "WAV (*.wav)")
         if path:
-            import soundfile as sf
-            E.voices.save_mix(path,self.mix,self.sr,self.plan)
+            try:
+                delivery.check_destination(self.state.project if self.state else None, path, ".wav")
+                with delivery.staged_file(path) as staged:
+                    E.voices.save_mix(staged, self.mix, self.sr, self.plan)
+            except (OSError, ValueError, RuntimeError, TypeError) as exc:
+                self._err(str(exc))
+                return
             self._status(f"Saved {os.path.basename(path)}")
 
     def save_midi(self):
         if not self.plan:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export MIDI", f"{self.plan['title']}.mid", "MIDI (*.mid)")
+        title = audio_io.portable_basename(self.plan.get("title"), "Beat", 112)
+        path, _ = QFileDialog.getSaveFileName(self, "Export MIDI", f"{title}.mid", "MIDI (*.mid)")
         if path:
-            E.write_midi(workstation.exchange_plan(self.plan), path)
+            try:
+                delivery.check_destination(self.state.project if self.state else None, path, ".mid", ".midi")
+                with delivery.staged_file(path) as staged:
+                    E.write_midi(workstation.exchange_plan(self.plan), staged)
+            except (OSError, ValueError, RuntimeError, TypeError) as exc:
+                self._err(str(exc))
+                return
             self._status(f"Saved {os.path.basename(path)}: open it in any DAW")
 
     # ------------------------------------------------------------------ brain

@@ -1,6 +1,8 @@
 """Tuning and attack preparation for the recorded instruments in Studio depth."""
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 
@@ -33,6 +35,10 @@ _FRONT = {"strings": 56, "cello": 46, "solo": 28, "harmonica": 24,
           "glass": 42, "flute": 30, "clarinet": 34, "horn": 44, "brass": 32}
 SUSTAINED = frozenset(_FRONT) | {"sax", "trumpet", "ocarina", "organ"}
 
+# Keep the original short strokes on styles with and without Studio depth.
+SECTION_BOW = 4
+SECTION_BOW_PLAIN = 5
+
 
 def enabled(plan, part):
     from . import studio_depth
@@ -46,8 +52,25 @@ def alignment(plan, part, sound=None):
     """Select the saved sampler preparation, also for an alternate player."""
     if sound is not None:
         plan = dict(plan, sounds=dict(plan["sounds"], **{part: sound}))
+    design = plan.get("design") or {}
+    if (part == "chords" and design.get("song_pocket") == 1
+            and plan["sounds"].get(part) == "live:strings" and plan.get("humanize", .2) > 0
+            and part not in plan.get("edited_parts", ()) and plan.get("chord_rhythm") != "stabs"):
+        from . import song_lead, songcraft
+        if song_lead.active(plan):
+            if design.get("bow_lines") == 1 and enabled(plan, part):
+                return SECTION_BOW
+            # Drill and other styles without a Studio depth control don't
+            # have the bow_lines flag. Respect an explicit detached attack.
+            if not songcraft.supported(plan) and not re.search(
+                    r"\b(?:staccato|spiccato|detached|short (?:strings|bows|violins))\b",
+                    plan.get("idea") or "", re.I):
+                return SECTION_BOW_PLAIN
     if not enabled(plan, part):
         return 0
+    if ((plan.get("design") or {}).get("bow_lines") == 1 and part in ("melody", "counter")
+            and plan["sounds"][part] == "live:strings" and plan.get("humanize", .2) > 0):
+        return 3
     if ((plan.get("design") or {}).get("recorded_attack") == 1
             and plan["sounds"][part] in ("live:glass", "live:ocarina")):
         return 2
@@ -57,6 +80,78 @@ def alignment(plan, part, sound=None):
 def shift(file, semitones):
     cents = _CENTS.get(file)
     return semitones + cents/100. if cents else semitones
+
+
+def section_group(note, velocity, group, index):
+    """Use the recorded lower section below the violin's open G string."""
+    if note < 55:
+        if any(abs(root-note) <= 3 for root in index.get("cello", ())):
+            return "cello"
+    elif velocity < 94 and any(abs(root-note) <= 3 for root in index.get("strings_soft", ())):
+        return "strings_soft"
+    return group
+
+
+def section_pressure(wave, sr):
+    """Measure one section recording, retaining its bow motion and vibrato."""
+    block = max(1, round(.02*sr))
+    frames = min(140, len(wave)//block)
+    if frames < 11:
+        return 0, (0,), (1.,)
+    x = wave[:frames*block].reshape(frames, -1)
+    power = np.einsum("ij,ij->i", x, x)/x.shape[1]
+    # The quiet ensemble takes build for up to two seconds. Ease that
+    # slow crescendo over a broad window rather than riding each cycle.
+    level = np.sqrt(np.convolve(power, np.full(11, 1./11.), mode="valid"))
+    trim = min(21, int(np.argmax(level > .056)))
+    time = (np.arange(len(level))+5-trim)*block
+    gain = np.clip((.102/np.maximum(.015, level))**.78, .33, 1.68)
+    gain *= np.interp(time/sr, (0., .18, .48, 1.65), (.88, .91, 1., .87))
+    return trim*block, time, gain
+
+
+def section_attack(phrase, sr, note, velocity, time, gain):
+    """Ease independent bows into a chord, leaving the original gate and tail intact."""
+    phrase *= np.interp(np.arange(len(phrase)), time, gain).astype(np.float32)[:, None]
+    rise = max(1, round(sr*(.142-.0006*(velocity-60)+.008*(note % 4))))
+    end = min(rise, len(phrase))
+    phrase[:end] *= np.sin(np.arange(end, dtype=np.float32)*(.5*np.pi/rise))[:, None]**2
+
+
+def bow_stroke(events, i, group, index):
+    """Keep a short down-bow at an entrance, then join the moving notes.
+
+    The soft section sample has a gentler bow than the detached take.
+    Judge the previous gap on the performed clock, including its swing.
+    A repeated pitch, leap or rest gives the section a new attack.
+    """
+    t, key, vel, length, _ = events[i]
+    if not i:
+        return group, False
+    at, previous, _, held, _ = events[i-1]
+    gap = t - at - held
+    joined = (0 < abs(key-previous) <= 4 and -.028 < gap < .096 and held >= .105
+              and length >= .144 and vel < 90)
+    if (joined and group == "strings_short"
+            and any(abs(p-key) <= 2 for p in index.get("strings_soft", ()))):
+        group = "strings_soft"
+    return group, joined
+
+
+def phrase_bow(wave, sr, group, joined, velocity):
+    """Carry pressure into a slur, softening the scrape on detached notes."""
+    if group == "strings_short":
+        end = min(len(wave), int(.19*sr))
+        if end:
+            amount = float(np.clip((102-velocity)/36, .15, 1.))
+            # The short articulation has a louder, brighter transient
+            # than the sustain. Ease the attack, retain the recorded tail.
+            wave[:end] *= np.linspace(1.-.43*amount, 1., end, dtype=np.float32)[:,None]
+    elif joined:
+        end = min(len(wave), int(sr*.32))
+        if end:
+            wave[:end] *= np.interp(np.arange(end), (0, .32*end, .78*end, end),
+                                    (.83, 1.08, 1.04, 1.)).astype(np.float32)[:,None]
 
 
 def prepare(wave, sr, name, *, group=None, align_attack=False):

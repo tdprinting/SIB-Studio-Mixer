@@ -137,23 +137,51 @@ def test_drift_buffer_keeps_two_clocks_in_step():
         assert max(fills) < 3 * buf.target and min(fills) > 0
 
 
-def test_engine_plays_live_racks_through_the_runner():
+def _reverb_engine(x):
     from sib_studio.gui.audio_engine import AudioEngine
     e = AudioEngine()
-    x = _voice(3.0)
     inst = new_instance("reverb", mix=40.0)
     rack = rt.LiveRack(SR, [inst], CTX)
     e.set_tracks([dict(id="v", off=0, data=x, volume_db=0.0, pan=0.0, audible=True, rack=rack)])
     e.pos = 0
     e.playing = True
+    return e, inst
+
+
+def test_reverb_runner_meets_two_ms_processing_budget():
+    # Retain the accelerated test's 2 ms budget for the actual work. Time both
+    # paths on one thread so scheduler delays cannot count against DSP speed.
+    e, _ = _reverb_engine(_voice(3.0))
+    r = e.runner
+    r.reposition(0, None)
+    r.running = True
+    while r.queued_frames < r.lead:
+        r._produce(r._queue)
+    out = np.zeros((512, 2), np.float32)
+    blocks = int(2.0 * SR / len(out))
+    start = time.thread_time()
+    for _ in range(blocks):
+        e._out_cb(out, len(out), None, None)
+        r._produce(r._queue)
+    elapsed = time.thread_time() - start
+    assert e.callback_errors == r.effect_errors == r.misses == 0, e.error
+    assert elapsed / blocks < 0.002
+
+
+def test_engine_plays_live_racks_through_the_runner():
+    x = _voice(3.0)
+    e, inst = _reverb_engine(x)
     e.runner.start(0)
     try:
         out = np.zeros((512, 2), np.float32)
         got = []
         for _ in range(int(2.0 * SR / 512)):
+            # The device consumes 512 samples per period. A 2 ms timer drained
+            # the 100 ms reserve in 18 ms and measured unrelated host stalls.
+            deadline = time.monotonic() + len(out) / SR
             e._out_cb(out, 512, None, None)
             got.append(out.copy())
-            time.sleep(0.002)
+            time.sleep(max(0, deadline - time.monotonic()))
         y = np.concatenate(got)
     finally:
         e.runner.stop()
@@ -161,5 +189,6 @@ def test_engine_plays_live_racks_through_the_runner():
     ref = REGISTRY["reverb"].fn(x.copy(), SR, {**REGISTRY["reverb"].defaults(), **inst["params"]}, CTX)
     k = int(0.5 * SR)
     n = len(y)
+    assert e.callback_errors == e.runner.effect_errors == 0, e.error
     assert e.runner.misses <= 2
     assert _err_db(y[k:n], ref[k:n]) < -30

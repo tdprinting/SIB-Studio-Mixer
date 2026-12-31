@@ -134,7 +134,7 @@ def choose_keys(plan, requested, parsed, *, automatic):
                                     "synth:drift", "synth:halo", "synth:velvet"):
         pool = ("live:felt", "synth:tapekeys", "synth:prism", "live:stage73")
     else:
-        pool = ("synth:velvet", "synth:halo", "live:strings", "synth:drift")
+        pool = ("synth:velvet", "synth:drift", "live:strings")
     candidates = [sid for sid in pool if sid in choices]
     if candidates:
         return candidates[(plan["arrangement_seed"] // 19) % len(candidates)]

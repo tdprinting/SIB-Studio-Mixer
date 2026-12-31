@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QLabel, QLineE
                                QFrame, QComboBox)
 
 from . import glass, theme
-from .widgets import fmt_time
+from .widgets import fmt_time, bind_mixer_slider
 from ..core import dsp
 from ..core.presets import ROLES
 
@@ -176,7 +176,7 @@ class Ruler(QWidget):
             a, b = sorted((self._loop_drag, s))
             if self.state.snap:
                 a, b = self.state.project.snap(a, 1), self.state.project.snap(b, 1)
-            self._loop_preview = (a, b)
+            self._loop_preview = (max(0, a), max(0, b))
             self.update()
         elif self._scrub:
             self.state.set_playhead(s)
@@ -226,6 +226,7 @@ class TrackHeader(QFrame):
         lay.setSpacing(3)
         top = QHBoxLayout()
         self.name = QLineEdit(track.name)
+        self.name.setAccessibleName(f"Track name, {track.name}")
         self.name.setFrame(False)
         self.name.editingFinished.connect(self._rename)
         top.addWidget(self.name, 1)
@@ -249,6 +250,7 @@ class TrackHeader(QFrame):
             self.r.setStyleSheet("padding: 0px;")
             btns.addWidget(self.r)
             self.role = QComboBox()
+            self.role.setAccessibleName(f"{track.name} vocal role")
             self.role.addItems([r for r in ROLES if r != "Beat"])
             self.role.setCurrentText(track.role)
             self.role.currentTextChanged.connect(self._role)
@@ -274,6 +276,7 @@ class TrackHeader(QFrame):
         self.vol = QSlider(Qt.Horizontal)
         self.vol.setRange(-600, 120)
         self.vol.setValue(int(track.volume_db * 10))
+        bind_mixer_slider(self.vol, state, f"{track.name} volume")
         self.vol.setToolTip("Volume")
         self.vol.valueChanged.connect(self._vol)
         self.vol_lbl = QLabel(f"{track.volume_db:+.1f}")
@@ -281,8 +284,9 @@ class TrackHeader(QFrame):
         self.pan = QSlider(Qt.Horizontal)
         self.pan.setRange(-100, 100)
         self.pan.setValue(int(track.pan * 100))
+        bind_mixer_slider(self.pan, state, f"{track.name} pan")
         self.pan.setFixedWidth(54)
-        self.pan.setToolTip("Pan (double-click a slider to reset)")
+        self.pan.setToolTip("Pan left or right")
         self.pan.valueChanged.connect(self._pan)
         row.addWidget(self.vol, 1)
         row.addWidget(self.vol_lbl)
@@ -301,6 +305,7 @@ class TrackHeader(QFrame):
         b = QToolButton()
         b.setText(text)
         b.setToolTip(tip)
+        b.setAccessibleName(f"{self.track.name} {tip}")
         b.setCheckable(True)
         b.setChecked(checked)
         b.setObjectName("tiny")  # theme drops the 10px padding, or the label is clipped
@@ -322,20 +327,22 @@ class TrackHeader(QFrame):
             self.state.tracks_changed.emit()
 
     def _mute(self, v):
+        self.state.push_undo(f"{'Mute' if v else 'Unmute'} {self.track.name}")
         self.track.mute = v
         self.state.track_params.emit(self.track.id)
 
     def _solo(self, v):
+        self.state.push_undo(f"{'Solo' if v else 'Unsolo'} {self.track.name}")
         self.track.solo = v
         self.state.track_params.emit(self.track.id)
 
     def _arm(self, v):
+        self.track.armed = v
         if v:
             for t in self.state.project.tracks:
                 if t is not self.track and t.armed:
                     t.armed = False
             self.state.tracks_changed.emit()
-        self.track.armed = v
         self.state.set_current_track(self.track.id)
         self.state.track_params.emit(self.track.id)
 
@@ -344,8 +351,13 @@ class TrackHeader(QFrame):
         self.state.push_undo("Change role")
         self.track.role = r
         d = ROLE_DEFAULTS.get(r, {})
-        self.vol.setValue(int(d.get("volume_db", 0) * 10))
-        self.pan.setValue(int(d.get("pan", 0) * 100))
+        # The role and its default mix are a single undoable choice.
+        self.track.volume_db, self.track.pan = d.get("volume_db", 0), d.get("pan", 0)
+        for slider, value in ((self.vol, self.track.volume_db * 10), (self.pan, self.track.pan * 100)):
+            slider.blockSignals(True)
+            slider.setValue(int(value))
+            slider.blockSignals(False)
+        self.vol_lbl.setText(f"{self.track.volume_db:+.1f}")
         self.state.set_current_track(self.track.id)
         self.kind.set_track(self.track)
         self.state.vocal_layer_changed.emit(self.track.id)
@@ -380,6 +392,7 @@ class TrackHeader(QFrame):
             self.state.view_changed.emit()
 
     def _fx(self, v):
+        self.state.push_undo(f"{'Enable' if v else 'Bypass'} {self.track.name} effects")
         self.track.fx_bypass = not v
         self.state.modified([self.track.id])
 
@@ -409,7 +422,22 @@ class Lanes(QWidget):
         state.view_changed.connect(self.invalidate)
         state.playhead_moved.connect(lambda *_: self.update())
         state.selection_changed.connect(self.invalidate)
+        state.project_replaced.connect(self._cancel_drag)
         self.context_menu_cb = None
+
+    def _cancel_drag(self):
+        self._drag = None
+
+    def _current_drag(self):
+        d = self._drag
+        if d and (track := d.get("track")) is not None:
+            project = self.state.project
+            # Undo, a project switch or a shortcut can remove the object the
+            # mouse pressed before Qt sends the next move or release.
+            if (not project or project.track(track.id) is not track
+                    or ("clip" in d and d["clip"] not in track.clips)):
+                self._cancel_drag()
+        return self._drag
 
     def invalidate(self):
         self._dirty = True
@@ -442,10 +470,14 @@ class Lanes(QWidget):
             x0, x1 = self.view.x_of(c.start), self.view.x_of(c.end)
             if x0 - 2 <= x <= x1 + 2:
                 local_y = y - ty
-                if local_y < 14 and abs(x - (x0 + c.fade_in / self.view.spp)) < 7:
-                    return t, c, "fadein"
-                if local_y < 14 and abs(x - (x1 - c.fade_out / self.view.spp)) < 7:
-                    return t, c, "fadeout"
+                if local_y < 14:
+                    near_in = abs(x - (x0 + c.fade_in / self.view.spp))
+                    near_out = abs(x - (x1 - c.fade_out / self.view.spp))
+                    if min(near_in, near_out) < 7:
+                        # A partial fade can fill the fragment. Prefer its
+                        # active handle over the empty one at the same pixel.
+                        outgoing = near_out < near_in or (near_out == near_in and c.fade_out and not c.fade_in)
+                        return t, c, "fadeout" if outgoing else "fadein"
                 if x - x0 < EDGE_PX:
                     return t, c, "left"
                 if x1 - x < EDGE_PX:
@@ -459,7 +491,7 @@ class Lanes(QWidget):
             return s
         step, div = _grid_step(p, self.view.spp)
         off = p.beat_offset_s * p.sr
-        return int(round((s - off) / step) * step + off)
+        return max(0, int(round((s - off) / step) * step + off))
 
     # ---------------------------------------------------------- painting
     def paintEvent(self, e):
@@ -737,13 +769,14 @@ class Lanes(QWidget):
                     self._commit_envelope(t, lane, points)
                 return
             if e.button() == Qt.LeftButton:
-                self.state.push_undo(f"{AUTOMATION_LABELS[lane]} automation")
+                existing = i is not None
                 if i is None:
+                    self.state.push_undo(f"{AUTOMATION_LABELS[lane]} automation")
                     i = len(points)
                     points.append([max(0, int(self.view.s_of(x))), self._y_to_db(y, ty, th, lane)])
-                t.set_envelope(lane, points)
+                    t.set_envelope(lane, points)
                 self._drag = dict(mode="auto", track=t, lane=lane, points=points, idx=i, ty=ty, th=th,
-                                  started=True, x0=x, moving=[])
+                                  started=True, x0=x, y0=y, moving=[], pending=existing)
                 self.invalidate()
                 return
         if e.button() == Qt.RightButton:
@@ -756,8 +789,16 @@ class Lanes(QWidget):
         ctrl = bool(e.modifiers() & Qt.ControlModifier)
         shift = bool(e.modifiers() & Qt.ShiftModifier)
         if c is not None and not (shift and not ctrl and zone == "body"):
+            # Cut and Delete give a time range priority. Never leave an older
+            # range (including Select All) armed behind the clicked clip.
+            self.state.sel_end = self.state.sel_start
+            self.state.sel_tracks.clear()
             if ctrl:
                 self.state.selected_clips ^= {c.id}
+                if c.id not in self.state.selected_clips:
+                    self._cancel_drag()
+                    self.state.selection_changed.emit()
+                    return
             elif c.id not in self.state.selected_clips:
                 self.state.selected_clips = {c.id}
             moving = []
@@ -765,12 +806,13 @@ class Lanes(QWidget):
                 for cc in tr.clips:
                     if cc.id in self.state.selected_clips:
                         moving.append((tr, cc, cc.start))
-            self._drag = dict(mode=zone, track=t, clip=c, s0=s, x0=x, started=False,
-                              orig=(c.start, c.length, c.src_in, c.fade_in, c.fade_out), moving=moving)
+            self._drag = dict(mode=zone, track=t, clip=c, s0=s, x0=x, y0=y, started=False,
+                              orig=(c.start, c.length, c.src_in), moving=moving,
+                              fades=(c.fade_curve("fade_in"), c.fade_curve("fade_out")))
             self.state.selection_changed.emit()
         else:
             self.state.selected_clips = set()
-            start = self._snap(s) if self.state.snap else s
+            start = self._snap(s) if self.state.snap else max(0, s)
             if shift and self.state.has_range:
                 if t:
                     self.state.sel_tracks.add(t.id)
@@ -780,7 +822,7 @@ class Lanes(QWidget):
                 self.state.sel_start, self.state.sel_end = anchor, start
             else:
                 self.state.sel_tracks = {t.id} if t else set()
-                self._drag = dict(mode="select", anchor=start, started=False, x0=x)
+                self._drag = dict(mode="select", anchor=start, started=False, x0=x, track=t)
                 self.state.sel_start = self.state.sel_end = start
             self.state.set_playhead(start)
             self.state.selection_changed.emit()
@@ -788,7 +830,7 @@ class Lanes(QWidget):
 
     def mouseMoveEvent(self, e):
         x, y = e.position().x(), e.position().y()
-        d = self._drag
+        d = self._current_drag()
         if d is None:
             t, c, zone = self.hit(x, y)
             cur = {"left": Qt.SizeHorCursor, "right": Qt.SizeHorCursor, "fadein": Qt.PointingHandCursor,
@@ -797,34 +839,55 @@ class Lanes(QWidget):
             return
         if not d["started"]:
             if abs(x - d["x0"]) < 3:
-                return
+                if d["mode"] != "body" or len(d["moving"]) != 1 or abs(y - d["y0"]) < 3:
+                    return
+                target, _, _ = self.track_at(y)
+                if target is None or target is d["track"] or target.kind != d["track"].kind:
+                    return
             d["started"] = True
             if d["mode"] != "select":
                 self.state.push_undo({"body": "Move clip", "left": "Trim clip", "right": "Trim clip"}.get(d["mode"], "Fade"))
         s = self.view.s_of(x)
         proj = self.state.project
         if d["mode"] == "auto":
-            d["points"][d["idx"]] = [max(0, int(s)), self._y_to_db(y, d["ty"], d["th"], d["lane"])]
+            point = [max(0, int(s)), self._y_to_db(y, d["ty"], d["th"], d["lane"])]
+            if d["pending"]:
+                # Merely clicking an existing handle must not clear Redo or
+                # replace its exact level with a rounded screen coordinate.
+                if (x, y) == (d["x0"], d["y0"]) or point == d["points"][d["idx"]]:
+                    return
+                d["pending"] = False
+                self.state.push_undo(f"{AUTOMATION_LABELS[d['lane']]} automation")
+                d["track"].set_envelope(d["lane"], d["points"])
+            d["points"][d["idx"]] = point
             self.invalidate()
             return
         if d["mode"] == "select":
-            self.state.sel_end = self._snap(s) if self.state.snap else s
+            self.state.sel_end = self._snap(s) if self.state.snap else max(0, s)
             t, _, _ = self.track_at(y)
-            if t is not None and (e.modifiers() & Qt.ShiftModifier or len(self.state.sel_tracks) > 0):
-                self.state.sel_tracks.add(t.id)
+            if t is not None:
+                if e.modifiers() & Qt.ShiftModifier or not d.get("track"):
+                    self.state.sel_tracks.add(t.id)
+                else:
+                    # Select the actual rectangle, even if the pointer jumped
+                    # across lanes or the user dragged back to narrow it.
+                    ids = [lane.id for lane in proj.tracks]
+                    first, last = sorted((ids.index(d["track"].id), ids.index(t.id)))
+                    self.state.sel_tracks = set(ids[first:last + 1])
             self.state.selection_changed.emit()
             return
         c = d["clip"]
-        st, ln, si, fi, fo = d["orig"]
+        st, ln, si = d["orig"]
         delta = s - d["s0"]
-        src_len = len(proj.pool.get(c.file_id))
         if d["mode"] == "body":
             new_start = max(0, st + delta)
-            if self.state.snap and not (e.modifiers() & Qt.AltModifier):
+            if abs(x - d["x0"]) < 3:
+                new_start = st  # transferring lanes alone must not quantize the take
+            elif self.state.snap and not (e.modifiers() & Qt.AltModifier):
                 new_start = max(0, self._snap(new_start))
-            dd = new_start - st
+            dd = max(new_start - st, -min(s_orig for _, _, s_orig in d["moving"]))
             for tr, cc, s_orig in d["moving"]:
-                cc.start = max(0, s_orig + dd)
+                cc.start = s_orig + dd
             # vertical move to another track of the same kind
             t2, _, _ = self.track_at(y)
             if t2 is not None and t2 is not d["track"] and t2.kind == d["track"].kind and len(d["moving"]) == 1:
@@ -835,23 +898,31 @@ class Lanes(QWidget):
                 self.state.set_current_track(t2.id)
         elif d["mode"] == "left":
             ns = self._snap(st + delta) if self.state.snap else st + delta
-            dd = int(np.clip(ns - st, -si, ln - 64))
+            dd = int(np.clip(ns - st, -min(si, st), max(0, ln - 64)))
             c.start, c.src_in, c.length = st + dd, si + dd, ln - dd
         elif d["mode"] == "right":
             ne = self._snap(st + ln + delta) if self.state.snap else st + ln + delta
-            c.length = int(np.clip(ne - st, 64, src_len - si))
+            src_len = len(proj.pool.get(c.file_id))
+            c.length = int(np.clip(ne - st, min(64, ln), max(ln, src_len - si)))
         elif d["mode"] == "fadein":
-            c.fade_in = int(np.clip(s - c.start, 0, c.length - c.fade_out))
+            c.fade_in = int(np.clip(s - c.start, 0, max(0, c.length - c.fade_out)))
+            c.fade_in_curve = None
         elif d["mode"] == "fadeout":
-            c.fade_out = int(np.clip(c.end - s, 0, c.length - c.fade_in))
+            c.fade_out = int(np.clip(c.end - s, 0, max(0, c.length - c.fade_in)))
+            c.fade_out_curve = None
+        if d["mode"] in ("left", "right"):
+            c.set_fade_window("fade_in", *d["fades"][0])
+            c.set_fade_window("fade_out", *d["fades"][1])
         self.invalidate()
 
     def mouseReleaseEvent(self, e):
-        d = self._drag
+        d = self._current_drag()
         self._drag = None
         if d is None:
             return
         if d["mode"] == "auto":
+            if d["pending"]:
+                return
             points = d["points"]
             moved = points.pop(d["idx"])
             self._commit_envelope(d["track"], d["lane"], [*points, moved])

@@ -16,7 +16,7 @@ import numpy as np
 from .. import analysis, dsp
 from . import rap, texture, motion, interplay, guitar, balance, ambience, flow, continuity, production_mix, studio_depth, sends
 from .drums import apply_swing, swing_for
-from . import country_trap, echo_pocket
+from . import country_player, country_trap, echo_pocket
 
 
 def _eq(x, sr, *bands):
@@ -64,7 +64,14 @@ def drums_bus(d, sr, plan, hits=()):
     modern = balance.active(plan)
     soft = continuity.active(plan) and "drums" not in plan.get("edited_parts", ())
     natural = plan["style"] == "country" and not country_trap.active(plan)
+    acoustic = natural and country_player.phrasing(plan, "drums")
+    train = acoustic and country_player.kit(plan) == "train"
+    brushes = acoustic and not train
+    wire = brushes and plan["sounds"]["drums"] == "kit:brushroom"
+    from . import song_lead
     support = production_mix.active(plan) and not natural
+    focused = (support and song_lead.active(plan) and "drums" not in plan.get("edited_parts", ())
+               and plan.get("style") in (*song_lead.RAP, *song_lead.SOUL))
     strokes = production_mix.kit_attacks(plan, hits, sr)
     mic = production_mix.kit_presence(plan)
     send = sends.route(plan, "drums")
@@ -76,22 +83,48 @@ def drums_bus(d, sr, plan, hits=()):
             a = a[:, :1]
         if v == "kick":
             a = dsp.highpass(a, sr, 30)
-            a = _eq(a, sr, ("lowshelf", 60, 2.0, 0.7), ("peak", 350, -3.0, 1.2), ("peak", 4000, 2.0, 1.0))
-            a = dsp.transient_shaper(a, sr, attack_db=1.25 if support else 3.0)
+            if wire:
+                # This shorter beater already has a quiet low end.
+                a = _eq(a, sr, ("peak", 84, -1.6, 1.1))
+            elif brushes:
+                # The low string, upright and felt beater share the downbeat.
+                # Keep the beater audible without adding a fourth bass note.
+                a = _eq(a, sr, ("peak", 153, -2.8, 1.35), ("peak", 350, -2., 1.2))
+            else:
+                a = _eq(a, sr, ("lowshelf", 60, 2.0, 0.7), ("peak", 350, -3.0, 1.2), ("peak", 4000, 2.0, 1.0))
+            a = dsp.transient_shaper(a, sr, attack_db=.65 if brushes else 1.25 if support else 3.0)
             production_mix.kick_attack(plan, a, hits, sr)
             g = 1.0
         elif v in ("snare", "clap", "snap"):
             a = dsp.highpass(a, sr, 140)
-            a = _eq(a, sr, ("peak", 220, 1.5, 1.0), ("peak", 5000, .25 if soft else 2.5, 0.9))
+            if train and v == "snare":
+                if plan["sounds"]["drums"] == "kit:brushroom":
+                    a = _eq(a, sr, ("peak", 340, -2.1, 1.1))
+                else:
+                    # A fast roll can turn these two shell resonances into
+                    # a pitched drone. Follow the tuning of this particular kit.
+                    tuning = plan["design"].get("kit_setup") or (0., 0.)
+                    ratio = 2**(tuning[1]/12.)
+                    a = _eq(a, sr, ("peak", 298*ratio, -5., 3.4), ("peak", 419*ratio, -5., 4.1))
+            elif wire and v == "snare":
+                a = _eq(a, sr, ("peak", 320, -1.7, 1.2))
+            elif brushes and v == "snare":
+                # The forte brush take has a pitched shell ring near 420 Hz
+                # before the plan's tuning. Keep the softer wire attack.
+                tuning = plan["design"].get("kit_setup") or (0., 0.)
+                ring = 419.*2**(tuning[1]/12.)
+                a = _eq(a, sr, ("peak", ring, -4.7, 4.5), ("highshelf", min(3500, sr*.29), 1., .8))
+            else:
+                a = _eq(a, sr, ("peak", 220, 1.5, 1.0), ("peak", 5000, .25 if soft else 2.5, 0.9))
             if v == "snare" and v in strokes and plan["style"] == "trap":
                 a = _eq(a, sr, ("peak", 220, -2., 1.1), ("highshelf", min(2700, sr*.31), 4.3, .73))
             elif v == "snare" and v in strokes and mic in ("velvet", "dry", "soft"):
                 # Keep the shell and lift the wire above the hat. The close
                 # mic is metered after this EQ, retaining its written accents.
-                wire = {"velvet": 3.6, "dry": 4.5, "soft": 5.6}[mic]
-                a = _eq(a, sr, ("highshelf", min(1850, sr*.22), wire, .72))
+                brightness = {"velvet": 3.6, "dry": 4.5, "soft": 5.6}[mic]
+                a = _eq(a, sr, ("highshelf", min(1850, sr*.22), brightness, .72))
             room_send += a * 0.5
-            g = 0.82 if v == "snare" else 0.7
+            g = (.68 if wire else .82) if v == "snare" else .7
             if plan.get("rhythm"):
                 g *= .77 if plan.get("direction") in ("night","story","haze") else .91
         elif v in ("hat", "openhat", "shaker"):
@@ -157,6 +190,8 @@ def drums_bus(d, sr, plan, hits=()):
             if v == "hat" and mic == "highway":
                 # Carry the eighths through the doubled strumming.
                 g *= 1.58
+            elif brushes and v in ("hat", "openhat"):
+                g *= 1.43
             if v in ("kick","snare","hat","rim","accents"):
                 room_send += a*.19
         if support:
@@ -168,6 +203,27 @@ def drums_bus(d, sr, plan, hits=()):
                 g *= .78
         if v in strokes:
             g = production_mix.strike_gain(plan, v, a, sr, strokes[v], g)
+        if train and v == "snare":
+            g *= .58 if plan["sounds"]["drums"] == "kit:brushroom" else .84
+        if wire and production_mix.active(plan) and song_lead.active(plan):
+            # The brush kit already has the shell and wire on one mic.
+            # Put its broad accent behind the fiddle and acoustic pick.
+            if v == "snare":
+                g *= .76
+            elif v == "hat":
+                g *= 1.1
+        if focused:
+            # Metering a 40 ms attack misses the length of a clap and
+            # the accumulated weight of tightly spaced hats. Preserve
+            # the stick velocities, fills and a strong centre kick.
+            if v in ("clap", "snare", "snap"):
+                g *= .79 if v == "clap" else .84
+                if v == "snare" and plan["sounds"]["drums"] == "kit:crossstick":
+                    g *= .79
+            elif v in ("hat", "openhat"):
+                g *= .77 if soft or plan["design"].get("lean") else .84
+            elif v == "rim":
+                g *= .86
         bus += a * g
         del a
     if send.level:
@@ -219,8 +275,11 @@ def bass_bus(a, sr, plan, kick_times_s):
 
 def music_bus(a, sr, plan, kind, duck, *, score=None):
     a = _st(a)
+    from . import song_lead
     studio = studio_depth.active(plan)
     automatic = studio and kind not in plan.get("edited_parts", ())
+    focused = (song_lead.active(plan) and production_mix.active(plan)
+               and kind not in plan.get("edited_parts", ()))
     send = sends.route(plan, kind)
     room = functools.partial(send.reverb, plan=plan, partitioned=studio)
     natural = bool((plan.get("playing") or {}).get("country"))
@@ -338,7 +397,15 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
             if lead_clock is not None:
                 lead_clock.protect(a, direct=direct)
             del direct
-        a = room(a, sr, decay_s=1.6, predelay_ms=30, mix=0.16)
+        if focused and automatic and recorded and send.room == "auto":
+            # A longer, quieter space behind held notes. Do not double
+            # echoes or turn up an explicitly selected room.
+            dark = plan.get("mood") in ("dark", "emotional", "sad", "mysterious", "romantic")
+            beats = 4.6 if dark else 3.3
+            decay = max(1.45, min(2.55, beats*60/plan["bpm"]))
+            a = room(a, sr, decay_s=round(decay, 2), predelay_ms=34, mix=.26 if dark else .195)
+        else:
+            a = room(a, sr, decay_s=1.6, predelay_ms=30, mix=0.16)
         a = dsp.stereo_width(a, 1.2)
         a = a * (1 - 0.3 * (1 - duck))
     if plan.get("direction"):
@@ -347,7 +414,7 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
         a = dsp.lowpass(a, sr, min(6500, sr * 0.45))
         if not send.dry:
             a = dsp.chorus(a, sr, rate_hz=0.3, depth_ms=1.5, delay_ms=8, mix=0.25)   # tape wow
-    if automatic:
+    if automatic or focused:
         studio_depth.focus(a, kind)
     if plan.get("rap"):
         from . import rap
@@ -551,7 +618,7 @@ def transition_track(plan, sections, sps, n, sr):
         if fx is None:
             fx = np.zeros((n, 2), np.float32)
         fx = ambience.add(fx, plan, sections, sps, sr)
-    if fx is not None and (plan.get("design") or {}).get("section_parts"):
+    if fx is not None and any((plan.get("design") or {}).get(k) for k in ("section_parts", "player_edits")):
         from . import arrangement
         studio_depth.close_tails(fx, sr, arrangement.section_rests(plan, sections, "fx"), sps*sr)
     return fx
@@ -571,26 +638,27 @@ def _transitions(plan, sections, sps, n, sr):
     kit = plan["sounds"]["drums"].partition(":")[2]
     if kit not in session.KITS or not session.installed():
         kit = None
-    if kit and not cfg.get("reverse", True) and not lofi:
+    if not cfg.get("reverse", True) and not lofi:
         return None
     fx = fx_track(sections, sps, n, sr, plan.get("arrangement_seed",plan["seed"]) if plan.get("rhythm")
                   else plan["seed"], lofi=lofi, recorded_kit=kit, groove=plan.get("rhythm"),
                   restrained=balance.active(plan), room=cfg.get("room") != "off", reverse=cfg.get("reverse", True),
-                  rests=studio_depth.hook_rests(plan, sections) if studio_depth.active(plan) else ())
+                  rests=studio_depth.hook_rests(plan, sections) if studio_depth.active(plan) else (),
+                  arrivals=studio_depth.arrivals(plan, sections))
     if texture.active(plan):
         fx *= .45
     return fx
 
 
 def fx_track(sections, sps, n, sr, seed, lofi=False, recorded_kit=None, groove=None, restrained=False,
-             *, rests=(), room=True, reverse=True):
+             *, rests=(), room=True, reverse=True, arrivals=None):
     """Risers & impacts into hooks and major section arrivals (+ optional lo-fi vinyl texture)."""
     out = np.zeros((n, 2), np.float32)
     bar = 0
     counts, hits = {}, {}
     pickups = {end: stop for stop, end, _ in rests}
     for i, (name, bars, energy, _parts) in enumerate(sections):
-        if (recorded_kit and not reverse) or (restrained and ("drums" not in _parts or not sections[i-1][3])):
+        if not reverse or (restrained and ("drums" not in _parts or not sections[i-1][3])):
             bar += bars
             continue
         if i > 0 and (name in ("Hook", "Loop B") or (sections[i - 1][0] == "Intro" and energy >= 0.7)):
@@ -598,7 +666,8 @@ def fx_track(sections, sps, n, sr, seed, lofi=False, recorded_kit=None, groove=N
             # Swell into the stop instead of putting the loud end of the
             # riser over the rest. Never borrow a prior muted section.
             start = int(pickups.get(boundary, boundary) * sps * sr)
-            floor = int((bar-sections[i-1][1])*16*sps*sr) if boundary in pickups else 0
+            floor = int((bar-sections[i-1][1])*16*sps*sr)
+            _, _, amount, length = (arrivals or {}).get(i, (1., 1., 1., 1.))
             if start <= floor:
                 bar += bars
                 continue
@@ -610,16 +679,17 @@ def fx_track(sections, sps, n, sr, seed, lofi=False, recorded_kit=None, groove=N
                 if groove and "roomRide" in session._zones():
                     voice = ("ride","crash","openhat")[(i+groove["orbit"])%3]
                 wave = session.hit(recorded_kit, voice, 95, sr, counts, hits)
-                size = min(start-floor, len(wave), int(sps * sr * (4 if name == "Loop B" else 8)))
+                size = min(start-floor, len(wave), int(sps * sr * (4 if name == "Loop B" else 8)*length))
                 if size > 1:
                     gain = np.linspace(0, 1, size, dtype=np.float32) ** 1.6
                     gain[-min(size, 220):] *= np.linspace(1, 0, min(size, 220))
-                    out[start-size:start] += (wave[:size][::-1] * gain * (.15 if restrained else .28))[:, None]
+                    level = (.15 if restrained else .28)*amount
+                    out[start-size:start] += (wave[:size][::-1] * gain * level)[:, None]
                 bar += bars
                 continue
-            r = _cached_riser(int(sr), max(16, int(16 * sps * sr)), int(seed + i), room)
+            r = _cached_riser(int(sr), max(16, int(16 * sps * sr * length)), int(seed + i), room)
             a = max(floor, start - len(r))
-            r_gain = 0.12 if name == "Loop B" else 0.18
+            r_gain = (0.12 if name == "Loop B" else 0.18)*amount
             out[a:start] += r[len(r) - (start - a):] * r_gain
             if name == "Hook" and not restrained:
                 im = _cached_impact(int(sr), int(seed + i), room)
@@ -674,11 +744,26 @@ def _passage_filter(x, sr, lo, hi, *, offset=0, total=None):
     return out
 
 
-def _song_sweeps(x, sr, plan, sections, sps):
+def _block_sweep_excerpt(x, sr, lo, hi, *, offset, total):
+    """Match the full depth-off sweep's 512-frame cutoff changes on a short audition."""
+    block = 512
+    first, pad = divmod(offset, block)
+    last = (offset + len(x) - 1) // block
+    intervals = max(1, (total - 1) // block)
+    # Start on the same block boundary without allocating earlier bars.
+    if pad:
+        x = np.pad(x, ((pad, 0), (0, 0)))
+    return dsp.filter_sweep(x, sr, f_start=lo*(hi/lo)**(first/intervals),
+                            f_end=lo*(hi/lo)**(last/intervals), block=block)[pad:]
+
+
+def _song_sweeps(x, sr, plan, sections, sps, *, depth=True):
     """Apply a song's filters, bridge brake and cadence to a mix or an excerpt."""
     cfg = plan.get("transitions") or {}
     clock = plan.get("_audition", {})
     gaps = studio_depth.breaks(plan, sections)
+    sweep = _passage_filter if depth else _block_sweep_excerpt
+    connected = depth or continuity.active(plan)
     step = sps*sr
     pos = 0
     for i, (name, bars, _, _) in enumerate(sections):
@@ -696,6 +781,15 @@ def _song_sweeps(x, sr, plan, sections, sps):
         before = i or clock.get("section", 0)
         after = clock.get("after") if clock else sections[i+1][0] if i+1 < len(sections) else None
         total = round(size*16*step) if clock else b-a
+        if not depth:
+            # Only an excerpt reaches this branch. The original filter
+            # truncates absolute frame positions, including at odd tempos.
+            origin = clock["start"] - local*16
+            base = int(origin*sps*sr)
+            offset = int(clock["start"]*sps*sr) - base
+            total = int((origin+size*16)*sps*sr) - base
+            b = min(len(x), int((clock["start"]+bars*16)*sps*sr) - base - offset)
+        section_end = b
         country = plan.get("style") == "country"
         brake = cfg.get("bridge_tape_stop", False)
         cutoff = None
@@ -711,20 +805,21 @@ def _song_sweeps(x, sr, plan, sections, sps):
                 cutoff = min(16000., sr*.46), 600.
         if cutoff:
             segment = x[a:b]
-            wet = _passage_filter(segment, sr, *cutoff, offset=offset, total=total)
-            _join_sweep(segment, wet, sr, start=first and (role != "Intro" or bool(before)),
-                        end=last and role != "Outro")
+            wet = sweep(segment, sr, *cutoff, offset=offset, total=total)
+            if connected:
+                _join_sweep(segment, wet, sr, start=first and (role != "Intro" or bool(before)),
+                            end=last and role != "Outro")
             segment[:] = wet
         if role == "Bridge" and last and brake and (after == "Hook" or after and plan.get("direction") == "switch"):
             from .. import beat_arrange
-            end = min(b, round((pos-gaps[i])*step))
+            end = min(b, round((pos-gaps[i])*step)) if depth else b
             length = min(end-a, int(8*step))
             if length > .1*sr:
                 x[end-length:end] = beat_arrange.tape_stop_audio(x[end-length:end], sr)
                 if clock:
                     x[end:] = 0.
         elif role == "Outro" and last:
-            start = max(a, round((pos-16)*step))
+            start = max(a, round((pos-16)*step) if depth else section_end-int(16*sps*sr))
             x[start:b] *= np.linspace(1., 0., b-start, dtype=np.float32)[:, None]**1.5
 
 
@@ -733,11 +828,14 @@ def apply_section_sweeps(x, sr, plan, sections, sps, *, inplace=False):
     depth = studio_depth.active(plan)
     rests = list(studio_depth.hook_rests(plan, sections)) if depth else ()
     loop = plan.get("length", "loop") in ("loop", "loop8")
-    if (depth and plan["design"].get("smooth_sweeps") == 1
-            and (not loop or plan.get("_audition", {}).get("sweep_bars"))):
+    # A four-bar song audition uses the loop master but keeps its section
+    # clock. Studio depth changes the filter implementation, not the user's
+    # intro, bridge and ending choices. True loops have no sweep clock.
+    if ((plan.get("design") or {}).get("smooth_sweeps") == 1
+            and ((depth and not loop) or plan.get("_audition", {}).get("sweep_bars"))):
         if not inplace:
             x = x.copy()
-        _song_sweeps(x, sr, plan, sections, sps)
+        _song_sweeps(x, sr, plan, sections, sps, depth=depth)
         if rests:
             studio_depth.close_tails(x, sr, rests, sps*sr)
         return x
@@ -841,6 +939,51 @@ def finish_length(x, sr, plan, sections, sps, *, final=True):
     return smooth_loop(result, sr) if smooth else result
 
 
+def _true_peak_finish(x, sr, ceiling_db=-1.4):
+    """Trim isolated intersample overs where they occur, preserving the stereo image.
+
+    The regular limiter already handles sustained loud passages. A single
+    bright snare can still reconstruct much higher than its samples, especially
+    on the 24 kHz phone print. Keep both ends of that short window protected.
+    """
+    if not len(x):
+        return
+    hop = max(1, round(.004*sr))
+    peaks = analysis.true_peak_windows(x, sr, hop)
+    ceiling = 10**(ceiling_db/20)
+    highest = peaks.max()
+    if highest <= ceiling:
+        return
+    # A tiny uniform trim doesn't need a second pass or a moving envelope.
+    if highest < ceiling*1.012:
+        x *= ceiling/highest
+        return
+    trim = np.maximum(0., 20*np.log10(np.maximum(peaks, 1.e-10)/ceiling) + .042)
+    # Work on a low-rate envelope, with a short anticipation and a slower,
+    # smooth recovery. A later transient can interrupt the release.
+    knots = np.maximum(np.r_[trim, 0.], np.r_[0., trim])
+    gain = knots.copy()
+    for delay in range(1, min(3, len(knots))):
+        gain[:-delay] = np.maximum(gain[:-delay], knots[delay:]*(1.-delay/3))
+    for delay in range(1, min(13, len(knots))):
+        weight = .5+.5*np.cos(np.pi*delay/13)
+        gain[delay:] = np.maximum(gain[delay:], knots[:-delay]*weight)
+    gain = 10**(-gain/20)
+    for i in range(0, len(peaks), 1024):
+        part = x[i*hop:(i+1024)*hop]
+        nodes = gain[i:i+1025]
+        if nodes.min() == 1.:
+            continue
+        scale = np.interp(np.arange(len(part)), np.arange(len(nodes))*hop, nodes)
+        part *= scale.astype(np.float32)[:, None]
+    # Verify the ramps and their filter tails. Untouched parts of a long
+    # mix can reuse the exact measurements from the first pass.
+    analysis.refresh_true_peaks(x, sr, hop, peaks, gain)
+    final = peaks.max()
+    if final > ceiling:
+        x *= ceiling/final
+
+
 def master(x, sr, plan, sections, sps, target_lufs=None, sweeps_applied=False, return_gain=False):
     modern = production_mix.active(plan)
     if target_lufs is None:
@@ -900,8 +1043,11 @@ def master(x, sr, plan, sections, sps, target_lufs=None, sweeps_applied=False, r
         smooth_loop(x, sr)
     else:
         x = dsp.apply_fade(x, fade_in=int(0.0006 * sr), fade_out=int((.001 if loop else .05) * sr))
-    peak = analysis.true_peak_db(x, sr)
-    if peak > -1.4:
-        x *= 10 ** ((-1.4 - peak) / 20)
+    if modern and (plan.get("design") or {}).get("print_dynamics") == 1:
+        _true_peak_finish(x, sr)
+    else:
+        peak = analysis.true_peak_db(x, sr)
+        if peak > -1.4:
+            x *= 10 ** ((-1.4 - peak) / 20)
     out = np.asarray(x, np.float32)
     return (out, gain_db) if return_gain else out

@@ -13,7 +13,26 @@ import soundfile as sf
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from sib_studio.core import analysis
-from sib_studio.core.beatgen import arrangement, engine as E, flow, production_mix, rap
+from sib_studio.core.beatgen import arrangement, backbeat, drumcraft, engine as E, flow, production_mix, rap
+
+
+def _accents(plan, bar, hits, mode):
+    """Count hands on the backbeat, preserving duplicate strikes and timing errors."""
+    result = []
+    pickup = drumcraft.ghost_phase(plan, bar) is not None
+    layered = mode == "stack" or mode == "hooks" and bar.role == "Hook"
+    pairs = {t for t, voice, _ in hits if voice == "snare"} if layered else set()
+    for t, voice, level in hits:
+        # A soft pickup still needs its own loud backbeat. Admit only one
+        # written ghost in a bar, immediately either side of beat three.
+        if pickup and voice in ("snare", "clap") and t in (7, 9) and 38 <= level <= 56:
+            pickup = False
+            continue
+        if voice == "clap" and t in pairs and abs(t-8) < .16:
+            pairs.remove(t)
+            continue
+        result.append(t)
+    return result
 
 
 def check_pulse(plan, events):
@@ -23,8 +42,13 @@ def check_pulse(plan, events):
     kicks = {s for s,v,_ in events["drums"] if v=="kick"}
     # The drummer may cross-stick a verse or play a snap instead of a clap.
     # Ghost rim taps in the pickup are a different part of the performance.
-    back = [s for s,v,vel in events["drums"]
-            if v in ("clap","snare") or (v in ("rim","snap") and vel >= 65)]
+    mode = backbeat.style(plan)
+    # An electric-piano verse can cross-stick the softened snare. Check
+    # its actual beat-three position so a quiet offbeat can't take its place.
+    soft = plan["rhythm"].get("soft_snare", plan["sounds"].get("chords") == "live:stage73")
+    back = [(s,v,vel) for s,v,vel in events["drums"]
+            if v in ("clap","snare") or (v in ("rim","snap") and
+                (vel >= 65 or soft and vel >= 45 and abs(s % 16-8) <= .16))]
     low = {n[0] for n in events["bass"]}
     start = 0
     count = 0
@@ -37,7 +61,10 @@ def check_pulse(plan, events):
         if role in ("Verse","Bridge","Hook") and "drums" in parts:
             for i in range(bars):
                 t = start+16*i
-                accents = [s-t for s in back if t<=s<t+16]
+                final = role == "Hook" and visit == hooks-1 and hooks > 1
+                leads = section+1 < len(form) and form[section+1][0] == "Hook"
+                bar = arrangement.Bar(role, visit, i, bars, final, leads, energy, 16)
+                accents = _accents(plan, bar, [(s-t,v,vel) for s,v,vel in back if t<=s<t+16], mode)
                 if len(accents)!=1 or abs(accents[0]-8)>.16:
                     raise ValueError(f"{role} bar {i+1} has backbeats {accents}")
                 if any(t<=s<t+16 and s not in kicks for s in low):
@@ -49,9 +76,6 @@ def check_pulse(plan, events):
                     # offbeat, with both instruments. An empty bar fails.
                     first = 0
                     if flow.mode(plan):
-                        final = role == "Hook" and visit == hooks-1 and hooks > 1
-                        leads = section+1 < len(form) and form[section+1][0] == "Hook"
-                        bar = arrangement.Bar(role, visit, i, bars, final, leads, energy, 16)
                         written = production_mix.feet(plan, bar, flow.feet(plan, bar))
                         first = written[0] if written else 0
                     if t+first not in kicks or ("bass" in parts and t+first not in low):

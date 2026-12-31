@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from collections import deque
+import os
+import tempfile
 import threading
 
 import numpy as np
@@ -14,12 +16,72 @@ def usable_takes(takes, sr, punch=False):
 
 def add_takes(project, track, takes, punch=False):
     """Add captured audio as new takes, blending punch edges into the previous take."""
-    first = max((clip.take for clip in track.clips), default=0) + 1
-    for number, (start, data) in enumerate(takes, first):
-        name = f"{track.name} {'punch' if punch else 'take'} {number}"
-        clip = project.add_clip_from_array(track, data, start, name, number)
-        if punch:
-            clip.fade_in = clip.fade_out = min(round(0.006 * project.sr), clip.length // 4)
+    _add_batch(project, [(track, takes)], punch)
+
+
+def _add_batch(project, lanes, punch, before_attach=None):
+    """Write every singer and loop pass together, then attach the clips as one edit."""
+    from .project import Clip
+
+    planned = []
+    for track, takes in lanes:
+        first = max((clip.take for clip in track.clips), default=0) + 1
+        for number, (start, data) in enumerate(takes, first):
+            name = f"{track.name} {'punch' if punch else 'take'} {number}"
+            clip = Clip("", int(start), len(data), name=name, take=number)
+            if punch:
+                clip.fade_in = clip.fade_out = min(round(0.006 * project.sr), clip.length // 4)
+            planned.append((track, clip, data))
+    if not planned:
+        return
+    ids = project.pool.add_arrays((data, clip.name) for _, clip, data in planned)
+    if before_attach is not None:
+        before_attach()
+    for (track, clip, _), fid in zip(planned, ids):
+        clip.file_id = fid
+        track.clips.append(clip)
+    project.dirty = True
+
+
+class PendingRecording:
+    """Keep the worker's finished buffers independent of later transport activity."""
+
+    def __init__(self, project, lanes, punch=False, gaps=False):
+        self.project = project
+        self.sr = project.sr
+        self.punch = punch
+        self.gaps = gaps
+        self.lanes = []
+        for track, takes in lanes:
+            takes = usable_takes(takes, self.sr, punch)
+            if takes:
+                self.lanes.append((track.id, track.name, takes))
+
+    def publish(self, project, before_attach):
+        if project is not self.project or project.sr != self.sr:
+            raise ValueError("The song or sample rate changed. Save the recording in a separate folder.")
+        lanes = []
+        for tid, name, takes in self.lanes:
+            track = project.track(tid)
+            if track is None or track.kind != "vocal":
+                raise ValueError(f"The recording lane '{name}' is missing. Undo its deletion or save separately.")
+            lanes.append((track, takes))
+        _add_batch(project, lanes, self.punch, before_attach)
+
+    def rescue(self, destination):
+        """Save only these takes in a fresh project with independent float WAVs."""
+        from .project import Project, Track
+
+        folder = tempfile.mkdtemp(prefix="SIB Recovered Vocals ", dir=destination)
+        recovered = Project("Recovered Vocals", self.sr, folder=folder)
+        recovered.master_fx = []
+        recovered.bpm = self.project.bpm
+        recovered.time_sig = self.project.time_sig
+        recovered.beat_offset_s = self.project.beat_offset_s
+        recovered.tracks = [Track(name) for _, name, _ in self.lanes]
+        lanes = [(track, takes) for track, (_, _, takes) in zip(recovered.tracks, self.lanes)]
+        _add_batch(recovered, lanes, self.punch)
+        return recovered.save(os.path.join(folder, "Recovered Vocals.sibproj"))
 
 
 class CaptureLane:

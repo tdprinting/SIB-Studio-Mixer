@@ -11,7 +11,7 @@ from . import drums, studio_depth
 
 SOURCE = (r"(?:chords?|(?:electric |acoustic |nylon |jazz |clean |steel[ -]string )?guitars?|"
            r"(?:drift |synth |ambient |hazy |halo |vowel |choir |airy |ethereal |analog(?:ue)? )?pads?|"
-           r"(?:velvet |synth |detuned |analog(?:ue)? )brass|brass pad|(?:tape |synth |fm |muted |felt )?keys|"
+           r"(?:velvet |synth |detuned |analog(?:ue)? )brass|brass pad|(?:tape |synth |fm |muted |felt |electric )?keys|"
            r"(?:muted|felt) grand|soft felt piano|"
            r"(?:electric |fm |grand |tape |felt |rhodes |suitcase )?piano|stage ?73|rhodes|strings|harp|keyboards?)")
 _SPEED = r"half[ -]speed|slowed[ -]down|reversed?|backwards?"

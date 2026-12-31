@@ -1,4 +1,4 @@
-"""Decode a selected local voice memo using the desktop studio's Qt multimedia plugin."""
+"""Desktop adapter for decoding a selected local voice memo with Qt Multimedia."""
 from __future__ import annotations
 
 from pathlib import Path

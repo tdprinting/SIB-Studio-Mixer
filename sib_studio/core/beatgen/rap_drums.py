@@ -360,9 +360,11 @@ def _kit(plan, bar, lane, cut):
     # Keep a ghost out of the way of a foot accent or a written fill.
     hands.sort(key=lambda hit: -hit[2])
     for s, voice, v in hands:
-        if voice in ("snare", "rim") and v < 70 and any(
-                t == s and name in ("kick", "snare", "rim") for t, name, _ in hits):
-            continue
+        if voice in ("snare", "rim") and v < 70:
+            anchor = plan["rhythm"].get("backbeat_anchor") == 1 and abs(s-8) < .16
+            if any(t == s and (name in ("snare", "rim") or name == "kick" and not anchor)
+                   for t, name, _ in hits):
+                continue
         hits.append((s, voice, v))
     rng = random.Random(seed ^ (bar.i + 331 * bar.visit))
     gain = 1 + .24 * (plan["energy"] - 1) + .28 * (bar.energy - 1)

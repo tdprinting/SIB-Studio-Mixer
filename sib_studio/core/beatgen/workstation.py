@@ -6,20 +6,41 @@ from pathlib import Path
 from . import compare, engine as E, instrument, producer, sketching, songbook
 
 
+def _creation_preset(source):
+    """Offer the original vocal arrangement only when the singer is selected."""
+    idea = source["idea"]
+    clean = (idea.replace(", sung verses and a sung refrain", "")
+             .replace(", vocal runs, harmonies and chops", "")
+             .replace(" and a sung refrain", "").replace(" and a sung hook", "")
+             .replace(" and a vocal duet", "").replace(" and a wordless duet", "")
+             .replace(", sung answers and", " and").replace(" and vocal chops", "")
+             .replace("bells, choir and", "bells and").replace("singing glass", "glass")
+             .replace("Halo Pad", "Drift Pad"))
+    if clean == idea:
+        return source
+    spec = dict(source, idea=clean)
+    if E.voices.request(idea):
+        spec["vocalIdea"] = idea
+    return spec
+
+
+PRESETS = [_creation_preset(p) for p in E.BEAT_PRESETS]
+
+
 IDEAS = [
     "late-night rap instrumental with Tape Keys, nylon guitar and a deep 808",
-    "psychedelic trap with Prism Pluck, Drift Pad and a sung refrain",
+    "psychedelic trap instrumental with Prism Pluck and Drift Pad",
     "dark trap instrumental with a beat switch, glass, Tape Keys and 808",
     "hazy trap instrumental with chopped chords, glass, Tape Keys and a deep 808",
     "after hours R&B beat, Stage 73, clean guitar and strings",
-    "country ballad with fiddle, fingerpicked steel-string guitar and a sung refrain",
+    "country ballad with fiddle and fingerpicked steel-string guitar",
     "back porch country instrumental with acoustic guitar, harmonica and upright bass",
     "country rock backing beat with twang guitar, piano and electric bass",
     "modern country radio instrumental with clean guitar and pedal steel",
     "country rap beat with banjo, steel-string guitar, deep sliding 808 and triplet hats",
     "honky-tonk country shuffle with fiddle, steel-string guitar, piano and upright bass",
     "country ballad instrumental with pedal steel, fingerpicked acoustic guitar and piano",
-    "country song with a singer, fiddle, acoustic guitar and pedal steel",
+    "country instrumental with fiddle, acoustic guitar and pedal steel",
     "dark trap with bells and hard 808s",
     "emotional melodic piano trap, rainy night",
     "rage hypertrap supersaw banger at 148 bpm",
@@ -33,14 +54,14 @@ IDEAS = [
     "latin trap reggaeton dembow with nylon guitar",
     "happy afrobeats with marimba",
     "aggressive phonk cowbell",
-    "epic cinematic trap with choir",
+    "epic cinematic trap with strings",
     "bouncy jersey club pluck",
     "late-night rap instrumental with granular Tape Keys in the hooks, nylon guitar and a deep round 808",
     "psychedelic trap instrumental with granular Drift Pad, glass lead and descending hat rolls",
     "late night rap beat, from heartbreak to hope, felt piano chords and clean guitar replies",
     "tense trap instrumental with Alloy Bell, Drift Pad and a deep sliding 808, tension and release",
     "nostalgic boom bap beat with jazz guitar and upright piano",
-    "tender R&B beat with room for my voice and a slow build",
+    "tender R&B backing beat with a slow build",
     "country instrumental with a quiet start and a defiant finish, fiddle and steel-string guitar",
 ]
 PRESET_DEFAULTS = dict(style=None, mood=None, progression="auto", chord_rhythm="auto", flow="auto",
@@ -82,6 +103,11 @@ def change_sounds(plan, changes):
     """A new player replaces the heard source. Keep the original clip available."""
     if any(k not in E.PARTS or not isinstance(v, str) or not v for k, v in changes.items()):
         raise ValueError("Choose a Beat Maker player.")
+    if ("counter" in changes and changes["counter"] != E.voices.VOICE and E.voices.active(plan)
+            and "counter" not in plan.get("edited_parts", ())):
+        # Recover the instrumental phrase parked behind the singer. A harp
+        # shouldn't inherit every syllable, grace note and vocal double.
+        plan = E.voices.change(plan, "off")
     p = dict(plan, sounds={**plan["sounds"], **changes})
     if "melody" in changes and plan.get("instrument_clip"):
         p["instrument_clip"] = dict(plan["instrument_clip"], enabled=False)
@@ -158,6 +184,19 @@ def stem_metadata(local, original, written):
 
 def compose(auto, **options):
     """Both applications use the same twelve-draft search, or one unranked take."""
+    # No remembered cast, idea, or preset constitutes an opt-in.
+    options["beat_vocals"] = options.get("beat_vocals") is True
+    options.setdefault("environment", "off")
+    options.setdefault("flow", "auto")
+    options.setdefault("focused", True)
+    rhythm = options.get("chord_rhythm")
+    if rhythm and rhythm != "auto":
+        # A preset describes the family of accompaniment. An explicit
+        # choice on a custom idea is a written pattern and stays intact.
+        text = (options.get("idea") or "").strip()
+        options.setdefault("preset_comp", any(
+            p.get("chord_rhythm") == rhythm and text in (p["idea"], p.get("vocalIdea"))
+            for p in PRESETS))
     return producer.shortlist(**options) if auto else [E.make_plan(**options)]
 
 
@@ -169,7 +208,7 @@ def catalog():
     bass = {k:v for k,v in E.S.catalog("bass") if E.S.portable_sound(k, "bass") == k}
     kits = {k:v for k,v in E.S.catalog("drums") if k != "kit:ref" and E.S.portable_sound(k, "drums") == k}
     return dict(
-        presets=E.BEAT_PRESETS, defaults=PRESET_DEFAULTS, ideas=IDEAS,
+        presets=PRESETS, defaults=PRESET_DEFAULTS, ideas=IDEAS,
         songbook=songbook.catalog(), themeModes=songbook.MODES,
         styles={k:v["name"] for k,v in E.D.STYLES.items()},
         sounds={**melodic, **bass}, melodic=melodic, bassSounds=bass, kits=kits,
@@ -178,7 +217,8 @@ def catalog():
         flows=E.song_flow.CHOICES, fills=E.rhythm.FILL_MODES, bass=E.rhythm.BASS_MODES,
         density=E.balance.DENSITY, ambience=E.ambience.SCENES, ambienceLevels=E.ambience.LEVELS,
         createScenes=SCENES, clipPlayers=CLIP_PLAYERS, sketchBars=SKETCH_BARS, takeSeconds=TAKE_SECONDS,
-        vocals=E.voices.MODES, credit=E.voices.CREDIT, moods=list(E.T.MOODS),
+        vocals=E.voices.MODES, vocalSounds=sorted(E.voices.VOCAL_SOUNDS),
+        credit=E.voices.CREDIT, moods=list(E.T.MOODS),
         emotions=E.expression.EMOTIONS, arcs=E.expression.ARCS,
         directions={k:v.name for k,v in E.production.DIRECTIONS.items()},
         progressions={**{k:v[0] for k,v in E.T.NAMED_PROGRESSIONS.items()}, **E.country.CHANGES},
@@ -379,6 +419,41 @@ def apply_settings(plan, changes):
 
 
 def arrange(plan, sections):
-    if [(role,n,energy,set(parts)) for role,n,energy,parts in sections] == E.sections(plan):
+    previous = E.sections(plan)
+    form = [(role, n, energy, set(parts)) for role, n, energy, parts in sections]
+    if form == previous:
         return plan
-    return producer.fit_lengths(plan, sections) or dict(plan, custom_sections=sections)
+    if fitted := producer.fit_lengths(plan, sections):
+        return fitted
+    design = plan.get("design") or {}
+    if (design.get("song_pocket") and not plan.get("custom_sections")
+            and not design.get("section_parts") and not design.get("omit_parts")
+            and len(previous) == len(form) and all(a[:3] == b[:3] for a, b in zip(previous, form))):
+        # Editing one chair is not a new form. Keep the timed arrangement
+        # and attach only the differences to each occurrence of a section.
+        config = dict(design)
+        config.pop("player_edits", None)
+        base = E.sections(dict(plan, design=config))
+        visits, changes = {}, {}
+        for (role, _, _, old), (_, _, _, new) in zip(base, form):
+            visit = visits.get(role, 0)
+            if old != new:
+                changes[f"{role}/{visit}"] = [sorted(new-old), sorted(old-new)]
+            visits[role] = visit+1
+        if changes:
+            config["player_edits"] = changes
+        return dict(plan, design=config)
+    result = dict(plan, custom_sections=sections)
+    # Only a newly isolated player takes over a missing backing band's
+    # bars. Editing another row must not change an old saved solo.
+    if "player_edits" in design:
+        design = dict(design)
+        design.pop("player_edits")
+        result["design"] = design
+    earlier = design.get("exposed_sections", ())
+    exposed = [i for i, (role, size, _, parts) in enumerate(form)
+               if (i in earlier or i >= len(previous) or (role, parts) != (previous[i][0], previous[i][3]))
+               and E.arrangement.exposed_player(plan, role, size, parts)]
+    if exposed or earlier:
+        result["design"] = dict(design, exposed_sections=exposed)
+    return result

@@ -2,20 +2,24 @@
 lay lyrics on the beat grid and drive the teleprompter."""
 from __future__ import annotations
 
+from bisect import bisect_right
 import os
 import json
 from PySide6.QtCore import Qt, Signal, QTimer, QRect, QSize
+from shiboken6 import isValid
 from PySide6.QtGui import (QSyntaxHighlighter, QTextCharFormat, QColor, QFont, QPainter, QTextCursor,
                            QTextFormat)
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPlainTextEdit, QLabel, QPushButton,
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QPlainTextEdit, QLabel, QPushButton,
                                QComboBox, QDoubleSpinBox, QLineEdit, QListWidget, QListWidgetItem, QSplitter,
                                QToolButton, QMenu, QFileDialog, QMessageBox, QCheckBox, QTabWidget, QTextEdit)
 
 from . import theme
 from .widgets import fmt_time
+from .text_offsets import column, qt_length
 from .workers import run_task
 from ..core import lyrics as L
 from ..core import writing as W
+from ..core.audio_io import portable_basename
 
 def _num(v, default):
     try:
@@ -45,7 +49,7 @@ class RhymeHighlighter(QSyntaxHighlighter):
             f = QTextCharFormat()
             f.setForeground(QColor(theme.BLUE))
             f.setFontWeight(QFont.Bold)
-            self.setFormat(0, len(text), f)
+            self.setFormat(0, qt_length(text), f)
             return
         for (li, a, b), g in self.groups.items():
             if li != bn:
@@ -57,7 +61,7 @@ class RhymeHighlighter(QSyntaxHighlighter):
             f.setBackground(bg)
             f.setForeground(col.lighter(150))
             f.setFontWeight(QFont.DemiBold)
-            self.setFormat(a, b - a, f)
+            self.setFormat(qt_length(text[:a]), qt_length(text[a:b]), f)
 
 
 class _Gutter(QWidget):
@@ -132,7 +136,11 @@ class LyricsEdit(QPlainTextEdit):
                 elif syl >= 13:
                     col = "#f0b429"
                 p.setPen(QColor(theme.MUTED))
-                p.drawText(4, top, 44, bottom - top, Qt.AlignLeft | Qt.AlignVCenter, f"{'sync' if synced else 'bar'} {bar:g}")
+                # Use the short form on tall bar numbers and fractional cues.
+                label = f"{'sync' if synced else 'bar'} {bar:g}"
+                if p.fontMetrics().horizontalAdvance(label) > 45:
+                    label = f"{'•' if synced else ''}{bar:g}"
+                p.drawText(3, top, 45, bottom - top, Qt.AlignLeft | Qt.AlignVCenter, label)
                 p.setPen(QColor(col))
                 p.drawText(48, top, 40, bottom - top, Qt.AlignRight | Qt.AlignVCenter, f"{syl} syl")
             block = block.next()
@@ -153,7 +161,7 @@ class LyricsPanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
         top = QHBoxLayout()
-        self.tele_btn = QPushButton("Teleprompter")
+        self.tele_btn = QPushButton("Prompter")
         self.tele_btn.setObjectName("primary")
         self.tele_btn.setToolTip("Big scrolling lyrics that follow the beat while you record (T to tap-sync)")
         self.tele_btn.clicked.connect(self.open_teleprompter.emit)
@@ -187,29 +195,37 @@ class LyricsPanel(QWidget):
         top.addStretch(1)
         lay.addLayout(top)
 
-        grid = QHBoxLayout()
-        grid.addWidget(QLabel("Start bar"))
-        self.start_bar = QDoubleSpinBox(); self.start_bar.setRange(1, 999); self.start_bar.setDecimals(0)
+        self.line_settings = QWidget()
+        grid = QGridLayout(self.line_settings)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setColumnStretch(1, 1)
+
+        def setting(row, label, widget, span=2):
+            caption = QLabel(label)
+            caption.setBuddy(widget)
+            widget.setAccessibleName(label)
+            grid.addWidget(caption, row, 0)
+            grid.addWidget(widget, row, 1, 1, span)
+
+        self.start_bar = QDoubleSpinBox(); self.start_bar.setRange(1, 999); self.start_bar.setDecimals(2)
         self.start_bar.setToolTip("Bar where the first lyric line starts")
-        grid.addWidget(self.start_bar)
-        here = QToolButton(); here.setText("= playhead"); here.setToolTip("Start the lyrics on the bar at the playhead")
+        setting(0, "Start bar", self.start_bar, 1)
+        here = QToolButton(); here.setText("At playhead"); here.setToolTip("Start the lyrics on the bar at the playhead")
         here.clicked.connect(self._start_here)
-        grid.addWidget(here)
-        grid.addWidget(QLabel("Bars/line"))
+        grid.addWidget(here, 0, 2)
         self.bpl = QDoubleSpinBox(); self.bpl.setRange(0.25, 8); self.bpl.setSingleStep(0.5); self.bpl.setDecimals(2)
-        grid.addWidget(self.bpl)
-        grid.addWidget(QLabel("Rhymes"))
+        setting(1, "Bars per line", self.bpl)
         self.mode = QComboBox(); self.mode.addItems(["end", "all", "strict end", "off"])
         self.mode.setToolTip("end = last word of each line, all = internal rhymes too, strict = perfect rhymes only")
-        grid.addWidget(self.mode)
-        lay.addLayout(grid)
+        setting(2, "Highlight", self.mode)
+        self.line_settings.hide()
         srow = QHBoxLayout()
         self.sync_btn = QPushButton("Tap-sync")
         self.sync_btn.setCheckable(True)
         self.sync_btn.setToolTip("Start at the cursor. Play the beat and press T at each lyric entrance.")
         self.sync_btn.toggled.connect(self._sync_toggled)
         timing = QToolButton()
-        timing.setText("Timing")
+        timing.setText("Timing ▾")
         timing.setPopupMode(QToolButton.InstantPopup)
         cues = QMenu(timing)
         cues.addAction("Go to line cue", self._go_to_cue)
@@ -220,25 +236,34 @@ class LyricsPanel(QWidget):
         timing.setMenu(cues)
         srow.addWidget(self.sync_btn)
         srow.addWidget(timing)
+        self.loop_menu = QToolButton()
+        self.loop_menu.setText("Loop ▾")
+        self.loop_menu.setToolTip("Loop from the playhead while you write")
+        self.loop_menu.setPopupMode(QToolButton.InstantPopup)
+        loops = QMenu(self.loop_menu)
         for n in (4, 8, 16):
-            b = QPushButton(f"Loop {n}")
-            b.setToolTip(f"Loop {n} bars from the playhead while you write")
-            b.clicked.connect(lambda _=False, n=n: self.state.loop_bars_requested.emit(n))
-            srow.addWidget(b)
+            loops.addAction(f"Loop {n} bars", lambda _=False, n=n: self.state.loop_bars_requested.emit(n))
+        self.loop_menu.setMenu(loops)
+        srow.addWidget(self.loop_menu)
+        self.setup_btn = QPushButton("Line setup")
+        self.setup_btn.setCheckable(True)
+        self.setup_btn.setToolTip("Set the start bar, length of each line, rhyme highlights and scheme")
+        self.setup_btn.toggled.connect(self.line_settings.setVisible)
+        srow.addWidget(self.setup_btn)
         lay.addLayout(srow)
+        lay.addWidget(self.line_settings)
         crow = QHBoxLayout()
-        crow.addWidget(QLabel("Concept"))
         self.concept = QLineEdit()
-        self.concept.setPlaceholderText("What's the song about? e.g. came up from nothing, loyal to my day ones")
-        self.concept.setToolTip("Drives the Ideas tab: themed rhymes, word bank and line sketches")
+        self.concept.setAccessibleName("Song concept")
+        self.concept.setPlaceholderText("Song idea for rhymes and writing prompts…")
+        self.concept.setToolTip("The Ideas tab uses this for themed rhymes, word suggestions and lines")
         crow.addWidget(self.concept, 1)
-        crow.addWidget(QLabel("Rhyme with"))
         self.scheme = QComboBox()
         self.scheme.addItems(W.SCHEMES)
         self.scheme.setToolTip("Which earlier line the live rhymes answer:\n"
                                "Previous line = couplets (AABB)\nTwo lines up = alternating (ABAB)\n"
                                "Section's main rhyme = keep one sound going through the verse")
-        crow.addWidget(self.scheme)
+        setting(3, "Rhyme with", self.scheme)
         lay.addLayout(crow)
 
         split = QSplitter(Qt.Vertical)
@@ -253,6 +278,8 @@ class LyricsPanel(QWidget):
         # live rhyme strip: rhymes for the line you're answering, filtered by what you're typing
         self.live_lbl = QLabel("")
         self.live_lbl.setObjectName("muted")
+        self.live_lbl.setTextFormat(Qt.PlainText)
+        self.live_lbl.setWordWrap(True)
         el.addWidget(self.live_lbl)
         self.live = QListWidget()
         self.live.setFlow(QListWidget.LeftToRight)
@@ -278,9 +305,12 @@ class LyricsPanel(QWidget):
         rl.addLayout(row)
         self.card = QLabel("")
         self.card.setObjectName("muted")
+        self.card.setTextFormat(Qt.PlainText)
+        self.card.setWordWrap(True)
         self.card.setToolTip("Dictionary card for the word: syllables and how it sounds")
         rl.addWidget(self.card)
         self.rtabs = QTabWidget()
+        self.rtabs.setUsesScrollButtons(True)
         self.lists = {}
         for k, lbl in (("perfect", "Perfect"), ("multi", "Multis"), ("near", "Slant")):
             lw = QListWidget()
@@ -315,10 +345,15 @@ class LyricsPanel(QWidget):
         document = self.edit.document()
         document.undoCommandAdded.connect(self._new_text_command)
         document.contentsChange.connect(self._text_edited)
-        self.edit.cursorPositionChanged.connect(self._cursor_word)
-        for w in (self.start_bar, self.bpl):
-            w.valueChanged.connect(lambda *_: self._timer.start())
-        self.mode.currentTextChanged.connect(lambda *_: self._timer.start())
+        self._word_timer = QTimer(self)
+        self._word_timer.setSingleShot(True)
+        self._word_timer.setInterval(140)
+        self._word_timer.timeout.connect(self._cursor_word)
+        self.edit.cursorPositionChanged.connect(self._word_timer.start)
+        self.word.textEdited.connect(self._word_timer.stop)
+        self.start_bar.valueChanged.connect(lambda value: self._setting_edited("start_bar", value))
+        self.bpl.valueChanged.connect(lambda value: self._setting_edited("bars_per_line", value))
+        self.mode.currentTextChanged.connect(lambda value: self._setting_edited("rhyme_mode", value))
         self._live_timer = QTimer(self)
         self._live_timer.setSingleShot(True)
         self._live_timer.setInterval(180)
@@ -327,10 +362,11 @@ class LyricsPanel(QWidget):
         self._ideas_timer.setSingleShot(True)
         self._ideas_timer.setInterval(500)
         self._ideas_timer.timeout.connect(self._update_ideas)
-        self.edit.cursorPositionChanged.connect(self._live_timer.start)
-        self.scheme.currentTextChanged.connect(lambda *_: (self._live_timer.start(), self._ideas_timer.start()))
+        self.edit.cursorPositionChanged.connect(self._queue_live)
+        self.scheme.currentTextChanged.connect(lambda value: self._setting_edited("rhyme_scheme", value))
         self.concept.textChanged.connect(self._concept_changed)
         self._live_token = 0
+        self._lookup_token = 0
         self._live_prefix = ""
         self._live_words = []
         self._loading = False
@@ -349,6 +385,22 @@ class LyricsPanel(QWidget):
         d = self.data()
         if d is None:
             return
+        self._timer.stop()
+        self._word_timer.stop()
+        self._lookup_token += 1
+        self._last_word = ""
+        self.word.clear()
+        self.card.clear()
+        self.flow.reset()
+        for index, (key, title) in enumerate((("perfect", "Perfect"), ("multi", "Multis"), ("near", "Slant"))):
+            self.lists[key].clear()
+            self.rtabs.setTabText(index, title)
+        for widget in (self.idea_head, self.idea_ends, self.idea_sketch, self.idea_bank, self.idea_tips):
+            widget.clear()
+        self._live_token += 1
+        self._live_words = []
+        self.live.clear()
+        self.live_lbl.clear()
         self._loading = True
         self.edit.setPlainText(d.get("text", ""))
         self.sync_btn.setChecked(False)
@@ -362,6 +414,23 @@ class LyricsPanel(QWidget):
         self._loading = False
         self._remember_timing(reset=True)
         self._reanalyze()
+        self._live_timer.start()
+        self._ideas_timer.start()
+
+    def _setting_edited(self, key, value):
+        # Save and project changes may happen before the analysis timer fires.
+        d = self.data()
+        if self._loading or d is None or d.get(key) == value:
+            return
+        d[key] = value
+        self.state.project.dirty = True
+        if key == "rhyme_scheme":
+            self._queue_live()
+            self._ideas_timer.start()
+        else:
+            self._timer.start()
+            if key == "bars_per_line":
+                self.flow._text_changed()
 
     def sheet(self):
         d = self.data()
@@ -384,14 +453,6 @@ class LyricsPanel(QWidget):
         if d is None:
             return
         text = self.edit.toPlainText()
-        if not self._loading:
-            if text != d.get("text") or self.start_bar.value() != d.get("start_bar") or self.bpl.value() != d.get("bars_per_line") \
-                    or self.mode.currentText() != d.get("rhyme_mode"):
-                self.state.project.dirty = True
-            d["text"] = text if isinstance(text, str) else ""
-            d["start_bar"] = _num(self.start_bar.value(), 1.0)
-            d["bars_per_line"] = _num(self.bpl.value(), 1.0)
-            d["rhyme_mode"] = self.mode.currentText()
         mode = self.mode.currentText()
         groups = L.rhyme_groups(text, "all" if mode == "all" else ("off" if mode == "off" else "end"),
                                 strict=(mode == "strict end"))
@@ -425,6 +486,9 @@ class LyricsPanel(QWidget):
                                   + ("" if wc["known"] else "  ·  (not in dictionary, sound guessed from spelling)"))
 
     def lookup(self):
+        self._word_timer.stop()
+        self._lookup_token += 1
+        token = self._lookup_token
         w = self.word.text().strip()
         if not w:
             return
@@ -433,6 +497,8 @@ class LyricsPanel(QWidget):
             return L.find_rhymes(w, 80)
 
         def done(r):
+            if not isValid(self) or token != self._lookup_token or self.word.text().strip() != w:
+                return
             for k, lw in self.lists.items():
                 lw.clear()
                 for cand in r.get(k, []):
@@ -490,7 +556,7 @@ class LyricsPanel(QWidget):
         self.state.project.dirty = True
         self._remember_timing()
         self._timer.start()
-        self._live_timer.start()
+        self._queue_live()
 
     def _build_ideas(self):
         w = QWidget()
@@ -537,17 +603,27 @@ class LyricsPanel(QWidget):
                 self.state.project.dirty = True
                 self.lyrics_changed.emit()
         self._ideas_timer.start()
-        self._live_timer.start()
+        self._queue_live()
+        self.flow._text_changed()
 
     def _cursor_context(self):
         c = self.edit.textCursor()
         block = c.block()
-        return block.blockNumber(), block.text(), c.positionInBlock()
+        return block.blockNumber(), block.text(), column(c)
+
+    def _queue_live(self):
+        # Tab must never insert a completion from another line, even in
+        # the brief interval before the new lookup starts.
+        self._live_token += 1
+        self._live_words = []
+        self._live_prefix = ""
+        self.live.clear()
+        self._live_timer.start()
+        if self.rtabs.currentIndex() == self.rtabs.count() - 1:
+            self._ideas_timer.start()
 
     def _update_live(self):
-        d = self.data()
-        if d is not None and not self._loading:
-            d["rhyme_scheme"] = self.scheme.currentText()
+        self._live_token += 1
         line_idx, line_text, col = self._cursor_context()
         text = self.edit.toPlainText()
         if L.is_section(line_text.strip()) and line_text.strip():
@@ -564,7 +640,6 @@ class LyricsPanel(QWidget):
             self.live_lbl.setText("Live rhymes appear here once there's a line above to answer.")
             return
         concept = self.concept.text()
-        self._live_token += 1
         tok = self._live_token
 
         def job(task):
@@ -572,7 +647,7 @@ class LyricsPanel(QWidget):
             return W.ranked_rhymes(target, themes, text, prefix, 40)
 
         def done(res):
-            if tok != self._live_token:
+            if not isValid(self) or tok != self._live_token:
                 return
             self.live.clear()
             self._live_words = [w for w, _, _ in res]
@@ -604,14 +679,14 @@ class LyricsPanel(QWidget):
 
     def _at_line_end(self):
         c = self.edit.textCursor()
-        return c.positionInBlock() == len(c.block().text()) and c.block().text().strip() != ""
+        return c.atBlockEnd() and c.block().text().strip() != ""
 
     def _insert_live(self, word):
         if not word:
             return
         c = self.edit.textCursor()
         line = c.block().text()
-        col = c.positionInBlock()
+        col = column(c)
         prefix = W.typing_prefix(line, col)
         if prefix and word.startswith(prefix):
             c.movePosition(QTextCursor.Left, QTextCursor.KeepAnchor, len(prefix))
@@ -640,11 +715,17 @@ class LyricsPanel(QWidget):
         concept = self.concept.text()
         scheme = self.scheme.currentText()
         prefix = W.typing_prefix(line_text, col)
+        project = self.state.project
 
         def job(task):
             return W.suggestions(concept, text, line_idx, scheme, prefix)
 
         def done(s):
+            if (not isValid(self) or project is not self.state.project
+                    or (line_idx, line_text, col) != self._cursor_context()
+                    or self.edit.toPlainText() != text or concept != self.concept.text()
+                    or scheme != self.scheme.currentText()):
+                return
             th = ", ".join(n for n, _ in s["themes"]) or "none yet (type a concept above)"
             tgt = f"  ·  answering “{s['target']}” (line {s['target_line'] + 1})" if s["target"] else ""
             self.idea_head.setText(f"<b>Themes:</b> <span style='color:{theme.BLUE}'>{th}</span>{tgt}")
@@ -786,6 +867,12 @@ class LyricsPanel(QWidget):
             self.edit.active_line = idx
             self.edit.gutter.update()
 
+    def _allow_replacement(self):
+        return not self.edit.toPlainText().strip() or QMessageBox.question(
+            self, "Replace current lyrics?",
+            "Replace this song’s lyrics and line timings? Tracks, tempo and mix stay unchanged.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
     def import_sheet(self):
         from ..core.lyric_transfer import import_sheet
         p = self.state.project
@@ -800,16 +887,11 @@ class LyricsPanel(QWidget):
         except (OSError, ValueError, TypeError, OverflowError) as exc:
             QMessageBox.warning(self, "Import lyrics", str(exc))
             return
-        self._reanalyze()
-        if p.lyrics.get("text", "").strip():
-            if QMessageBox.question(self, "Replace current lyrics?",
-                    "Replace this song’s lyrics and line timings? Tracks, tempo and mix stay unchanged.",
-                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
-                return
+        if not self._allow_replacement():
+            return
         p.lyrics.update(sheet)
         p.dirty = True
         self.load()
-        self.lyrics_changed.emit()
         self.state.status.emit("Imported lyrics. Save the project to keep them.")
 
     def export_sheet(self):
@@ -822,7 +904,8 @@ class LyricsPanel(QWidget):
             QMessageBox.information(self, "Export lyrics", "Write a line before exporting.")
             return
         path, _ = QFileDialog.getSaveFileName(self, "Export lyrics for iPhone",
-            os.path.join(p.folder, "Lyrics - " + p.name + ".sibproj"), "SIB project (*.sibproj)")
+            os.path.join(p.folder, "Lyrics - " + portable_basename(p.name, "Song") + ".sibproj"),
+            "SIB project (*.sibproj)")
         if not path:
             return
         if not path.lower().endswith(".sibproj"):
@@ -830,9 +913,10 @@ class LyricsPanel(QWidget):
         if os.path.exists(path):
             QMessageBox.warning(self, "Export lyrics", "Choose a new filename to keep existing projects intact.")
             return
-        p.lyrics["rhyme_scheme"] = self.scheme.currentText()
         try:
-            p._write_snapshot(path, lyric_project(p))
+            document = lyric_project(p)
+            document["lyrics"]["rhyme_scheme"] = self.scheme.currentText()
+            p._write_snapshot(path, document)
         except OSError as exc:
             QMessageBox.warning(self, "Export lyrics", str(exc))
             return
@@ -845,32 +929,47 @@ class LyricsPanel(QWidget):
         try:
             with open(path, encoding="utf-8-sig") as fh:
                 txt = fh.read()
-        except (OSError, UnicodeError) as exc:
+            timings = {}
+            if path.lower().endswith(".lrc"):
+                txt, timings = L.from_lrc(txt, self.state.project.sr)
+        except (OSError, ValueError, OverflowError) as exc:
             QMessageBox.warning(self, "Import lyrics", f"Couldn’t read the lyric file. {exc}")
             return
-        timings = {}
-        if path.lower().endswith(".lrc"):
-            txt, timings = L.from_lrc(txt, self.state.project.sr)
-        self._loading = True
-        self.edit.setPlainText(txt)
-        self.sync_btn.setChecked(False)
-        self._loading = False
-        self.data().update(timings={str(k): v for k, v in timings.items()}, section_bars={})
+        if not txt.strip():
+            QMessageBox.warning(self, "Import lyrics", "This file has no lyrics to import.")
+            return
+        if not self._allow_replacement():
+            return
+        self.data().update(text=txt, timings={str(k): v for k, v in timings.items()}, section_bars={})
         self.state.project.dirty = True
-        self._remember_timing(reset=True)
-        self._reanalyze()
+        self.load()
 
     def _export(self, kind):
+        from ..core.delivery import staged_file
         p = self.state.project
-        path, _ = QFileDialog.getSaveFileName(self, "Export lyrics", os.path.join(p.folder, f"{p.name}.{kind}"),
+        if not self.edit.toPlainText().strip() or (kind == "lrc" and not self.sheet().lines):
+            QMessageBox.information(self, "Export lyrics", "Write a line before exporting.")
+            return
+        name = portable_basename(p.name, "Song") + "." + kind
+        path, _ = QFileDialog.getSaveFileName(self, "Export lyrics", os.path.join(p.folder, name),
                                               "Synced lyrics (*.lrc)" if kind == "lrc" else "Text (*.txt)")
         if not path:
             return
-        with open(path, "w", encoding="utf-8") as fh:
-            if kind == "lrc":
-                fh.write(L.to_lrc(self.sheet(), p, p.lyrics.get("title") or p.name, p.lyrics.get("artist", "")))
-            else:
-                fh.write(self.edit.toPlainText())
+        if not path.lower().endswith("." + kind):
+            path += "." + kind
+            if os.path.exists(path):
+                # The save dialog only checked the name before adding the suffix.
+                QMessageBox.warning(self, "Export lyrics", f"{path} already exists. Choose a new filename.")
+                return
+        try:
+            text = (L.to_lrc(self.sheet(), p, p.lyrics.get("title") or p.name, p.lyrics.get("artist", ""))
+                    if kind == "lrc" else self.edit.toPlainText())
+            with staged_file(path) as temporary:
+                with open(temporary, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+        except (OSError, ValueError, OverflowError) as exc:
+            QMessageBox.warning(self, "Export lyrics", f"Couldn’t export lyrics. {exc}")
+            return
         self.state.status.emit(f"Saved {path}")
 
     def _sections_to_markers(self):
@@ -878,12 +977,19 @@ class LyricsPanel(QWidget):
         p = self.state.project
         sh = self.sheet()
         times = L.line_times(sh, p)
+        headers = [row for _, row in sh.sections]
         firsts = {}
         for s, e, ln in times:
-            firsts.setdefault(ln.section or "Lyrics", s)
+            # Repeated hooks share a label, but each header starts a new section.
+            firsts.setdefault(bisect_right(headers, ln.index), (ln.section or "Lyrics", int(s)))
+        existing = {(m.name, m.pos) for m in p.markers if m.kind == "section"}
+        additions = list(dict.fromkeys(pair for pair in firsts.values() if pair not in existing))
+        if not additions:
+            self.state.status.emit("No new lyric section markers to add.")
+            return
         self.state.push_undo("Lyric markers")
-        for name, pos in firsts.items():
-            p.markers.append(Marker(int(pos), name, "section"))
+        for name, pos in additions:
+            p.markers.append(Marker(pos, name, "section"))
         p.markers.sort(key=lambda m: m.pos)
         self.state.view_changed.emit()
-        self.state.status.emit(f"Added {len(firsts)} section markers")
+        self.state.status.emit(f"Added {len(additions)} section markers")

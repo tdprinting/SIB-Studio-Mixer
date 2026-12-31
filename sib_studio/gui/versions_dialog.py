@@ -73,9 +73,8 @@ class VersionsDialog(QDialog):
         path = self._path()
         if not path:
             return
-        self.win.save_version("Before restore", auto=True)
-        self.win.restore_version(path)
-        self.accept()
+        if self.win.restore_version(path):
+            self.accept()
 
     def _delete(self):
         path = self._path()

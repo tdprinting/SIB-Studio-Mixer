@@ -49,7 +49,7 @@ def engine_bundle():
         for name, prefix in (("session-v1.zip", "s-"), ("session-players.zip", "p-"),
                              ("studio-players.zip", "studio-"), ("Studio-Synths-v1.zip", "synth-"),
                              ("accent-players.zip", "accent-"), ("session-colors.zip", "colors-"),
-                             ("studio-kits.zip", "kit-")):
+                             ("studio-kits.zip", "kit-"), ("room-kits.zip", "kit-")):
             path = DATA/name
             index = OUT/name
             with ZipFile(path) as source, ZipFile(index,"w",ZIP_DEFLATED) as mini:
@@ -57,14 +57,15 @@ def engine_bundle():
                     if not item.endswith(".flac"):
                         mini.writestr(item,source.read(item))
                 groups = json.loads(source.read("index.json"))
-                if name == "studio-kits.zip":
+                if name in ("studio-kits.zip", "room-kits.zip"):
                     # One request per kit, including alternate takes, velocity
                     # layers and credits. Keep the original groups in the index.
-                    if groups.keys() != session.STUDIO_KIT_GROUPS.keys():
+                    lookup = session.STUDIO_KIT_GROUPS if name == "studio-kits.zip" else session.ROOM_KIT_GROUPS
+                    if groups.keys() != lookup.keys():
                         raise ValueError("The mobile drum groups and Windows kit definitions differ.")
                     kits = {}
                     for group, rows in groups.items():
-                        kit = session.STUDIO_KIT_GROUPS[group]
+                        kit = lookup[group]
                         kits.setdefault(kit, []).extend(rows)
                     groups = kits
                 for group, rows in groups.items():
@@ -78,7 +79,7 @@ def engine_bundle():
                                 pack.writestr(notice, source.read(notice), compress_type=ZIP_DEFLATED)
                         if name == "Studio-Synths-v1.zip":
                             pack.writestr("sources.json", source.read("sources.json"), compress_type=ZIP_DEFLATED)
-                        if name in ("studio-kits.zip", "accent-players.zip", "session-colors.zip"):
+                        if name in ("studio-kits.zip", "room-kits.zip", "accent-players.zip", "session-colors.zip"):
                             for notice in source.namelist():
                                 if not notice.endswith(".flac") and notice != "index.json":
                                     pack.writestr(notice, source.read(notice), compress_type=ZIP_DEFLATED)
@@ -105,6 +106,20 @@ def catalog():
     from sib_studio import __version__, CREATORS, DEDICATION
     info = dict(workstation.catalog(), version=__version__, creators=CREATORS, dedication=DEDICATION)
     (OUT/"catalog.json").write_text(json.dumps(info,ensure_ascii=False),encoding="utf8")
+
+
+def pack_revision(path):
+    """Keep unchanged recordings available offline across app rebuilds.
+
+    ZIP creation times change even when every player, layer and license
+    is identical. Identify the contents, including the names of the files.
+    """
+    result = hashlib.sha256()
+    with ZipFile(path) as pack:
+        for name in sorted(pack.namelist()):
+            result.update(name.encode("utf8") + b"\0")
+            result.update(hashlib.sha256(pack.read(name)).digest())
+    return result.hexdigest()[:24]
 
 
 def main():
@@ -136,7 +151,7 @@ def main():
     for f in ("Session-credits.txt","Cabinet-credits.txt","CMUDICT_LICENSE.txt","WORD_FREQ_LICENSE.txt"):
         shutil.copyfile(DATA/f,OUT/f)
     credits = [ROOT/"docs"/f for f in ("STUDIO_PLAYERS.md", "SESSION_COLORS.md", "ACCENT_PLAYERS.md")]
-    credits.append(DATA/"Studio-Kits-credits.txt")
+    credits.extend((DATA/"Studio-Kits-credits.txt", DATA/"Room-Kits-credits.txt"))
     (OUT/"Studio-players-credits.txt").write_text(
         "\n\n".join(path.read_text(encoding="utf-8") for path in credits), encoding="utf-8")
     (OUT/".nojekyll").touch()
@@ -145,10 +160,18 @@ def main():
     (OUT/"files.json").write_text(json.dumps(manifest),encoding="utf8")
     if (MOBILE/"sw.js").exists():
         version=hashlib.sha256((MOBILE/"sw.js").read_bytes())
+        library = {}
         for name in manifest:
             version.update(name.encode())
-            version.update(hashlib.sha256((OUT/name).read_bytes()).digest())
-        (OUT/"sw.js").write_text((MOBILE/"sw.js").read_text(encoding="utf8").replace("__BUILD__",version.hexdigest()[:16]),encoding="utf8")
+            digest = hashlib.sha256((OUT/name).read_bytes()).digest()
+            version.update(digest)
+            if name.startswith("packs/") and name.endswith(".zip"):
+                library[name] = pack_revision(OUT/name)
+            elif name.startswith("runtime/") and name != "runtime/fflate.js":
+                library[name] = digest.hex()[:24]
+        worker = (MOBILE/"sw.js").read_text(encoding="utf8").replace("__BUILD__",version.hexdigest()[:16])
+        worker = worker.replace("/*__LIBRARY__*/{}", json.dumps(library, separators=(",", ":")))
+        (OUT/"sw.js").write_text(worker, encoding="utf8")
     print(OUT)
 
 

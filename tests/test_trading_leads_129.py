@@ -63,9 +63,18 @@ def test_midi_guest_gets_its_own_channel_bends_and_swell(monkeypatch, tmp_path):
     assert program == bytes((0xc4, session.PATCHES["pedalsteel"][1]))
     assert any(m[0] == 0xe4 for _, _, m in extra)
     assert any(m[:2] == bytes((0xb4, 11)) for _, _, m in extra)
-    assert not any(m[:2] == bytes((0xb2, 11)) for _, _, m in written["melody"][0])
+    # The fiddle now has its own bow pressure, isolated from steel swells.
+    lead = written["melody"][0]
+    pressure = [m[2] for _, _, m in lead if m[:2] == bytes((0xb2, 11))]
+    assert min(pressure) < 127 and pressure[-1] == 127
+    assert not any(m[:2] == bytes((0xb4, 11)) for _, _, m in lead)
+    assert not any(m[:2] == bytes((0xb2, 11)) for _, _, m in extra)
     count = sum(m[0] in (0x92, 0x94) for row,_ in written.values() for _,_,m in row)
     assert count == len(E.arrange(p)[0]["melody"])
+    p["design"].pop("country_touch")
+    E.write_midi(p, tmp_path/"legacy-trades.mid")
+    assert not any(m[:2] == bytes((0xb2, 11)) for _, _, m in written["melody"][0])
+    assert written["melody response"] == (extra, program)
 
 
 @pytest.mark.parametrize("seed,anticipated", [(6093,False), (6094,True)])

@@ -1916,7 +1916,9 @@ class LiveRack:
                     continue
                 pr = prev.processor
                 values = prev.params if same_params else deepcopy(values)
-                config = None if same_params else pr.configure(values, ctx)
+                # An envelope edit can arrive before the worker adopts the previous
+                # knob change. Carry its config through to the next block.
+                config = prev.config if same_params else pr.configure(values, ctx)
                 dry_delay = (prev.dry_delay or DelayLine()) if envelope is not None else None
                 new.append(_ProcessorPlan(u, eid, pr, values, envelope, dry_delay, config))
             else:
@@ -1962,6 +1964,9 @@ class LiveRack:
                 elif isinstance(pr, DeEsser):
                     pr.analysis_offset = (track_index % 8) * (pr.sr // 32)
             pr.reset(pos)
+            # Each downstream LFO receives audio delayed by the inserts ahead
+            # of it. Keep its phase on the source samples it actually hears.
+            pos -= pr.latency
             if step.dry_delay is not None:
                 step.dry_delay.reset()
 
@@ -1969,10 +1974,14 @@ class LiveRack:
         """Commit pending processor changes before reading this block's latency."""
         plan = self._planned
         if plan is not self._active:
-            old = set(self._active)
+            old = {step.uid: step.config for step in self._active}
+            # Preserve the input clock when a new insert joins a playing rack.
+            pos = self._active[0].processor.n if self._active else 0
             for step in plan:
-                if step.config is not None and step not in old:
+                if step.config is not None and step.config is not old.get(step.uid):
                     step.processor.apply(step.config)
+                step.processor.n = pos
+                pos -= step.processor.latency
                 if step.dry_delay is not None:
                     step.dry_delay.set(step.processor.latency)
             self._active = plan

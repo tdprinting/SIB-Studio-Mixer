@@ -280,7 +280,7 @@ class VocalAlignmentDialog(TimingReviewDialog):
                      split_first=self.split.isChecked()))
 
     def review_message(self, result, message):
-        return message + " Overlapping clips stayed in place." if result.protected else message
+        return message + " Moves outside the selection or into another clip were skipped." if result.protected else message
 
     def preview_job(self, move, edited):
         sr = self.project.sr

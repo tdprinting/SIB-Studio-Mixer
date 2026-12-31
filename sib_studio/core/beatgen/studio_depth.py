@@ -241,12 +241,49 @@ def _phrase_end(audio, sr, plan, score, step, sections=()):
         dst[:, 1-side] += src[:len(dst)]*(gain*.19)
 
 
+def arrivals(plan, sections):
+    """Coordinate the chord and cymbal pickups over successive choruses.
+
+    Each pair is (relative chord level, length, cymbal level, length).
+    The intro can hand off to the drums without announcing a full chorus.
+    """
+    if ((plan.get("design") or {}).get("studio_pocket") != 1 or not active(plan)
+            or plan.get("custom_sections") or plan.get("vocal_fit") or plan.get("sketch")
+            or plan.get("reference") or plan.get("instrument_clip")):
+        return {}
+    hooks = [i for i, section in enumerate(sections) if section[0] == "Hook"]
+    if len(hooks) < 2:
+        return {}
+    seed = plan.get("arrangement_seed", plan["seed"])
+    # Keep a signature for this arrangement. The quiet entrance leaves
+    # the last fill exposed. Save the longest swell for a single visit.
+    air = (0., 0., .42, .375)
+    keys = (.88, 1., .28, .5)
+    kit = (.34, .5, .93, 1.)
+    close = (.63, .75, .62, .625)
+    first, last = ((kit, keys), (close, kit), (keys, close))[seed % 3]
+    result = {}
+    if len(sections) > 1 and sections[0][0] == "Intro":
+        result[1] = air
+    for visit, i in enumerate(hooks):
+        if i == 0:
+            continue
+        if i == hooks[-1]:
+            result[i] = last
+        elif not visit:
+            result[i] = close if sections[i-1][0] == "Intro" and first == kit else first
+        else:
+            result[i] = air if visit % 2 else close
+    return result
+
+
 def _swell(audio, sr, plan, sections, step):
     """Reverse the arriving chord into its own pickup. Honor explicit dropouts."""
     key = songcraft.profile(plan)
     pos = 0
     previous = None
     gaps = breaks(plan, sections)
+    pickups = arrivals(plan, sections)
     for i, (role, bars, _, parts) in enumerate(sections):
         start = round(pos*step)
         pos += 16*bars
@@ -254,14 +291,15 @@ def _swell(audio, sr, plan, sections, step):
                 and "chords" in previous[2] and previous[0] != "Hook" and start < len(audio)):
             end = start-round(gaps[i-1]*step)
             beats = {"float": 6., "push": 2., "swing": 3., "late": 7.}[key]
-            n = min(round(step*beats), end-previous[1],
+            gain, length, _, _ = pickups.get(i, (1., 1., 1., 1.))
+            n = min(round(step*beats*length), end-previous[1],
                     round(bars*16*step), len(audio)-start)
             if n >= .115*sr:
                 chord = _band(audio[start:start+n], sr, 265, 2300)
                 env = np.linspace(0., 1., n, dtype=np.float32)**1.45
                 k = min(n, round(.032*sr))
                 env[-k:] *= np.linspace(1., 0., k, dtype=np.float32)
-                audio[end-n:end] += chord[::-1, ::-1] * (env[:, None]*.51)
+                audio[end-n:end] += chord[::-1, ::-1] * (env[:, None]*(.51*gain))
         previous = role, start, parts
 
 

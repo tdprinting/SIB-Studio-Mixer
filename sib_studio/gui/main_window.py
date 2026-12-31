@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QMainWindow, QDockWidget, QToolBar, QLabel, QWidg
 from .. import APP_NAME
 from ..core import dsp, analysis, capture, delivery, presets
 from ..core import pitch as pitch_mod
-from ..core.audio_io import save_audio, AUDIO_EXTENSIONS
+from ..core.audio_io import save_audio, AUDIO_EXTENSIONS, portable_basename
 from ..core.project import (SEND_NAMES, Project, PROJECT_EXT, default_projects_dir, delete_range, copy_range, paste,
                             split_clip, trim_to_range, process_range, bounce_track, uid)
 from ..core.effects import process_chain, new_instance
@@ -33,7 +33,7 @@ from .panels import AutoMatchPanel, BreathPanel, MixerPanel, MarkersPanel
 from .pitch_editor import PitchEditor
 from .checklist_panel import SongChecklist, ChecklistBox
 from .dialogs import (AudioSettingsDialog, ExportDialog, AuditionDialog, NewProjectDialog,
-                      AboutDialog, audio_device_index, settings)
+                      AboutDialog, audio_device_index, settings, temporary_dialog)
 from .audio_engine import AudioEngine, list_devices
 from .widgets import LevelMeter, fmt_time
 from .workers import run_task
@@ -97,6 +97,9 @@ class MainWindow(FeatureMixin, QMainWindow):
         self.engine = AudioEngine()
         self._load_audio_settings()
         self.rec_track = None
+        self._pending_recording = None
+        self._saving_recording = False
+        self._capture_generation = 0
         self.play_start = 0
         self._rehearsal = None
         self._fx_preview = None
@@ -497,6 +500,8 @@ class MainWindow(FeatureMixin, QMainWindow):
         self.a_rec = A("Record", self.toggle_record, "R")
         self.a_record_selection = A("Record selection (punch in)", lambda: self.record_selection(), "Ctrl+Shift+R",
                                     tip="Record the selected range on a vocal lane with one bar of lead-in")
+        for action in (self.a_play, self.a_rec, self.a_record_selection):
+            action.setAutoRepeat(False)
         self.a_home = A("Go to start", lambda: self._seek(0), "Home")
         self.a_end = A("Go to end", lambda: self._seek(self.state.project.length if self.state.project else 0), "End")
         self.a_loop = A("Loop", self._loop_toggled, "L", True)
@@ -662,7 +667,7 @@ class MainWindow(FeatureMixin, QMainWindow):
         h.addAction(self._act("Keyboard shortcuts", lambda: self._html("Shortcuts", SHORTCUTS)))
         h.addSeparator()
         h.addAction(self._act("Replay Shadows in the Booth", self._replay_intro))
-        h.addAction(self._act(f"About {APP_NAME} / Credits", lambda: AboutDialog(self).exec()))
+        h.addAction(self._act(f"About {APP_NAME} / Credits", self._about))
         if P.IS_MAC:
             self._mac_menu_roles(mb)
 
@@ -997,38 +1002,50 @@ class MainWindow(FeatureMixin, QMainWindow):
     def _finish_before_leaving(self):
         if self.engine.recording or self._busy:
             self.stop()
+            if getattr(self, "_pending_recording", None):
+                return False  # Cancel in the recording dialog already answered this request.
+        elif getattr(self, "_pending_recording", None) and not self._save_pending_recording():
+            return False
         return self._maybe_save()
+
+    def _about(self):
+        with temporary_dialog(AboutDialog(self)) as d:
+            d.exec()
 
     def new_project(self):
         if not self._finish_before_leaving():
             return
         self.stop()
-        d = NewProjectDialog(default_projects_dir(), self.default_sr, self)
-        if not d.exec():
+        with temporary_dialog(NewProjectDialog(default_projects_dir(), self.default_sr, self)) as d:
+            if not d.exec():
+                return
+            name = d.project_name()
+            folder = os.path.join(d.dir.text().strip(), name)
+            tid, sr = d.template.currentData(), d.sr.currentData()
+            count, markers = d.tracks.value(), d.markers.isChecked()
+        try:
+            if tid and tid != "custom":
+                from ..core import templates as TMPL
+                p = TMPL.build_project_from_template(name, sr, folder, tid, include_markers=markers)
+            else:
+                p = Project(name, sr, folder=folder)
+                p.add_track("Beat", "beat")
+                roles = ["Lead", "Double", "Ad-lib", "Hook", "Double", "Ad-lib"]
+                for i in range(count):
+                    r = roles[i % len(roles)]
+                    t = p.add_track(f"{r} {i + 1}" if i else "Lead Vocal", "vocal", r)
+                    if r == "Double" and i >= 4:
+                        t.pan = -t.pan
+                if markers:
+                    from ..core import studio_coach as SC
+                    SC.create_song_markers(p)
+            destination = os.path.join(folder, name + PROJECT_EXT)
+            if os.path.lexists(destination):
+                raise FileExistsError("That project already exists.")
+            p.save(destination)
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, APP_NAME, f"Could not create the project.\n{exc}")
             return
-        name = d.name.text().strip() or "New Song"
-        folder = os.path.join(d.dir.text(), name)
-        if os.path.exists(os.path.join(folder, name + PROJECT_EXT)):
-            QMessageBox.warning(self, APP_NAME, "A project with that name already exists there.")
-            return
-        tid = d.template.currentData()
-        if tid and tid != "custom":
-            from ..core import templates as TMPL
-            p = TMPL.build_project_from_template(name, d.sr.currentData(), folder, tid,
-                                                 include_markers=d.markers.isChecked())
-        else:
-            p = Project(name, d.sr.currentData(), folder=folder)
-            p.add_track("Beat", "beat")
-            roles = ["Lead", "Double", "Ad-lib", "Hook", "Double", "Ad-lib"]
-            for i in range(d.tracks.value()):
-                r = roles[i % len(roles)]
-                t = p.add_track(f"{r} {i + 1}" if i else "Lead Vocal", "vocal", r)
-                if r == "Double" and i >= 4:
-                    t.pan = -t.pan
-            if d.markers.isChecked():
-                from ..core import studio_coach as SC
-                SC.create_song_markers(p)
-        p.save(os.path.join(folder, name + PROJECT_EXT))
         self.state.set_project(p)
         self._add_recent(p.saved_path)
 
@@ -1054,6 +1071,10 @@ class MainWindow(FeatureMixin, QMainWindow):
         self._add_recent(path)
 
     def save(self):
+        if getattr(self, "_pending_recording", None) and not self._save_pending_recording():
+            return False
+        if getattr(self, "fx", None):
+            self.fx.prepare_save()
         p = self.state.project
         if not p.saved_path:
             return self.save_as()
@@ -1068,14 +1089,24 @@ class MainWindow(FeatureMixin, QMainWindow):
         return True
 
     def save_as(self):
+        if getattr(self, "_pending_recording", None) and not self._save_pending_recording():
+            return False
+        if getattr(self, "fx", None):
+            self.fx.prepare_save()
         p = self.state.project
-        base = os.path.join(default_projects_dir(), p.name if p.name != "Untitled" else "My Song")
+        title = portable_basename(p.name if p.name != "Untitled" else "My Song", "My Song", 90)
+        base = os.path.join(default_projects_dir(), title)
         path, _ = QFileDialog.getSaveFileName(self, "Save project as", os.path.join(base, os.path.basename(base) + PROJECT_EXT),
                                               f"SIB project (*{PROJECT_EXT})")
         if not path:
             return False
-        if not path.endswith(PROJECT_EXT):
+        if not path.lower().endswith(PROJECT_EXT):
             path += PROJECT_EXT
+            # The file dialog only confirmed its original filename.
+            if os.path.exists(path) and QMessageBox.question(
+                    self, APP_NAME, f"Replace the existing project at '{path}'?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return False
         try:
             p.save(path)
         except Exception as e:
@@ -1088,7 +1119,9 @@ class MainWindow(FeatureMixin, QMainWindow):
 
     def _do_autosave(self):
         p = self.state.project
-        if p and p.dirty and not self.engine.recording:
+        if p and p.dirty and not self.engine.recording and not getattr(self, "_pending_recording", None):
+            if getattr(self, "fx", None) and not self.fx.prepare_save(automatic=True):
+                return
             try:
                 if p.saved_path:
                     p.save()
@@ -1146,12 +1179,23 @@ class MainWindow(FeatureMixin, QMainWindow):
             else:
                 self.removeToolBarBreak(self._mix_tb)
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        if getattr(self, "_session_closed", False):
+            self._session_closed = False
+            self._tick_timer.start()
+            self._autosave.start()
+            self._update_input_meter()
+
     def closeEvent(self, e):
         if not self._finish_before_leaving():
             e.ignore()
             return
+        self._session_closed = True
         self.stop()
         self.reference.reset()
+        for timer in (self._tick_timer, self._autosave, self._rerender_timer, self._suggest_timer):
+            timer.stop()
         settings().setValue("ui/geometry", self.saveGeometry())
         if not self.tabs.is_collapsed() and self.right.isVisible():
             settings().setValue("ui/inspector_width", self.right.width())
@@ -1168,18 +1212,8 @@ class MainWindow(FeatureMixin, QMainWindow):
     def _import_beat_file(self, path, replace_track=None, name=None):
         """Load a beat. replace_track: swap out that beat track's audio instead of adding a track."""
         p = self.state.project
-        self.state.push_undo("Replace beat" if replace_track is not None else "Import beat")
         name = name or os.path.splitext(os.path.basename(path))[0]
-        if replace_track is not None:
-            bt = replace_track
-            bt.clips = []
-            bt.name = "Beat"
-        else:
-            bt = next((t for t in p.beat_tracks() if not t.clips), None) or (p.beat_tracks()[0] if p.beat_tracks() else None)
-            if bt is None:
-                bt = p.add_track("Beat", "beat", index=0)
-            if bt.clips:
-                bt = p.add_track("Beat 2", "beat", index=p.tracks.index(bt) + 1)
+        original = copy.deepcopy(replace_track.clips) if replace_track is not None else None
         self.state.status.emit("Loading beat…")
 
         def job(task):
@@ -1187,7 +1221,24 @@ class MainWindow(FeatureMixin, QMainWindow):
 
         def done(fid):
             from ..core.project import Clip
+            if self.state.project is not p:
+                return
+            if replace_track is not None and (p.track(replace_track.id) is not replace_track
+                                              or replace_track.clips != original):
+                self.state.status.emit("The beat changed during import. Your edits are intact. Try replacing it again.")
+                return
             data = p.pool.get(fid)
+            self.state.push_undo("Replace beat" if replace_track is not None else "Import beat")
+            if replace_track is not None:
+                bt = replace_track
+                bt.clips = []
+                bt.name = "Beat"
+            else:
+                beats = p.beat_tracks()
+                bt = next((t for t in beats if not t.clips), None)
+                if bt is None:
+                    index = p.tracks.index(beats[0]) + 1 if beats else 0
+                    bt = p.add_track("Beat", "beat", index=index)
             bt.clips.append(Clip(fid, 0, len(data), 0, name=name))
             if bt.name in ("Beat", "Beat 2"):
                 bt.name = name[:40]
@@ -1198,7 +1249,7 @@ class MainWindow(FeatureMixin, QMainWindow):
             self._show_tab(self.auto)
             self.auto.analyze()
 
-        run_task(job, done, self._error)
+        run_task(job, done, lambda error: self._error(error) if self.state.project is p else None)
 
     def import_vocal(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Import vocal takes", "", AUDIO_FILTER)
@@ -1207,23 +1258,27 @@ class MainWindow(FeatureMixin, QMainWindow):
 
     def _import_vocals(self, paths, track, start):
         p = self.state.project
-        self.state.push_undo("Import vocal")
-        targets = []
-        for i, path in enumerate(paths):
-            t = track if (track is not None and track.kind == "vocal" and i == 0) else None
-            if t is None:
-                t = next((x for x in p.vocal_tracks() if not x.clips and x not in targets), None)
-            if t is None:
-                t = p.add_track(os.path.splitext(os.path.basename(path))[0][:30], "vocal", "Lead")
-            targets.append(t)
         self.state.status.emit("Importing vocals…")
 
         def job(task):
-            return [p.pool.import_file(path) for path in paths]
+            return p.pool.import_files(paths)
 
         def done(fids):
             from ..core.project import Clip
-            for fid, t, path in zip(fids, targets, paths):
+            if self.state.project is not p or not fids:
+                return
+            if track is not None and p.track(track.id) is not track:
+                self.state.status.emit("The destination changed during import. Select a vocal lane and try again.")
+                return
+            self.state.push_undo("Import vocal")
+            targets = []
+            for i, (fid, path) in enumerate(zip(fids, paths)):
+                t = track if (track is not None and track.kind == "vocal" and i == 0) else None
+                if t is None:
+                    t = next((x for x in p.vocal_tracks() if not x.clips), None)
+                if t is None:
+                    t = p.add_track(os.path.splitext(os.path.basename(path))[0][:30], "vocal", "Lead")
+                targets.append(t)
                 data = p.pool.get(fid)
                 t.clips.append(Clip(fid, int(start), len(data), 0, name=os.path.splitext(os.path.basename(path))[0]))
             self.state.tracks_changed.emit()
@@ -1231,7 +1286,7 @@ class MainWindow(FeatureMixin, QMainWindow):
             self.state.set_current_track(targets[0].id)
             self.state.status.emit(f"Imported {len(fids)} vocal file(s). Press Ctrl+M to Auto-Match them to the beat.")
 
-        run_task(job, done, self._error)
+        run_task(job, done, lambda error: self._error(error) if self.state.project is p else None)
 
     def _dropped(self, files, track, pos):
         files = [f for f in files if os.path.splitext(f)[1].lower() in AUDIO_EXTENSIONS + (PROJECT_EXT, ".sesx")]
@@ -1284,6 +1339,11 @@ class MainWindow(FeatureMixin, QMainWindow):
 
     def toggle_play(self):
         if self._typing(" "):
+            return
+        # Punch-out can finish in the audio callback before the next UI tick
+        # saves the take. Starting playback here would clear the capture.
+        if self.engine.recording:
+            self.stop()
             return
         if self.beatmaker.stage.isVisible() and not self.engine.playing:
             if not self.beatmaker._busy_now:
@@ -1364,6 +1424,9 @@ class MainWindow(FeatureMixin, QMainWindow):
             self.state.status.emit("Rehearsal ended")
 
     def _start(self, record, *, punch=None, vocal_lane=None):
+        if record and getattr(self, "_pending_recording", None):
+            self._save_pending_recording()
+            return  # R retries the previous take. A second press starts a new one.
         if self.beatmaker._playing:
             self.beatmaker.stop()
         self.beatmaker.preview_btn.setChecked(False)
@@ -1593,6 +1656,69 @@ class MainWindow(FeatureMixin, QMainWindow):
             self._end_rehearsal()
             QMessageBox.critical(self, APP_NAME, f"Could not start audio:\n{ex}\n\nCheck File > Studio settings.")
 
+    def _save_pending_recording(self):
+        pending = self._pending_recording
+        if pending is None:
+            return True
+        if self._saving_recording:
+            return False
+        self._saving_recording = True
+        try:
+            action = QMessageBox.Retry
+            while True:
+                try:
+                    if action == QMessageBox.Save:
+                        destination = QFileDialog.getExistingDirectory(self, "Save recovered vocals in a new folder here")
+                        if not destination:
+                            return False
+                        rescued = pending.rescue(destination)
+                        break
+                    rescued = None
+                    pending.publish(self.state.project,
+                                    lambda: self.state.push_undo("Punch in" if pending.punch else "Record"))
+                    break
+                except Exception as exc:
+                    self.state.status.emit("Recording held in memory. Press Ctrl+S or R to retry saving.")
+                    action = QMessageBox.critical(
+                        self, "Recording not saved",
+                        f"Could not save the recorded audio. {exc}\n\n"
+                        "Retry after freeing space or reconnecting the drive.\n"
+                        "Choose Save to put just these takes in a separate project with WAV files in another folder.\n"
+                        "Cancel keeps the takes in memory only. Press Ctrl+S or R to try again before quitting.",
+                        QMessageBox.Retry | QMessageBox.Save | QMessageBox.Cancel, QMessageBox.Retry)
+                    if action not in (QMessageBox.Retry, QMessageBox.Save):
+                        return False
+            # A UI refresh or auto-match failure must never attach the takes twice.
+            self._pending_recording = None
+        finally:
+            self._saving_recording = False
+
+        if rescued:
+            self._add_recent(rescued)
+            self.state.status.emit(f"Saved recovered vocals to {rescued}")
+            QMessageBox.information(self, "Recording recovered",
+                                    f"Saved the takes in a separate project. Your current song is unchanged.\n\n{rescued}")
+            return True
+        changed = [tid for tid, _, _ in pending.lanes]
+        self.state.modified(changed)
+        self.timeline.rebuild()
+        messages, audible = [], []
+        for tid, name, takes in pending.lanes:
+            peak = max(float(np.max(np.abs(data))) for _, data in takes)
+            warn = " Clipping detected. Turn down the mic gain." if peak >= 0.99 else (
+                f" No sound from the mic. {P.mic_muted_hint()}." if peak < 0.001 else
+                " Input was quiet. Try turning up the mic gain." if peak < 0.1 else "")
+            count = len(takes)
+            if peak >= .001:
+                audible.append(tid)
+            messages.append(f"{count} {'take' if count == 1 else 'takes'} on {name}.{warn}")
+        if pending.gaps:
+            messages.append("Input samples were missed. The take keeps its timing with silence in those gaps.")
+        self.state.status.emit("Recorded " + " · ".join(messages))
+        if audible and self.auto.auto_take.isChecked() and not pending.gaps:
+            self.auto.match(recorded=audible)
+        return True
+
     def stop(self):
         auditioning = self.engine.take_audition is not None
         if auditioning or self._audition_preparing():
@@ -1610,8 +1736,18 @@ class MainWindow(FeatureMixin, QMainWindow):
         if not e.playing and not e.recording and not e._streams:
             self._end_rehearsal()
             return
-        punch = e.recording and e.rec_end is not None
+        recording = e.recording
+        punch = recording and e.rec_end is not None
         takes = e.stop()
+        if recording:
+            self._capture_generation = getattr(self, "_capture_generation", 0) + 1
+            if getattr(self, "_rec_tracks", None):
+                lanes = [(track, e.person_takes.get(pid, [])) for pid, track in self._rec_tracks.items()]
+            else:
+                lanes = [(self.rec_track, takes)] if self.rec_track is not None else []
+            captured = capture.PendingRecording(self.state.project, lanes, punch, bool(e.capture_gaps))
+            if captured.lanes:
+                self._pending_recording = captured
         self._set_playing(False)
         self.rec_btn.setChecked(False)
         self._was_playing = False
@@ -1619,44 +1755,18 @@ class MainWindow(FeatureMixin, QMainWindow):
             self._end_rehearsal()
             QTimer.singleShot(200, self._update_input_meter)
             return
-        p = self.state.project
-        new_vocals = []
-        if getattr(self, "_rec_tracks", None) and e.person_takes:
-            counts = {t.id: len(t.clips) for t in p.vocal_tracks()}
-            self._save_people_takes(e.person_takes, punch)
-            new_vocals = [t.id for t in p.vocal_tracks() if len(t.clips) > counts.get(t.id, 0)]
-            takes = []
-        if self.rec_track is not None and takes:
-            t = self.rec_track
-            takes = capture.usable_takes(takes, p.sr, punch)
-            if takes:
-                self.state.push_undo("Punch in" if punch else "Record")
-                capture.add_takes(p, t, takes, punch)
-                self.state.modified([t.id])
-                self.timeline.rebuild()
-                peak = max(float(np.max(np.abs(data))) for _, data in takes)
-                warn = " Clipping detected. Turn down the mic gain." if peak >= 0.99 else (
-                    f" No sound from the mic. {P.mic_muted_hint()}." if peak < 0.001 else
-                    " Input was quiet. Try turning up the mic gain." if peak < 0.1 else "")
-                count = len(takes)
-                if peak >= .001:
-                    new_vocals.append(t.id)
-                self.state.status.emit(f"Recorded {count} {'take' if count == 1 else 'takes'} on {t.name}.{warn}")
-            else:
-                self.state.status.emit("The recording was too short to save a take.")
-        elif punch and self.rec_track is not None and not self._rec_tracks:
-            self.state.status.emit("No audio was captured inside the punch range.")
         self._rec_tracks = {}
         self.rec_track = None
         self.state.record_preview = None
-        if e.capture_gaps:
-            self.state.status.emit("Input samples were missed. The take keeps its timing with silence in those gaps.")
         self.state.set_playhead(self.play_start)
         QTimer.singleShot(200, self._update_input_meter)
         self.timeline.lanes.invalidate()
-
-        if new_vocals and self.auto.auto_take.isChecked() and not e.capture_gaps:
-            self.auto.match(recorded=new_vocals)
+        if recording:
+            if captured.lanes:
+                self._save_pending_recording()
+            else:
+                self.state.status.emit("No audio was captured inside the punch range." if punch else
+                                       "The recording was too short to save a take.")
 
     def _tick(self):
         e = self.engine
@@ -1745,6 +1855,10 @@ class MainWindow(FeatureMixin, QMainWindow):
         self.engine.monitor = on
 
     def _ab_toggled(self, on):
+        if self.engine.recording or self._busy:
+            self.a_ab.setChecked(self.ab_dry)
+            self.state.status.emit("Stop recording or preparation before switching between dry and processed audio.")
+            return
         if self.reference.action.isChecked():
             self.reference.clear()
         self.ab_dry = on
@@ -1761,6 +1875,10 @@ class MainWindow(FeatureMixin, QMainWindow):
                 self._rerender_live()
 
     def _master_prev_toggled(self, on):
+        if self.engine.recording or self._busy:
+            self.a_master_prev.setChecked(not on)
+            self.state.status.emit("Stop recording or preparation before changing master preview.")
+            return
         if self.reference.action.isChecked():
             self.reference.clear()
         self.fx.update_routes()
@@ -1874,27 +1992,33 @@ class MainWindow(FeatureMixin, QMainWindow):
         dialog = RepairReviewDialog(self, project, sources, effect_id, params)
         self._fx_preview = dialog
         try:
-            dialog.exec()
+            accepted = dialog.exec()
         finally:
             self.stop_take_audition()
             self._fx_preview = None
             dialog.deleteLater()
-        if dialog.file_update is None:
+        draft = dialog.file_update
+        if draft is None:
             return
-        capture, file_id, gain_db, count = dialog.file_update
-        clip = capture.current_clip(project) if self.state.project is project else None
-        if clip is None:
-            self.state.status.emit("The source clip changed while the repair was saving.")
-            return
-        self.state.push_undo("Repair clip audio")
-        clip.file_id, clip.gain_db = file_id, gain_db
-        self.state.modified([capture.track_id])
-        self.state.status.emit(f"Repaired {count} {'candidate' if count == 1 else 'candidates'} in {clip.name}")
+        try:
+            if not accepted or getattr(self, "_session_closed", False):
+                return
+            if not draft.publish(self.state.project, self.state.push_undo):
+                self.state.status.emit("The source changed or the repaired file is unavailable. No changes made.")
+                return
+        finally:
+            draft.discard()
+        self.state.modified([draft.capture.track_id])
+        count = draft.count
+        self.state.status.emit(f"Repaired {count} {'candidate' if count == 1 else 'candidates'} in {draft.clip.name}")
 
     def _snap_toggled(self, on):
         self.state.snap = on
 
     def _update_input_meter(self):
+        # Stop, rehearsal and device changes can schedule a delayed restart.
+        if getattr(self, "_session_closed", False):
+            return
         p = self.state.project
         if self.engine.playing or self.engine.take_audition is not None or not self.engine.available or not p:
             return
@@ -2075,9 +2199,9 @@ class MainWindow(FeatureMixin, QMainWindow):
             return
         fade = int(0.012 * sr)
         lead = int(0.35 * sr)                # by the time the first piece is ready, playback has moved on
-        dry = {t.id: p.render_track_dry(t) for t in tracks}
-        song_end = max(off + len(a) for off, a in dry.values()) + int(3.0 * sr)
-        total = sum(len(a) for _, a in dry.values()) / sr
+        # Only the bounds are needed here. Each window reads its own audio and pre-roll.
+        song_end = max(t.end + p.track_tail(t) for t in tracks)
+        total = sum(t.end - min((c.start for c in t.clips), default=0) for t in tracks) / sr
         if loop and loop[1] - loop[0] > sr:
             l0, l1 = int(loop[0]), int(loop[1])
             start = min(max(pos, l0), l1)
@@ -2158,6 +2282,10 @@ class MainWindow(FeatureMixin, QMainWindow):
         self._update_title()
 
     def _after_undo(self, label):
+        if label and self.state.undo.restored_version:
+            if self.engine.playing or self.engine.take_audition is not None:
+                self.stop()
+            self.state.project_replaced.emit()
         if label:
             self.state.status.emit(f"{label} undone/redone")
         # Restoring a snapshot recreates tracks and clips. Never leave the next
@@ -2179,6 +2307,14 @@ class MainWindow(FeatureMixin, QMainWindow):
         self.auto.sync()
         self.mixer.rebuild()
         self.state.modified()
+        if getattr(self.engine, "playing", False) and self.engine.master_buffer is None:
+            if self.ab_dry:
+                self._load_engine()
+            else:
+                self.engine.master_gain = float(dsp.db_to_lin(self.state.project.master_volume_db))
+                self._send_params_to_engine()
+                if not tracks:
+                    self.engine.set_tracks([])
         self._update_undo()
 
     def undo(self):
@@ -2186,6 +2322,9 @@ class MainWindow(FeatureMixin, QMainWindow):
             w = QApplication.focusWidget()
             if hasattr(w, "undo"):
                 w.undo()
+            return
+        if getattr(self.engine, "recording", False) or getattr(self, "_busy", False):
+            self.state.status.emit("Stop recording or preparation before undoing a project edit.")
             return
         if self.state.undo and self.state.undo.can_undo():
             self._after_undo(self.state.undo.do_undo())
@@ -2195,6 +2334,9 @@ class MainWindow(FeatureMixin, QMainWindow):
             w = QApplication.focusWidget()
             if hasattr(w, "redo"):
                 w.redo()
+            return
+        if getattr(self.engine, "recording", False) or getattr(self, "_busy", False):
+            self.state.status.emit("Stop recording or preparation before redoing a project edit.")
             return
         if self.state.undo and self.state.undo.can_redo():
             self._after_undo(self.state.undo.do_redo())
@@ -2263,8 +2405,13 @@ class MainWindow(FeatureMixin, QMainWindow):
                                    "A copied track is missing. Restore it or copy again.")
             return
         self.state.push_undo("Paste")
+        added = set()
         for t, clips in targets:
-            paste(p, t, clips, self.state.playhead)
+            added.update(c.id for c in paste(p, t, clips, self.state.playhead))
+        self.state.sel_end = self.state.sel_start
+        self.state.sel_tracks.clear()
+        self.state.selected_clips = added
+        self.state.selection_changed.emit()
         self.state.modified([t.id for t, _ in targets])
         self.state.status.emit(f"Pasted onto {len(targets)} track(s)")
 
@@ -2417,34 +2564,104 @@ class MainWindow(FeatureMixin, QMainWindow):
         self.state.modified(list({t.id for t, *_ in tg}))
         self.state.status.emit(f"{label} applied")
 
-    def _process_bg(self, label, fn2, *, with_position=False):
-        """Run heavier processing in the background, with an optional song sample argument."""
-        tg = self._process_targets()
+    def _process_bg(self, label, fn2, *, with_position=False, stretch_clips=None, clip_edits=None,
+                    still_current=None, on_applied=None):
+        """Render private replacements on the worker. Publish one validated edit on the UI thread."""
+        from ..core.project import AudioPool
+        selected = clip_edits if clip_edits is not None else stretch_clips
+        tg = (self._process_targets() if selected is None else
+              [(t, c.start, c.end, {c.id}) for t, c in selected])
         if not tg:
             self.state.status.emit("Select a range (drag on a track) or a clip first")
             return
         p = self.state.project
-        self.state.push_undo(label)
+        pending = [(t, c, copy.copy(c), a, b) for t, a, b, ids in tg for c in t.clips
+                   if c.start < b and a < c.end and (ids is None or c.id in ids)]
+        if not pending:
+            return
+        # Share immutable source samples, never clip objects or live pool/cache indexes.
+        staged = copy.copy(p)
+        staged._render_cache, staged._final_cache = {}, {}
+        staged.pool = AudioPool(staged)
+        originals = {before.file_id for _, _, before, _, _ in pending}
+        staged.pool.files = {fid: p.pool.files[fid] for fid in originals if fid in p.pool.files}
+        staged.pool.cache = {fid: p.pool.cache[fid] for fid in originals if fid in p.pool.cache}
         self.state.status.emit(f"{label}…")
 
-        def job(task):
-            for t, a, b, ids in tg:
-                process_range(p, t, a, b, lambda seg, *pos: fn2(seg, p.sr, *pos),
-                              label.replace(" ", "_").lower(), pass_pos=with_position, clip_ids=ids)
-            return True
+        def discard():
+            # Only this worker's exclusively-created, unpublished WAVs.
+            for fid in staged.pool.files.keys() - originals:
+                try:
+                    os.remove(staged.pool.path(fid))
+                except OSError:
+                    pass
 
-        def finished(_):
-            if self.state.project is p:
-                self.state.modified(list({t.id for t, *_ in tg}))
-                self.state.status.emit(f"{label} applied")
-        run_task(job,finished,self._error)
+        def job(task):
+            result = []
+            try:
+                for track, _, before, a, b in pending:
+                    if getattr(task, "cancelled", False):
+                        raise InterruptedError()
+                    edited = copy.copy(before)
+                    if clip_edits is not None:
+                        # A clip-aware edit reads the immutable source and can
+                        # return None for a silent or otherwise unchanged take.
+                        output = fn2(staged.pool.get(before.file_id), staged.sr, before)
+                        if output is not None:
+                            edited.file_id = staged.pool.add_array(output, f"{before.name}_{label}")
+                    elif stretch_clips is None:
+                        lane = copy.copy(track)
+                        lane.clips = [edited]
+                        process_range(staged, lane, a, b, lambda seg, *pos: fn2(seg.copy(), staged.sr, *pos),
+                                      label.replace(" ", "_").lower(), pass_pos=with_position)
+                    else:
+                        data = staged.pool.get(before.file_id)[before.src_in:before.src_in + before.length]
+                        output = fn2(data.copy(), staged.sr)
+                        edited.file_id = staged.pool.add_array(output, f"{before.name}_stretch")
+                        edited.src_in, edited.length = 0, len(output)
+                        edited.fade_in = min(edited.fade_in, edited.length // 2)
+                        edited.fade_out = min(edited.fade_out, edited.length // 2)
+                        edited.fade_in_curve = edited.fade_out_curve = None
+                    result.append(edited)
+            except Exception:
+                discard()
+                raise
+            return result
+
+        def finished(result):
+            if (self.state.project is not p or p.folder != staged.folder or p.sr != staged.sr
+                    or (still_current is not None and not still_current())
+                    or any(p.track(t.id) is not t or c != before or not any(k is c for k in t.clips)
+                           for t, c, before, _, _ in pending)):
+                discard()
+                self.state.status.emit(f"{label} skipped because the song or selected audio changed.")
+                return
+            if all(before.file_id == edited.file_id for (_, _, before, _, _), edited in zip(pending, result)):
+                self.state.status.emit(f"{label} made no audio changes.")
+                return
+            self.state.push_undo(label)
+            for (_, clip, _, _, _), edited in zip(pending, result):
+                fid = edited.file_id
+                if fid == clip.file_id:
+                    continue
+                p.pool.files[fid] = staged.pool.files[fid]
+                p.pool.cache[fid] = staged.pool.cache[fid]
+                clip.file_id, clip.src_in, clip.length = fid, edited.src_in, edited.length
+                clip.fade_in, clip.fade_out = edited.fade_in, edited.fade_out
+                clip.fade_in_curve, clip.fade_out_curve = edited.fade_in_curve, edited.fade_out_curve
+            self.state.modified(list({t.id for t, *_ in tg}))
+            self.state.status.emit(f"{label} applied")
+            if on_applied is not None:
+                on_applied()
+
+        run_task(job, finished, self._error)
 
     def _apply_effect_destructive(self, inst):
         from ..core.effects import REGISTRY
         p = self.state.project
         name = REGISTRY[inst["id"]].name
         ctx = p.ctx()
-        self._process_bg(name, lambda seg, sr, start: process_chain(seg.copy(), sr, [inst], ctx, start=start),
+        self._process_bg(name, lambda seg, sr, start: process_chain(seg, sr, [inst], ctx, start=start),
                          with_position=True)
 
     def p_amplify(self):
@@ -2490,26 +2707,7 @@ class MainWindow(FeatureMixin, QMainWindow):
         pct, ok = QInputDialog.getDouble(self, "Time stretch", "New length (% of original):", 100.0, 25, 400, 1)
         if not ok or pct == 100:
             return
-        p = self.state.project
-        self.state.push_undo("Time stretch")
-
-        def job(task):
-            out = []
-            for t, c in cl:
-                seg = p.pool.get(c.file_id)[c.src_in: c.src_in + c.length]
-                y = dsp.time_stretch(seg, p.sr, 100.0 / pct)
-                out.append((t, c, y))
-            return out
-
-        def done(res):
-            for t, c, y in res:
-                c.file_id = p.pool.add_array(y, f"{c.name}_stretch")
-                c.src_in, c.length = 0, len(y)
-                c.fade_in = min(c.fade_in, c.length // 2)
-                c.fade_out = min(c.fade_out, c.length // 2)
-            self.state.modified(list({t.id for t, _, _ in res}))
-
-        run_task(job, done, self._error)
+        self._process_bg("Time stretch", lambda a, sr: dsp.time_stretch(a, sr, 100.0 / pct), stretch_clips=cl)
 
     # ================================================================== tracks
     def add_track(self, kind, role="Lead"):
@@ -2540,6 +2738,10 @@ class MainWindow(FeatureMixin, QMainWindow):
         t = self._cur()
         if not t:
             return
+        if (self.engine.recording or self._busy) and (
+                t is self.rec_track or any(t is v for v in getattr(self, "_rec_tracks", {}).values())):
+            self.state.status.emit("Stop recording before deleting a recording lane.")
+            return
         if t.clips and QMessageBox.question(self, APP_NAME, f"Delete track '{t.name}'?") != QMessageBox.Yes:
             return
         self.state.push_undo("Delete track")
@@ -2559,6 +2761,7 @@ class MainWindow(FeatureMixin, QMainWindow):
         from ..core.project import Track
         nt = Track.from_dict(copy.deepcopy(t.to_dict()))
         nt.id = uid()
+        nt.recording_person, nt.input_printed = "", False
         for c in nt.clips:
             c.id = uid()
         for e in nt.fx:
@@ -2605,6 +2808,7 @@ class MainWindow(FeatureMixin, QMainWindow):
         for offset_i, (side, pan, ms_shift, cents) in enumerate((("L", -0.35, 10.0, -6.0), ("R", 0.35, 16.0, 6.0))):
             nt = copy.deepcopy(t)
             nt.id = uid()
+            nt.recording_person, nt.input_printed = "", False
             nt.name = f"{t.name} (Double {side})"
             nt.role = "Double"
             nt.armed = False
@@ -2706,7 +2910,11 @@ class MainWindow(FeatureMixin, QMainWindow):
                 m.addAction("Run Vocal Check on this track", lambda: (
                     self.state.set_current_track(track.id), self._show_tab(self.vocal_check), self.vocal_check.run()))
                 m.addAction("Vocal throws…", self.edit_throws)
-        m.exec(gpos)
+        try:
+            m.exec(gpos)
+        finally:
+            # Action callbacks may hold tracks and their old audio pools.
+            m.deleteLater()
 
     def _import_here(self, track, s):
         paths, _ = QFileDialog.getOpenFileNames(self, "Import audio", "", AUDIO_FILTER)
@@ -2729,6 +2937,8 @@ class MainWindow(FeatureMixin, QMainWindow):
         self.state.push_undo("Edit clip")
         for k, v in kw.items():
             setattr(clip, k, v)
+            if k in ("fade_in", "fade_out"):
+                setattr(clip, k + "_curve", None)
         self.state.modified([track.id])
 
     def _clip_gain(self, track, clip):
@@ -2747,29 +2957,28 @@ class MainWindow(FeatureMixin, QMainWindow):
         if not p.length:
             QMessageBox.information(self, APP_NAME, "Nothing to export yet.")
             return
-        d = ExportDialog(p, self.state.has_range, self)
-        if not d.exec():
-            return
-        path = d.path.text()
-        rng = d.range.currentText()
-        write_mix = d.mixdown.isChecked()
-        write_show = d.show_mix.isChecked()
-        master = (write_mix or write_show) and d.master.isChecked()
-        start, end = 0, p.mix_end(master=master)
-        if rng == "Selection":
-            start, end = self.state.range()
-        elif rng == "Loop region" and p.loop:
-            start, end = p.loop
-        master_fx = copy.deepcopy(p.master_fx) if master else []
-        m = next((e for e in master_fx if e["id"] == "mastering" and e.get("enabled", True)), None)
-        if m:
-            m["params"]["target_lufs"] = d.lufs.value()
-        bd = d.bit_depth()
-        ceiling = d.peak.currentData()
-        stems, dry_stems = d.stems.isChecked(), d.dry_stems.isChecked()
-        stem_depth = d.stem_depth.currentData()
-        base_p, ext_p = os.path.splitext(path)
-        show_path = f"{base_p}_ShowMix{ext_p}"
+        with temporary_dialog(ExportDialog(p, self.state.has_range, self)) as d:
+            if not d.exec():
+                return
+            path = d.path.text()
+            rng = d.range.currentText()
+            write_mix = d.mixdown.isChecked()
+            write_show = d.show_mix.isChecked()
+            master = (write_mix or write_show) and d.master.isChecked()
+            start, end = 0, p.mix_end(master=master)
+            if rng == "Selection":
+                start, end = self.state.range()
+            elif rng == "Loop region" and p.loop:
+                start, end = p.loop
+            master_fx = copy.deepcopy(p.master_fx) if master else []
+            m = next((e for e in master_fx if e["id"] == "mastering" and e.get("enabled", True)), None)
+            if m:
+                m["params"]["target_lufs"] = d.lufs.value()
+            bd = d.bit_depth()
+            ceiling = d.peak.currentData()
+            stems, dry_stems = d.stems.isChecked(), d.dry_stems.isChecked()
+            stem_depth = d.stem_depth.currentData()
+        show_path = delivery.show_mix_path(path)
         prog = QProgressDialog("Rendering…", "Cancel", 0, 100, self)
         prog.setWindowModality(Qt.WindowModal)
         prog.setMinimumDuration(0)
@@ -2803,13 +3012,15 @@ class MainWindow(FeatureMixin, QMainWindow):
 
         def done(res):
             prog.close()
+            prog.deleteLater()
             report, show_report, folder, count = res
             text = []
             if report is not None:
-                try:
-                    self.save_version(f"Exported {os.path.basename(path)}", auto=True)
-                except Exception:
-                    pass
+                if self.state.project is p:
+                    try:
+                        self.save_version(f"Exported {os.path.basename(path)}", auto=True)
+                    except Exception:
+                        pass
                 text.extend([path, "", "Measured file", f"{report['sample_rate']:,} Hz · {report['seconds']:.2f} s",
                              f"{report['lufs']:.1f} LUFS · {report['true_peak']:.1f} dBTP"])
                 if report["gain_db"]:
@@ -2824,14 +3035,17 @@ class MainWindow(FeatureMixin, QMainWindow):
             P.open_path(folder or os.path.dirname(os.path.abspath(path)))
 
         def progress(msg, f):
+            if task.cancelled:
+                return
             prog.setLabelText(msg)
             prog.setValue(int(5 + 90 * f))
 
         def err(tb):
             prog.close()
+            prog.deleteLater()
             self._error(tb)
 
-        task = run_task(job, done, err, progress)
+        task = run_task(job, done, err, progress, on_interrupted=prog.deleteLater)
         prog.canceled.connect(lambda: setattr(task, "cancelled", True))
 
     def export_audition(self):
@@ -2839,10 +3053,10 @@ class MainWindow(FeatureMixin, QMainWindow):
         if not p.length:
             QMessageBox.information(self, APP_NAME, "Nothing to export yet.")
             return
-        d = AuditionDialog(p, self)
-        if not d.exec():
-            return
-        out, mode, br, open_after = d.dir.text(), d.mode(), d.breaths.isChecked(), d.open_after.isChecked()
+        with temporary_dialog(AuditionDialog(p, self)) as d:
+            if not d.exec():
+                return
+            out, mode, br, open_after = d.dir.text(), d.mode(), d.breaths.isChecked(), d.open_after.isChecked()
         self.state.status.emit("Writing Audition session…")
 
         def job(task):
@@ -2878,28 +3092,29 @@ class MainWindow(FeatureMixin, QMainWindow):
         self.tabs.setCurrentWidget(w)
 
     def audio_settings(self):
-        d = AudioSettingsDialog(self.engine, self, default_sr=self.default_sr)
-        if d.exec():
-            self.stop()
-            d.apply()
-            self.default_sr = d.sr.currentData()
-            self.countin.setCurrentIndex(d.count_in.currentIndex())
-            self.a_reduce_motion.setChecked(d.reduce_motion.isChecked())
-            picked_theme = d.theme_box.currentData()
-            if picked_theme and picked_theme != theme.current_theme():
-                self.set_theme(picked_theme)
-            self._suggest_stage()
-            self._update_welcome()
-            self._update_audio_chip()
-            self._update_input_meter()
-            self.state.status.emit("Studio settings saved")
+        with temporary_dialog(AudioSettingsDialog(self.engine, self, default_sr=self.default_sr)) as d:
+            if d.exec():
+                self.stop()
+                d.apply()
+                self.default_sr = d.sr.currentData()
+                self.countin.setCurrentIndex(d.count_in.currentIndex())
+                self.a_reduce_motion.setChecked(d.reduce_motion.isChecked())
+                picked_theme = d.theme_box.currentData()
+                if picked_theme and picked_theme != theme.current_theme():
+                    self.set_theme(picked_theme)
+                self._suggest_stage()
+                self._update_welcome()
+                self._update_audio_chip()
+                self._update_input_meter()
+                self.state.status.emit("Studio settings saved")
 
     def _html(self, title, html):
         mb = QMessageBox(self)
         mb.setWindowTitle(title)
         mb.setTextFormat(Qt.RichText)
         mb.setText(P.keys(html))
-        mb.exec()
+        with temporary_dialog(mb):
+            mb.exec()
 
     def _error(self, tb):
         self.state.status.emit("Error - see details")
@@ -2909,4 +3124,5 @@ class MainWindow(FeatureMixin, QMainWindow):
         last = tb.strip().splitlines()[-1] if tb else "Unknown error"
         box.setText(last)
         box.setDetailedText(tb)
-        box.exec()
+        with temporary_dialog(box):
+            box.exec()

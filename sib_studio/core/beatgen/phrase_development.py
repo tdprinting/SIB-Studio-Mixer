@@ -108,6 +108,128 @@ def _resolve(line, bar, chord, scale, other, keys, motif, swing, register, *, al
     return result
 
 
+def _reprise(notes, call, bar, chord, keys, gaps, swing):
+    """Turn a repeated four-bar call round without rewriting its opening."""
+    if (not chord or not 3 <= len(notes) <= 5 or len(notes) != len(call)
+            or any(t != old or t % 1 or d < 1 for (t, d, *_), (old, *_) in zip(notes, call))):
+        return notes
+    at, held, pitch, velocity = notes[-1]
+    pick, length, before, strength = notes[-2]
+    if (pitch % 12 not in chord or at < 6 or at - pick < 2
+            or at + held > bar.cut or pick + length > at):
+        return notes
+    # Return the last *rhythm* the player heard in the verse. On the
+    # opening hook it comes from the answer or the cue's own syncopation.
+    # Keep the last note on the chord and the previous two attacks intact.
+    limit = drums.apply_swing(bar.cut, swing)
+    for gap in gaps:
+        if gap == at-pick or not 2 <= gap <= 6:
+            continue
+        if bar.final_hook or len(notes) == 3:
+            # Let the last answer come in across a different subdivision.
+            landing = pick + gap
+            start = drums.apply_swing(landing, swing)
+            duration = min(held, round(limit-start-.25, 4))
+            if (abs(landing - at) > 2 or duration < 1.1
+                    or _gate(pick, landing, swing) < length
+                    or _clash(landing, landing+duration, pitch, keys)):
+                continue
+            return notes[:-1] + [(landing, duration, pitch, min(116, velocity+4))]
+        # A softer pickup can anticipate beat four. Never move a passing
+        # tone onto the strong beat or spill it into the next downstroke.
+        pickup = at - gap
+        previous, dur, *_ = notes[-3]
+        if (abs(pickup - pick) > 2 or pickup-previous < 2 or _gate(previous, pickup, swing) < dur
+                or pickup % 4 == 0 and before % 12 not in chord):
+            continue
+        gate = min(length, _gate(pickup, at, swing))
+        if gate >= .9 and not _clash(pickup, pickup+gate, before, keys):
+            return notes[:-2] + [(pickup, gate, before, max(1, strength-8)), notes[-1]]
+    # With no safe new rhythm, leave one breath before the destination
+    # rather than fill the gap or displace a chord tone.
+    if len(notes) >= 4 and not bar.final_hook and notes[-3][2] != pitch:
+        return notes[:-2] + [notes[-1]]
+    return notes
+
+
+def _verse_pickup(note, call, chord, keys, bar, swing):
+    """Approach one repeated single using the tail of the refrain, in the verse chord."""
+    from .verse_theme import safe_tones
+    t, held, pitch, strength = note
+    if not chord or t % 1 or held < 2 or t+held > bar.cut:
+        return
+    # Never start another phrase on the downbeat. A brief lead-in, played
+    # more softly than the established accent, leaves the original release.
+    a, b = call[-2:]
+    gap = b[0]-a[0]
+    if gap % 1 or not 2 <= gap <= 4 or t-gap < 2:
+        return
+    rise = b[2]-a[2]
+    if not 1 <= abs(rise) <= 7:
+        return
+    start = t-gap
+    held_keys = {m for u,d,m,_ in keys if u < t and u+d > start}
+    tones = safe_tones(chord, held_keys, max(49, pitch-5), min(84, pitch+5))
+    # On the second verse approach from the other side when possible.
+    direction = rise if bar.visit % 2 else -rise
+    steps = [m for m in tones if (m-pitch)*direction > 0 and m not in held_keys]
+    if not steps:
+        return
+    target = min(steps, key=lambda m: abs(m-pitch-direction))
+    duration = min(_gate(start, t, swing), max(.95, min(a[1], 2.25)))
+    if duration >= .9:
+        return start, duration, target, max(1, strength-12)
+
+
+def _returns(plan, chart, line, replies, keys, solos, swing):
+    """Link earlier verse fragments and the B half of a full instrumental hook."""
+    design = plan["design"]
+    rhythm = plan.get("rhythm") or {}
+    if (design.get("hook_returns") != 1 or plan.get("fixed_harmony")
+            or design.get("section_parts") or design.get("omit_parts")
+            or voices.backing(plan.get("idea")) or songcraft.active(plan, "trade_leads")
+            or (rhythm.get("hook_edits") and rhythm.get("hook_touch") != 1)):
+        return
+    open_hook = songcraft.active(plan, "open_hook")
+    gaps, hook, singles = [], [], set()
+    answered = None
+    for i in sorted(line):
+        bar, chord, parts = chart[i]
+        if i in solos or bar.cut < 12:
+            continue
+        notes = line[i]
+        if bar.role == "Hook" and bar.i == 0:
+            hook = notes
+            singles.clear()
+        if bar.role == "Verse" and len(notes) == 1 and len(hook) >= 3:
+            pitch = notes[0][2]
+            if (pitch in singles and 4 <= bar.i < bar.size-2 and bar.visit != answered
+                    and "melody_soft" in parts and not replies.get(i)
+                    and not design.get("verse_theme") and not design.get("verse_lead")
+                    and not any(t+d > 16 for t,d,*_ in line.get(i-1, [])+replies.get(i-1, []))):
+                pickup = _verse_pickup(notes[0], hook, chord, keys.get(i, ()), bar, swing)
+                if pickup:
+                    line[i] = [pickup, notes[0]]
+                    answered = bar.visit
+            singles.add(pitch)
+        if bar.role == "Verse" and len(notes) == 2:
+            space = notes[1][0]-notes[0][0]
+            if 2 <= space <= 6 and not space % 1:
+                gaps = [space, *gaps[:2]]
+        if (open_hook or bar.role != "Hook" or bar.i != 4 or bar.size < 8 or "melody" not in parts
+                or i-4 in solos or replies.get(i) or any(t+d > 16 for t,d,*_ in replies.get(i-1, ()))):
+            continue
+        call = line.get(i-4, ())
+        if not call:
+            continue
+        # The cue's last interval is the one being varied. Borrow the
+        # spacing immediately before it or the distance in the answer.
+        rhythm = list(gaps)
+        for phrase in (line.get(i-3, ()), call[:-1]):
+            rhythm.extend(b[0]-a[0] for a,b in zip(phrase, phrase[1:]) if not (b[0]-a[0]) % 1)
+        line[i] = _reprise(notes, call, bar, chord, keys.get(i, ()), rhythm, swing)
+
+
 def hooks(plan, score, chart):
     """Finish the written lead before the harmony player chooses parallel notes."""
     if not score["melody"]:
@@ -169,6 +291,8 @@ def hooks(plan, score, chart):
         hold = first is not None and bar.final_hook and bar.last
         line[i] = _resolve(notes, bar, chord, scale, replies.get(i, ()), keys.get(i, ()),
                            motif, swing, bounds, allow_turn=not hold)
+    if tail is None:
+        _returns(plan, chart, line, replies, keys, solos, swing)
     _print(score["melody"], line)
 
 
@@ -235,6 +359,59 @@ def _hold_inner(strokes, bar, swing, motif, fingers, solo):
     return held
 
 
+def _piano_echo(plan, chart, keys, lines, replies, swing):
+    """Recall a hook interval in a long verse rest, on the backing keyboard."""
+    from . import key_answers, verse_theme
+    # This is part of the written verse. The later "Phrase intro and verse
+    # chords" player can change its articulation without rewriting pitches.
+    if (plan["design"].get("player_replies") != 1 or not plan.get("melody")
+            or not songcraft.available(plan, "key_answers") or plan["design"].get("section_parts")
+            or not key_answers.requested(plan.get("idea"))
+            or plan["sounds"]["chords"] not in ("live:piano", "live:grand", "live:felt",
+                                                  "live:c5grand", "live:stage73", "live:fmkeys")):
+        return
+    first, interval, gap, strength = verse_theme._gesture(plan)
+    if not any(m != first for _, _, m, _ in plan["melody"]):
+        return
+    motif = plan["design"]["motif"]
+    occupied = set(lines) | set(replies)
+    last = -8
+    for i, (bar, chord, parts) in enumerate(chart):
+        # One short statement per half verse, with a full bar of vocal
+        # space on either side. Never play into a break or a player edit.
+        if (bar.role != "Verse" or bar.size < 8 or bar.i < 3 or bar.i >= bar.size-2
+                or bar.cut < 16 or i-last < 7 or not chord or not {"chords", "drums", "bass"} <= set(parts)
+                or occupied.intersection((i-1, i, i+1)) or any(
+                    t+d > 16 for lane in (lines, replies) for t,d,*_ in lane.get(i-2, ()))):
+            continue
+        bed = keys.get(i, ())
+        if not 1 <= len(bed) <= 2 or any(t > .2 for t, *_ in bed):
+            continue
+        # Keep the opening gesture's internal rhythm. On another pass,
+        # change its direction and move the landing to an answering beat.
+        returning = (bar.i//8 + bar.visit) % 2
+        stop = (12, 10, 12, 11)[(motif+returning) % 4]
+        start = stop - max(2, gap)
+        if start < 4:
+            continue
+        # A released finger can take the same key again. Keep a small gap
+        # after the damper closes, on the same swung clock as the player.
+        held = {m for t,d,m,_ in bed if drums.apply_swing(t, swing)+d+.35 > drums.apply_swing(start, swing)}
+        pool = [m for m in range(55, 72) if m % 12 in chord and m not in held]
+        future = chart[i+1][1] or ()
+        shape = -interval if returning else interval
+        moves = [(abs(b-a-shape) + .5*abs(a-min(68, max(58, first))) + (b % 12 not in future), a, b)
+                 for a in pool for b in pool if 2 <= abs(a-b) <= 5 and (b-a)*shape > 0
+                 and not _clash(start, stop, a, bed) and not _clash(stop, 15, b, bed)]
+        if not moves:
+            continue
+        _, a, b = min(moves)
+        accent = min(68, max(52, round(strength*.68)))
+        bed.extend(((start, _gate(start, min(start+3, stop), swing), a, accent-7),
+                    (stop, _gate(stop, 15.5, swing), b, accent)))
+        last = i
+
+
 def verses(plan, score, chart):
     """Connect the rhythm section without adding a second lead to the verse."""
     if not connect(plan) or not score["chords"]:
@@ -267,6 +444,8 @@ def verses(plan, score, chart):
             previous = keys.get(i-1) or ()
             near = min((m for _, _, m, _ in previous), key=lambda m: abs(m-61), default=61)
             keys[i] = _empty_bar(bar, chord, near, future, swing, motif)
+    if not fingers:
+        _piano_echo(plan, chart, keys, lines, replies, swing)
     _print(track, keys)
 
 

@@ -54,12 +54,20 @@ export function noteEditor(box,info,parts,apply,listen){
   }))
  }
  track.onchange=bar.onchange=()=>draw()
+ function hasChanges(key){
+  const source=info.notes[key],rows=notes[key]
+  // Adding then removing a note, or putting a control back, must not
+  // turn a generated part into a permanent manual performance.
+  return rows.length!==source.length||rows.some((n,j)=>n.length!==source[j].length||
+   n.some((v,i)=>v!==source[j][i]&&!(i===0&&Math.abs(v-source[j][i])<1e-12)))
+ }
  box.append(el('p','Tap a note to hear it. Applying changes replaces automatic writing for the edited player.'),heading,cells,form,actions,
   btn('Apply notes',()=>{
-   if(!dirty.size)return toast('Change a note first.')
    const changed={}
-   for(const key of dirty)changed[key]=notes[key].sort((a,b)=>a[0]-b[0]||a[2]-b[2])
+   for(const key of dirty)if(hasChanges(key))changed[key]=notes[key].slice().sort((a,b)=>a[0]-b[0]||a[2]-b[2])
+   if(!Object.keys(changed).length)return toast('Change a note first.')
    apply({notes:changed})
   },'main'))
  draw()
+ return ()=>[...dirty].some(hasChanges)
 }

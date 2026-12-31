@@ -480,6 +480,8 @@ class BeatPianoRollWidget(QFrame):
         super().__init__(parent)
         self._on_apply_part = on_apply_part
         self._dirty_parts: set[str] = set()
+        self._original_notes = {}
+        self._submitted_notes = {}
         self.setObjectName("glassCard")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
@@ -547,17 +549,31 @@ class BeatPianoRollWidget(QFrame):
         self.hbar.valueChanged.connect(self._on_hbar)
         lay.addWidget(self.hbar)
 
-    def load_plan(self, plan: dict):
+    def load_plan(self, plan: dict, *, keep_pending=False, replace_draft=None):
+        # A sound, pattern or arrangement render refreshes the performed
+        # notes. Retain only the parts still being written in this take.
+        pending = {p: self.canvas.notes_by_part[p] for p in self._dirty_parts
+                   if p != replace_draft} if keep_pending else {}
+        position = self.hbar.value() if keep_pending else 0
         self._dirty_parts.clear()
+        self._submitted_notes.clear()
         self.apply_btn.setEnabled(False)
         self.canvas.load_plan(plan)
+        self._original_notes = {p: self.canvas.export_tuples(p) for p in MELODIC_PARTS}
+        for part, notes in pending.items():
+            self.canvas.notes_by_part[part] = notes
+            self._mark_dirty(part)
+        if self.canvas.part in pending:
+            self.canvas._fit_vertical()
         loop_bars = int(plan.get("loop_bars", 4))
         if loop_bars > 4:
             self.hbar.setRange(0, (loop_bars - 4) * 4)
             self.hbar.setPageStep(16)
-            self.hbar.setValue(0)
+            self.hbar.setValue(position)
+            self._on_hbar(self.hbar.value())
             self.hbar.setVisible(True)
         else:
+            self.hbar.setValue(0)
             self.hbar.setVisible(False)
 
     def _on_hbar(self, val: int):
@@ -575,8 +591,23 @@ class BeatPianoRollWidget(QFrame):
         self.canvas.update()
 
     def _mark_dirty(self, part: str):
-        self._dirty_parts.add(part)
-        self.apply_btn.setEnabled(True)
+        # The user can return to the *old* pitch while a new pitch is
+        # rendering. Compare against the queued notes until it completes.
+        basis = self._submitted_notes.get(part, self._original_notes.get(part))
+        if self.canvas.export_tuples(part) == basis:
+            self._dirty_parts.discard(part)
+        else:
+            self._dirty_parts.add(part)
+        self.apply_btn.setEnabled(bool(self._dirty_parts))
+
+    def has_pending(self, part: str):
+        return part in self._dirty_parts
+
+    def recover_edits(self):
+        """Re-enable Apply when a submitted edit failed to render."""
+        self._submitted_notes.clear()
+        for part in self._original_notes:
+            self._mark_dirty(part)
 
     def audition_loop(self):
         self.canvas.audition(self.canvas.export_tuples(), start=self.canvas.view_bar0*16,
@@ -591,6 +622,7 @@ class BeatPianoRollWidget(QFrame):
         # Keep its next set of changes until the panel accepts the update.
         if self._on_apply_part(updates) is False:
             return
+        self._submitted_notes.update(updates)
         self._dirty_parts.clear()
         self.apply_btn.setEnabled(False)
 
@@ -598,15 +630,17 @@ class BeatPianoRollWidget(QFrame):
 class BeatPianoRollDialog(QDialog):
     """Full-size pop-out Piano Roll window for producers who want extra screen room."""
 
-    def __init__(self, plan: dict, on_apply_part, initial_part: str = "melody", parent=None):
+    def __init__(self, plan: dict, on_apply_part, initial_part: str = "melody", parent=None, *, editor=None):
         super().__init__(parent)
         self.setWindowTitle(f"Beat Piano Roll — {plan.get('title', 'Beat')}")
         self.resize(1020, 560)
         lay = QVBoxLayout(self)
-        self.editor = BeatPianoRollWidget(on_apply_part, self)
+        self.editor = editor if editor is not None else BeatPianoRollWidget(on_apply_part, self)
         self.editor.canvas.setMinimumHeight(400)
-        self.editor.load_plan(plan)
-        if initial_part in self.editor.part_btns:
-            self.editor.part_btns[initial_part].setChecked(True)
-            self.editor._switch_part(initial_part)
+        if editor is None:
+            self.editor.load_plan(plan)
+            if initial_part in self.editor.part_btns:
+                self.editor.part_btns[initial_part].setChecked(True)
+                self.editor._switch_part(initial_part)
         lay.addWidget(self.editor, 1)
+        self.editor.show()

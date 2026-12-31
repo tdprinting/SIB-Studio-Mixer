@@ -17,9 +17,58 @@ def active(plan, part):
 
 def kit(plan):
     """The drummer keeps the same kit and velocity layers after a grid edit."""
-    if (plan.get("style") == "country" and plan["sounds"].get("drums") == "kit:country"
+    if (plan.get("style") == "country" and plan["sounds"].get("drums") in ("kit:country", "kit:brushroom")
             and songcraft.active(plan, "studio_depth")):
         return (plan.get("playing") or {}).get("country")
+
+
+def phrasing(plan, part):
+    """An automatic acoustic band, before grid edits or a performed take."""
+    if ((plan.get("design") or {}).get("country_touch") != 1 or not active(plan, part)
+            or plan.get("sketch") or plan.get("instrument_clip") or plan.get("vocal_fit")
+            or plan.get("custom_sections") and not plan.get("_audition", {}).get("generated_form")
+            or plan.get("humanize", .2) <= 0):
+        return False
+    if part == "drums":
+        from . import song_lead
+        feel = kit(plan)
+        return ((feel == "brushes" or feel == "train" and song_lead.active(plan))
+                and not (plan.get("rhythm") or {}).get("hook_edits"))
+    return part in ("melody", "counter") and plan["sounds"].get(part) in ("live:solo", "live:harmonica")
+
+
+def _pressure(seconds, strength, fiddle, linked, continuing, velocity):
+    """Shape a bow or a breath. Leave fast passing notes to the recording."""
+    if seconds <= .32 or not strength:
+        return ()
+    amount = min(1., strength * 1.8) * min(1., (seconds-.32)/.44)
+    # A joined note carries its energy into the next stroke. Leave the
+    # biggest release for the last breath of the phrase. Heavier accents
+    # speak near the frog of the bow, softer ones rise through the middle.
+    onset = .06 if linked else .16 if fiddle else .24
+    front = velocity >= 89
+    end = .12 if continuing else .38 if fiddle else .49
+    dips = (onset, 0. if front else .055, .065 if front else 0.,
+            end * (.48 if front or not fiddle else .27), end)
+    return tuple(1.-amount*x for x in dips)
+
+
+def envelope(pressure, position):
+    """The same control points drive sampler gain and MIDI expression."""
+    return np.interp(position, (0., .24, .52, .79, 1.), pressure)
+
+
+def midi_pressure(msgs, channel, first, duration, pressure, rate):
+    if duration < 2:
+        return
+    ticks = np.arange(0, duration, max(1, round(.014*rate)))
+    values = np.rint(127*envelope(pressure, ticks/duration)).astype(int)
+    last = None
+    for tick, value in zip(ticks, values):
+        if value != last:
+            msgs.append((first+int(tick), 0, bytes([0xB0 | channel, 11, value])))
+            last = value
+    msgs.append((first+duration, 1, bytes([0xB0 | channel, 11, 127])))
 
 
 def inflect(plan, part, notes, strength):
@@ -31,6 +80,7 @@ def inflect(plan, part, notes, strength):
         return notes
     fiddle = name == "live:solo"
     step = 15./plan["bpm"]
+    breathe = phrasing(plan, part)
     touch_at = performance.expression(plan, part, plan["arrangement_seed"] ^ (0x1D78 if fiddle else 0xA67))
     played = []
     for i, (t, d, m, v, *_) in enumerate(notes):
@@ -56,8 +106,13 @@ def inflect(plan, part, notes, strength):
             speed = min(seconds*.28, .079 if fiddle else .117)
         if seconds > .39:
             depth = (.075 if fiddle else .055)*strength*rng.uniform(.78, 1.21)
+        pressure = ()
+        if breathe:
+            joining = (i+1 < len(notes) and (notes[i+1][0]-t-d)*step < .09
+                       and 0 < abs(m-notes[i+1][2]) <= 5)
+            pressure = _pressure(seconds, strength, fiddle, linked, joining, v)
         touch = guitar.Touch(-1, "slur" if linked else "bow" if fiddle else "draw",
-                             bend, speed, depth, rng.uniform(4.65, 5.68), expressive=True)
+                             bend, speed, depth, rng.uniform(4.65, 5.68), expressive=True, pressure=pressure)
         played.append((t, d, m, v, touch))
     return played
 
@@ -97,12 +152,79 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0):
         y[:ramp] *= np.linspace(0., 1., ramp, dtype=np.float32)[:, None]
         bloom = min(n, round(.47*sr))
         y[:bloom] *= np.linspace(support, 1., bloom, dtype=np.float32)[:, None]
+        if touch.pressure:
+            position = np.arange(n, dtype=np.float32)/max(1., d*sr)
+            y *= envelope(touch.pressure, position).astype(np.float32)[:, None]
         fade = min(n//2, max(round((.046 if linked else .022)*sr), n-round(d*sr)))
         y[-fade:] *= np.linspace(1., 0., fade, dtype=np.float32)[:, None]
         # The recording can cover the whole written note but end partway
         # through its release. Leave the rest of the tail silent.
         out[start:start+n] += y
     return out
+
+
+def rhythm_guitar(plan, bar, exposed):
+    """Let the acoustic ring behind beat three, with a breath at each turnaround.
+
+    Return the release, the second stroke and, for fingerpicking, the
+    returning finger. The chord player still owns the grip and string map.
+    """
+    band = (plan.get("playing") or {}).get("country")
+    cfg = plan.get("guitar") or {}
+    if (plan.get("style") != "country" or plan["design"].get("country_touch") != 1
+            or band not in ("brushes", "porch", "shuffle", "train", "highway", "radio")
+            or not cfg.get("comp") or cfg.get("mode") not in ("pick", "strum", "auto")
+            or plan["sounds"]["chords"] not in ("live:guitar", "live:steelgtr", "live:nylon")
+            or bar.role not in ("Verse", "Hook", "Loop", "Loop A", "Loop B") or bar.cut < 16):
+        return None
+    phase = bar.i % 4
+    light = plan.get("take") == "Space" or plan.get("density") == "open" or plan["design"].get("lean")
+    quiet = light or bar.role == "Verse"
+    short = band in ("train", "highway", "radio")
+    stop = (13.75, 14.5, 13.25, 11.5)[phase]
+    if not exposed:
+        stop -= (.75 if quiet else 0.) + (.75 if short else 0.)
+    if cfg["mode"] == "pick":
+        # Space out the three existing plucks. The middle string comes
+        # back with the alternating bass, then lingers under the singer.
+        later = phase == 1 and not light
+        return stop, 6 if later else 4, 10 if later else 8
+    # A return sweep catches the treble strings on alternate bars. Keep
+    # the verse to the downstroke alone and let the heel lift naturally.
+    sweep = not phase % 2 and (exposed or not quiet)
+    return stop, (10 if band == "shuffle" else 8) if sweep else None, None
+
+
+def fingerpick(grip, answer, reply, stop, front, swing, gesture, play):
+    """Keep the thumb in time. Change fingers to avoid picking a sung note."""
+    from . import drums
+    high, inner = grip[-1:], grip[1:-1]
+    if len(grip) == 3 and front:
+        # Only the two existing fingers move. Prefer the normal roll when
+        # the tune leaves room. A held fiddle note can reverse its order.
+        def conflicts(pair):
+            a, b, top, middle = pair
+            cost = 0
+            for t, pitch in ((a, top[0]), (b, middle[0])):
+                step = drums.apply_swing(t, swing)
+                for start, end, key in front:
+                    if start <= step+1.5 and end > step and abs(pitch-key) in (0, 1, 13):
+                        cost += 10*min(1., end-step)
+                    if abs(step-start) < .75:
+                        cost += 1
+            return cost
+
+        first = (4, 6) if answer == 4 else (6, 4)
+        second = (8, 10) if reply == 8 else (10, 8)
+        options = [(a, b, top, middle) for a in first for b in second if b+2 <= stop
+                   for top, middle in ((high, inner), (inner, high))]
+        answer, reply, high, inner = min(options, key=conflicts)
+    # Returning hooks vary their damping, leaving both onsets in place.
+    lift = .75 if gesture == "lift" else 0.
+    close = .75 if gesture == "close" else 0.
+    play(grip[:1], 0, 7.5)
+    play(high, answer, stop-1.5+lift if inner else stop-close, -5)
+    play(inner, reply, stop-close, -9)
 
 
 def doubles(plan):

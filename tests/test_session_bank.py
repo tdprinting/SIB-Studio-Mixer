@@ -26,7 +26,7 @@ def test_bank_contents_and_credits():
                 assert rate == 44100 and .01 < abs(x).max() < .95, clip
                 assert layer in (0, 1) and 0 <= key <= 127
     for path in (session.studio_players.BANK, session.studio_players.COLORS,
-                 session.studio_players.ACCENTS, session.KIT_BANK):
+                 session.studio_players.ACCENTS, session.KIT_BANK, session.ROOM_BANK):
         with ZipFile(path) as bank:
             extra = json.loads(bank.read("index.json"))
             assert not set(index).intersection(extra)
@@ -111,7 +111,8 @@ def test_muted_articulations_and_explicit_instrument_choices():
     assert events == [(0., "openhat", 84), (2., "hat", 64)]
     assert session.PALETTES.keys() == drums.STYLES.keys()
     assert session.KITS.keys() == drums.STYLES.keys() | {
-        "dryroom", "wideclap", "softroom", "roadhouse", "flashpop", "dustcut", "nightwire"}
+        "dryroom", "wideclap", "softroom", "roadhouse", "flashpop", "dustcut", "nightwire",
+        "brushroom", "crossstick"}
     assert {sid[5:] for sid, _ in sounds.catalog() if sid.startswith("live:")} == (
         (set(session.INSTRUMENTS) - set(session.BASSES)) | {"pedalsteel", "felt"})
 

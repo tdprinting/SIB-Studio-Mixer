@@ -69,6 +69,7 @@ class RepairReviewDialog(QDialog):
         self.studio, self.project = studio, project
         self.sources = sources
         self.file_update = None
+        self._draft = None
         self._source = None
         self._regions = []
         self._job = None
@@ -205,11 +206,11 @@ class RepairReviewDialog(QDialog):
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False)
         self._set_mode(params)
-        self.mode.activated.connect(lambda: self._set_mode())
+        self.mode.currentIndexChanged.connect(lambda: self._set_mode())
         self.threshold.valueChanged.connect(self._invalidate)
         self.duration.valueChanged.connect(self._invalidate)
-        self.source_pick.activated.connect(self._invalidate)
-        self.method.activated.connect(self._inspect)
+        self.source_pick.currentIndexChanged.connect(self._invalidate)
+        self.method.currentIndexChanged.connect(self._inspect)
         self._update_selection()
         self._sync_audio()
         QTimer.singleShot(0, self.scan)
@@ -239,6 +240,7 @@ class RepairReviewDialog(QDialog):
         if self._side is not None:
             self.studio.stop_take_audition()
         self.candidates.clear()
+        self._draft = None
         self._source = None
         self._regions = []
         self._inspect()
@@ -248,11 +250,22 @@ class RepairReviewDialog(QDialog):
         end = fmt_time(capture.scan_end, self.project.sr)
         self.status.setText(f"Scan range {start}–{end}")
 
+    def _check_source(self, draft):
+        if draft.current(self.studio.state.project):
+            return True
+        self._invalidate()
+        self.status.setText("The source changed. Reopen Repair review to scan the new clip.")
+        return False
+
     def scan(self):
         if self._closed or self._job is not None:
             return
         self._invalidate()
         capture = self.sources[self.source_pick.currentIndex()]
+        draft = repair.RepairDraft(self.project, capture)
+        if not self._check_source(draft):
+            return
+        self._draft = draft
         kind = self.mode.currentData()
         threshold = self.threshold.value() / 100 if kind == "clip" else self.threshold.value()
         duration = self.duration.value()
@@ -260,7 +273,9 @@ class RepairReviewDialog(QDialog):
         self.status.setText("Scanning the source clip…")
 
         def job(task):
-            result = capture.scan(self.project, kind, threshold, duration)
+            if task.cancelled:
+                raise InterruptedError()
+            result = capture.scan(draft, kind, threshold, duration)
             if task.cancelled:
                 raise InterruptedError()
             return result
@@ -270,6 +285,8 @@ class RepairReviewDialog(QDialog):
                 return
             self._job = None
             self.scan_controls.setEnabled(True)
+            if self._draft is not draft or not self._check_source(draft):
+                return
             self._source, self._regions = result
             with QSignalBlocker(self.candidates):
                 for i, candidate in enumerate(self._regions):
@@ -286,7 +303,7 @@ class RepairReviewDialog(QDialog):
             if not self._regions:
                 self.status.setText("No repair candidates found in this range.")
 
-        self._job = run_task(job, ready, self._failed)
+        self._job = run_task(job, ready, self._failed, on_interrupted=self._interrupted)
 
     def _checked(self):
         return [self._regions[i] for i in range(len(self._regions))
@@ -328,6 +345,8 @@ class RepairReviewDialog(QDialog):
         self._sync_audio()
 
     def _listen(self, side):
+        if self._closed or self._job is not None or self._draft is None or not self._check_source(self._draft):
+            return
         player = self.studio.engine.take_audition
         if player is not None:
             player.side = side
@@ -360,11 +379,13 @@ class RepairReviewDialog(QDialog):
         self._sync_audio()
 
     def _apply(self):
+        draft, source = self._draft, self._source
         regions = self._checked()
-        if self._job is not None or not regions:
+        if self._closed or self._job is not None or not regions or draft is None:
             return
         self.studio.stop_take_audition()
-        capture = self.sources[self.source_pick.currentIndex()]
+        if not self._check_source(draft):
+            return
         kind, method = self.mode.currentData(), self.method.currentData()
         trim = kind == "clip" and self.trim.isChecked()
         self._saving = True
@@ -373,19 +394,34 @@ class RepairReviewDialog(QDialog):
         self.scan_controls.setEnabled(False)
         self.candidates.setEnabled(False)
         self.trim.setEnabled(False)
-        self.buttons.button(QDialogButtonBox.Cancel).setEnabled(False)
         self.status.setText("Saving repaired audio…")
 
         def job(task):
-            return repair.stage_repair(self.project, capture, self._source, regions, kind, method, trim)
+            if task.cancelled:
+                raise InterruptedError()
+            changed = draft.stage(source, regions, kind, method, trim)
+            if task.cancelled:
+                draft.discard()
+                raise InterruptedError()
+            return changed
 
-        def ready(result):
+        def ready(changed):
+            if self._closed:
+                draft.discard()
+                return
+            if self._draft is not draft or not changed:
+                draft.discard()
+                self._failed("No changes were made. Try another candidate or repair method.")
+                return
             self._job = None
             self._saving = False
-            self.file_update = capture, *result, len(regions)
+            self.file_update = draft
             self.accept()
 
-        self._job = run_task(job, ready, self._failed)
+        self._job = run_task(job, ready, self._failed, on_interrupted=self._interrupted)
+
+    def _interrupted(self):
+        self._failed("Repair cancelled.")
 
     def _failed(self, trace):
         if self._closed:
@@ -399,7 +435,7 @@ class RepairReviewDialog(QDialog):
         self.status.setText(trace.strip().splitlines()[-1])
 
     def done(self, result):
-        if self._saving:
+        if self._saving and result == QDialog.Accepted:
             return
         self._closed = True
         if self._job is not None:

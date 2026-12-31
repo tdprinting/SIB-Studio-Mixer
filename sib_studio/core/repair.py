@@ -1,7 +1,10 @@
 """Channel-local repair detection and reviewed clip edits."""
 from __future__ import annotations
 
+import os
+import weakref
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import numpy as np
 from scipy import signal
@@ -182,10 +185,96 @@ def repair_excerpt(source, region, sr, kind, method, clip_bounds=None):
 
 def stage_repair(project, capture, source, regions, kind, method, trim):
     """Write a replacement to the audio pool. The caller publishes the new clip reference."""
+    source = dsp.as2d(source)
+    regions = tuple(regions)
     y = repair_audio(source, regions, kind, method)
     gain_db = capture.gain_db
     if trim:
         clip = y[capture.src_in:capture.src_in + capture.length]
         level = float(dsp.lin_to_db(np.max(np.abs(clip)))) + gain_db
         gain_db -= max(0.0, level + 1.0)
+    # A conservative spline can leave every selected plateau unchanged.
+    if all(np.array_equal(y[r.start:r.end, r.channel], source[r.start:r.end, r.channel]) for r in regions):
+        return capture.file_id, gain_db
     return project.pool.add_array(y, f"{capture.name.split(' · ', 1)[-1]} repaired"), gain_db
+
+
+def _media_identity(path):
+    try:
+        info = os.stat(path, follow_symlinks=False)
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+    except OSError:
+        return None
+
+
+def _remove_unpublished(path, identity):
+    # A sync tool or another editor may have replaced the file after staging.
+    if identity is None or _media_identity(path) != identity:
+        return
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+class RepairDraft:
+    """Scan and write against one source snapshot. Only publish on the UI thread."""
+
+    def __init__(self, project, capture):
+        from .project import AudioPool
+
+        self.project, self.capture = project, capture
+        self.clip = capture.current_clip(project)
+        self.folder, self.sr = project.folder, project.sr
+        self.pool = AudioPool(SimpleNamespace(folder=self.folder, sr=self.sr))
+        fid = capture.file_id
+        if fid in project.pool.files:
+            self.pool.files[fid] = project.pool.files[fid].copy()
+            self._source_identity = _media_identity(self.pool.path(fid))
+        if fid in project.pool.cache:
+            self.pool.cache[fid] = project.pool.cache[fid]
+        self._cleanup = self.file_id = None
+
+    def current(self, project):
+        fid = self.capture.file_id
+        return (project is self.project and (project.folder, project.sr) == (self.folder, self.sr)
+                and self.clip is not None and self.capture.current_clip(project) is self.clip
+                and fid in self.pool.files and project.pool.files.get(fid) == self.pool.files[fid]
+                and _media_identity(self.pool.path(fid)) == self._source_identity)
+
+    def stage(self, source, regions, kind, method, trim):
+        self.count = len(regions)
+        self.file_id, self.gain_db = stage_repair(self, self.capture, source, regions, kind, method, trim)
+        if self.file_id != self.capture.file_id:
+            # add_array reserved this unique path. Also cover application shutdown
+            # before Qt can deliver the worker's result.
+            path = self.pool.path(self.file_id)
+            self._output_identity = _media_identity(path)
+            self._cleanup = weakref.finalize(self, _remove_unpublished, path, self._output_identity)
+        return self._cleanup is not None or self.gain_db != self.capture.gain_db
+
+    def discard(self):
+        if self._cleanup is not None:
+            self._cleanup()
+            self._cleanup = None
+        self.file_id = None
+
+    def publish(self, project, push_undo):
+        fid = self.file_id
+        if not fid or not self.current(project):
+            return False
+        if self._cleanup is not None:
+            if (fid in project.pool.files or self._output_identity is None
+                    or _media_identity(self.pool.path(fid)) != self._output_identity):
+                return False
+        elif self.gain_db == self.capture.gain_db:
+            return False
+        push_undo("Repair clip audio")
+        if self._cleanup is not None:
+            self._cleanup.detach()
+            self._cleanup = None
+            project.pool.files[fid] = self.pool.files[fid]
+            project.pool.cache[fid] = self.pool.cache[fid]
+        self.clip.file_id, self.clip.gain_db = fid, self.gain_db
+        self.file_id = None
+        return True

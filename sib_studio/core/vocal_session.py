@@ -4,14 +4,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 from pathlib import Path
+import tempfile
 
 import numpy as np
 
 from . import vocal_analysis, vocal_fit, vocal_source, vocal_timing
 from .analysis import integrated_lufs
+from .audio_io import portable_basename
 from .automatch import lock_beat
 from .beatgen import credits, engine as E, session
-from .project import Marker, Project, PROJECT_EXT
+from .project import Clip, Marker, Project, PROJECT_EXT
 
 
 @dataclass(frozen=True)
@@ -121,17 +123,18 @@ def stage(guide, backing, audition, folder):
     p.bpm, p.key_root, p.key_scale = plan["bpm"], plan["root"], plan["scale"].title()
     beat = p.add_track(plan["title"][:40], "beat")
     beat.volume_db = 0.
-    clip = p.add_clip_from_array(beat, backing.audio, 0, plan["title"])
-    clip.gain_db = 20*math.log10(audition.beat_gain)
     take = guide.take
     name = ("Lead · "+take.name)[:40]
     track = p.add_track(name, "vocal", role="Lead")
     track.volume_db = 0.
     track.fx_bypass = True
-    fid = p.pool.add_array(take.audio, "Original vocal")
+    beat_gain = 20*math.log10(audition.beat_gain)
+    vocal_gain = 20*math.log10(audition.voice_gain)
+    beat_id, fid = p.pool.add_arrays(((backing.audio, plan["title"]), (take.audio, "Original vocal")))
+    beat.clips.append(Clip(beat_id, 0, len(backing.audio), name=plan["title"], gain_db=beat_gain))
     for piece in audition.timing.pieces:
         clip = piece.clip(fid, take.name)
-        clip.gain_db = 20*math.log10(audition.voice_gain)
+        clip.gain_db = vocal_gain
         track.clips.append(clip)
     p.markers = [Marker(round(t*p.sr), name, kind="section") for t,name in E.section_markers(plan)]
     lock_beat(p, "Beat Maker")
@@ -144,9 +147,8 @@ def install(project, staged, *, mute_source=None):
         raise ValueError("The destination changed. Open the vocal tool again.")
     if set(project.pool.files).intersection(staged.pool.files):
         raise ValueError("This beat has already been added.")
-    for track in project.tracks:
-        if track.kind == "beat" or track.id == mute_source:
-            track.mute = True
+    project.route_generated_tracks(staged.tracks, (t for t in project.tracks
+                                   if t.kind == "beat" or t.id == mute_source))
     project.pool.files.update(staged.pool.files)
     project.pool.cache.update(staged.pool.cache)
     project.tracks[:0] = staged.tracks
@@ -162,22 +164,27 @@ def install(project, staged, *, mute_source=None):
 def save_new(guide, backing, audition, parent):
     """Use a fresh subfolder on every save. Never overwrite the source project or audio."""
     plan = backing.song.plan
-    name = "".join(c for c in plan["title"] if c.isalnum() or c in " -_").strip()[:54] or "New song"
-    for index in range(1, 10000):
-        title = name if index == 1 else f"{name} {index}"
-        folder = Path(parent)/title
-        try:
-            folder.mkdir()
-        except FileExistsError:
-            continue
-        break
-    else:
-        raise FileExistsError("Choose another folder for this song.")
-    p = stage(guide, backing, audition, folder)
-    E.save_plan_json(plan, folder/(title+".sibbeat.json"))
-    attribution = credits.for_plan(plan)
-    if attribution:
-        (folder/"Instrument credits.txt").write_text(attribution+"\n", encoding="utf-8")
-    path = folder/(title+PROJECT_EXT)
-    p.save(str(path))
-    return str(path)
+    name = portable_basename(plan["title"], "New song", 54)
+    with tempfile.TemporaryDirectory(prefix=".sib-vocal-", dir=parent) as root:
+        work = Path(root)/"song"
+        p = stage(guide, backing, audition, work)
+        attribution = credits.for_plan(plan)
+        if attribution:
+            (work/"Instrument credits.txt").write_text(attribution+"\n", encoding="utf-8")
+        for index in range(1, 10000):
+            title = name if index == 1 else f"{name} {index}"
+            folder = Path(parent)/title
+            if folder.exists():
+                continue
+            score = work/(title+".sibbeat.json")
+            path = work/(title+PROJECT_EXT)
+            E.save_plan_json(plan, score)
+            p.save(str(path))
+            try:
+                work.rename(folder)
+            except FileExistsError:
+                score.unlink()
+                path.unlink()
+                continue
+            return str(folder/path.name)
+    raise FileExistsError("Choose another folder for this song.")

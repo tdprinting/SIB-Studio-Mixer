@@ -196,19 +196,19 @@ class StudioCoachPanel(QWidget):
         btn_row.addWidget(self.fix_all_btn)
         tl.addLayout(btn_row)
 
-        quick_row = QHBoxLayout()
+        quick_row = QGridLayout()
         quick_row.setSpacing(5)
-        for label, kind, tip in (
+        for index, (label, kind, tip) in enumerate((
             ("Studio Polish", "studio_polish", "One-click polish: blend layers L/R, wire ducked sends, add phrase throws & master"),
             ("Vocal stack", "setup_vocal_stack", "Add studio Lead, Hook, Double L/R and Ad-libs L/R lanes with chains & sends"),
             ("Blend layers", "blend_layers", "Carve, pan L/R, level and add delay/reverb space to doubles & ad-libs around the lead"),
             ("Studio sends", "shared_sends", "Set BPM-synced shared Reverb & Delay bus sends across all vocal tracks"),
-        ):
+        )):
             qb = QPushButton(label)
             qb.setToolTip(tip)
             qb.setCursor(Qt.PointingHandCursor)
             qb.clicked.connect(lambda _=False, k=kind, l=label: self._run_quick_recipe(k, l))
-            quick_row.addWidget(qb)
+            quick_row.addWidget(qb, index // 2, index % 2)
         tl.addLayout(quick_row)
 
         self.prog = QProgressBar()
@@ -304,7 +304,14 @@ class StudioCoachPanel(QWidget):
         tgrid = QGridLayout()
         tgrid.setSpacing(4)
         for idx, (label, query) in enumerate(SC.QUICK_TOPICS):
-            tb = QPushButton(label)
+            # A two-line topic should not set the minimum width of every
+            # page in the tools dock. Keep the full wording for accessibility.
+            split = min((i for i, ch in enumerate(label) if ch == " "),
+                        key=lambda i: abs(len(label) - 2*i), default=-1)
+            tb = QPushButton((label[:split] + "\n" + label[split+1:] if split > 0 else label)
+                             .replace("&", "&&"))
+            tb.setAccessibleName(label)
+            tb.setToolTip(label)
             tb.setCursor(Qt.PointingHandCursor)
             tb.clicked.connect(lambda _=False, q=query: self._ask_topic(q))
             tgrid.addWidget(tb, idx // 2, idx % 2)
@@ -363,8 +370,19 @@ class StudioCoachPanel(QWidget):
         self.sb_vibe.addItems(list(SC.SONG_VIBES.keys()))
         bf.addRow("Vibe", self.sb_vibe)
         self.sb_struct = QComboBox()
-        self.sb_struct.addItems(list(SC.SONG_STRUCTURES.keys()))
+        for form in SC.SONG_STRUCTURES:
+            self.sb_struct.addItem(form.partition(" (")[0], form)
+        structure = QLabel()
+        structure.setWordWrap(True)
+        structure.setObjectName("muted")
+
+        def show_form():
+            structure.setText(self.sb_struct.currentData().partition(" (")[2].rstrip(")"))
+
+        self.sb_struct.currentIndexChanged.connect(show_form)
+        show_form()
         bf.addRow("Structure", self.sb_struct)
+        bf.addRow(structure)
         self.sb_concept = QLineEdit()
         self.sb_concept.setPlaceholderText("One-line song idea (e.g. came up from nothing, late nights in the booth)")
         bf.addRow("Concept", self.sb_concept)
@@ -395,10 +413,12 @@ class StudioCoachPanel(QWidget):
         bl.addWidget(self.sb_preview, 1)
 
         sact = QHBoxLayout()
-        self.sb_apply_btn = QPushButton("Send to Lyrics + Markers")
+        self.sb_apply_btn = QPushButton("Lyrics + markers")
+        self.sb_apply_btn.setToolTip("Send the blueprint to Lyrics and timeline markers")
         self.sb_apply_btn.setEnabled(False)
         self.sb_apply_btn.clicked.connect(self._apply_blueprint)
-        self.sb_chain_btn = QPushButton("Apply vibe chain to Lead")
+        self.sb_chain_btn = QPushButton("Apply lead FX")
+        self.sb_chain_btn.setToolTip("Apply the vocal chain for this vibe to the lead")
         self.sb_chain_btn.clicked.connect(self._apply_vibe_chain)
         sact.addWidget(self.sb_apply_btn, 1)
         sact.addWidget(self.sb_chain_btn)
@@ -653,7 +673,7 @@ class StudioCoachPanel(QWidget):
             concept = ((p.lyrics or {}).get("concept") or "").strip()
             if concept:
                 self.sb_concept.setText(concept)
-        bp = SC.build_song_blueprint(concept, self.sb_vibe.currentText(), self.sb_struct.currentText())
+        bp = SC.build_song_blueprint(concept, self.sb_vibe.currentText(), self.sb_struct.currentData())
         self._blueprint = bp
         themes = ", ".join(bp["themes"]) if bp["themes"] else "General"
         self.sb_tip.setText(
@@ -674,8 +694,12 @@ class StudioCoachPanel(QWidget):
         concept = self.sb_concept.text().strip()
         if concept:
             p.lyrics["concept"] = concept
-        existing = (p.lyrics.get("text") or "").strip()
-        p.lyrics["text"] = (existing + "\n\n" + bp["lyrics_text"]) if existing else bp["lyrics_text"]
+        # Tap-sync and section bars are indexed by the original row, including
+        # leading blank lines. Only add missing spacing after the draft.
+        existing = p.lyrics.get("text") or ""
+        if existing:
+            existing += "\n" * max(0, 2 - (len(existing) - len(existing.rstrip("\n"))))
+        p.lyrics["text"] = existing + bp["lyrics_text"]
         if not any(t.clips for t in p.beat_tracks()) and not p.analysis:
             p.bpm = bp["recommended_bpm"]
         bar_s = p.samples_per_beat() * p.time_sig

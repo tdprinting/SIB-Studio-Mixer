@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushB
                                QSizePolicy, QToolButton)
 
 from . import theme, glass
-from .widgets import LevelMeter, fmt_time
+from .widgets import LevelMeter, fmt_time, bind_mixer_slider
 from .workers import run_task
 from ..core import automatch, analysis, presets, breath as breath_mod, pitch as pitch_mod, dsp
 from ..core.analysis import NOTE_NAMES, SCALES, key_name
@@ -641,12 +641,14 @@ class ChannelStrip(QFrame):
         self.pan.setRange(-100, 100)
         if track:
             self.pan.setValue(int(track.pan * 100))
+            bind_mixer_slider(self.pan, state, f"{track.name} pan")
             self.pan.valueChanged.connect(self._pan)
             lay.addWidget(self.pan)
         mid = QHBoxLayout()
         self.fader = QSlider(Qt.Vertical)
         self.fader.setRange(-600, 120)
         self.fader.setValue(int((track.volume_db if track else state.project.master_volume_db) * 10))
+        bind_mixer_slider(self.fader, state, f"{track.name if track else 'Master'} volume")
         self.fader.valueChanged.connect(self._vol)
         mid.addWidget(self.fader)
         self.meter = LevelMeter(2)
@@ -665,6 +667,7 @@ class ChannelStrip(QFrame):
                 sl = QSlider(Qt.Horizontal)
                 sl.setRange(-600, 60)
                 sl.setValue(int(track.sends.get(nm, -60.0) * 10))
+                bind_mixer_slider(sl, state, f"{track.name} {nm} send")
                 sl.setToolTip(f"Send to the shared {nm} bus (far left = off)")
                 sl.valueChanged.connect(lambda v, nm=nm: self._send(nm, v))
                 sl.sliderReleased.connect(lambda: self.state.track_modified.emit("__send__"))
@@ -677,9 +680,13 @@ class ChannelStrip(QFrame):
             b = QHBoxLayout()
             self.m = QToolButton(); self.m.setText("M"); self.m.setCheckable(True); self.m.setChecked(track.mute)
             self.s = QToolButton(); self.s.setText("S"); self.s.setCheckable(True); self.s.setChecked(track.solo)
+            for button, action in ((self.m, "Mute"), (self.s, "Solo")):
+                button.setAccessibleName(f"{action} {track.name}")
+                button.setToolTip(button.accessibleName())
             self.m.toggled.connect(self._mute); self.s.toggled.connect(self._solo)
             self.fx_btn = QToolButton(); self.fx_btn.setText("FX")
             self.fx_btn.setToolTip(f"Select {track.name} to edit its FX Rack")
+            self.fx_btn.setAccessibleName(f"{track.name} effects")
             self.fx_btn.clicked.connect(lambda: self.state.set_current_track(self.track.id))
             b.addWidget(self.m); b.addWidget(self.s); b.addWidget(self.fx_btn)
             lay.addLayout(b)
@@ -717,10 +724,12 @@ class ChannelStrip(QFrame):
         self.state.track_params.emit(self.track.id)
 
     def _mute(self, v):
+        self.state.push_undo(f"{'Mute' if v else 'Unmute'} {self.track.name}")
         self.track.mute = v
         self.state.track_params.emit(self.track.id)
 
     def _solo(self, v):
+        self.state.push_undo(f"{'Solo' if v else 'Unsolo'} {self.track.name}")
         self.track.solo = v
         self.state.track_params.emit(self.track.id)
 
@@ -743,14 +752,18 @@ class ReturnStrip(QFrame):
         self.fader = QSlider(Qt.Vertical)
         self.fader.setRange(-600, 120)
         self.fader.setValue(int(cfg["volume_db"] * 10))
+        bind_mixer_slider(self.fader, state, f"{name.title()} return volume")
         self.fader.valueChanged.connect(self._vol)
         lay.addWidget(self.fader, 1, Qt.AlignHCenter)
         self.lbl = QLabel(f"{cfg['volume_db']:+.1f} dB")
         self.lbl.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.lbl)
         self.m = QToolButton(); self.m.setText("M"); self.m.setCheckable(True); self.m.setChecked(cfg["mute"])
+        self.m.setAccessibleName(f"Mute {name} return")
+        self.m.setToolTip(self.m.accessibleName())
         self.m.toggled.connect(self._mute)
         ed = QToolButton(); ed.setText("FX"); ed.setToolTip(f"Edit the {name} bus effect in the FX Rack")
+        ed.setAccessibleName(f"{name.title()} return effects")
         ed.clicked.connect(lambda: self.state.edit_send_requested.emit(name))
         b = QHBoxLayout(); b.addWidget(self.m); b.addWidget(ed)
         lay.addLayout(b)
@@ -761,6 +774,7 @@ class ReturnStrip(QFrame):
         self.state.track_params.emit(f"__send_{self.name}__")
 
     def _mute(self, v):
+        self.state.push_undo(f"{'Mute' if v else 'Unmute'} {self.name} return")
         self.state.project.sends[self.name]["mute"] = v
         self.state.track_params.emit(f"__send_{self.name}__")
 

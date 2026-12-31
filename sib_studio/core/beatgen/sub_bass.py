@@ -358,12 +358,96 @@ def _pocket(plan, notes, chart):
         notes[:] = [note for i, note in enumerate(notes) if i not in tied]
 
 
+def _verse_doubles(plan, notes, chart):
+    """Hold the root under one quiet kick in a repeated verse double."""
+    if (plan["design"].get("groove_phrasing") != 1 or not notes
+            or plan.get("style") not in ("trap", "melodic_trap") or not _auto_sub(plan)
+            or plan["design"].get("slide_request") == 1):
+        return
+    from . import drumcraft, drums
+    idea = plan.get("idea")
+    if (request(idea)[0] == "punch" or glide_amount(idea) is not None
+            or pickup_request(idea) is not None):
+        return
+    swing = drums.swing_for(plan)
+    seconds = 15./plan["bpm"]
+    if plan.get("take") == "Bounce":
+        _bounce_replies(plan, notes, chart, swing, seconds)
+        return
+    seed = plan["rhythm"].get("bass_seed", plan["rhythm"]["seed"])
+    tied = set()
+    for j, (t, d, m, v, bend) in enumerate(notes[:-1]):
+        if t % 16 or bend is not None or j and notes[j-1][-1] is not None:
+            continue
+        bar, _, parts = chart[int(t//16)]
+        if (bar.role != "Verse" or bar.i < 4 or "drums" not in parts or not drumcraft.phrasing(plan, bar)
+                or bar.i % 4 != 2*((seed//7 + bar.visit + bar.phrase) % 2)):
+            continue
+        u, length, pitch, level, slide = notes[j+1]
+        if not 2 <= u-t <= 4 or pitch != m or slide is not None or level >= v:
+            continue
+        # The weaker note sets the release on the performed clock. Damp
+        # before the next eighth at step six. Otherwise pocket_mix can
+        # mistake a double for a long pedal and lift it on beat two,
+        # cutting off the bass just as the swung second kick lands.
+        gap = drums.apply_swing(u, swing)-t
+        if gap*seconds > .44:
+            continue
+        stop = min(t+bar.cut, notes[j+2][0] if j+2 < len(notes) else t+16)
+        gate = min(gap+length, 5.5, stop-t-.032/seconds)
+        if gate > max(d, gap+.065/seconds):
+            notes[j] = t, round(gate, 4), m, v, bend
+            tied.add(j+1)
+    if tied:
+        notes[:] = [note for i, note in enumerate(notes) if i not in tied]
+
+
+def _bounce_replies(plan, notes, chart, swing, seconds):
+    """Give the foot a solo stroke in the busy four-kick verse answer."""
+    from . import drumcraft, drums
+    tied = set()
+    for j, (t, _, root, v, bend) in enumerate(notes[:-3]):
+        if t % 16 or bend is not None or notes[j+2][0] != t+11 or notes[j+3][0] != t+14:
+            continue
+        bar, _, parts = chart[int(t//16)]
+        if (bar.role != "Verse" or bar.i % 8 != 6 or "drums" not in parts
+                or not drumcraft.phrasing(plan, bar, bounce=True)
+                or any(g is not None or level >= v for _, _, _, level, g in notes[j+1:j+4])):
+            continue
+        # Hold the low answer under the inner kick, then articulate the
+        # pickup. If the second note plays high, join only repeated roots
+        # at the end instead. Keep passing notes, slides and their targets.
+        a, b, c = notes[j+1:j+4]
+        if a[2] == root and b[2] in (root, root+12):
+            i = j+1
+        elif b[2] == c[2] == root:
+            i = j+2
+        else:
+            continue
+        s, d, m, level, _ = notes[i]
+        u, length, *_ = notes[i+1]
+        at = drums.apply_swing(s, swing)
+        gap = drums.apply_swing(u, swing)-at
+        if gap*seconds > .55:
+            continue
+        stop = t+14 if i == j+1 else t+bar.cut
+        # Like the opening double, stay below the long-pedal threshold
+        # so the final release pass cannot cut off the note mid-answer.
+        gate = min(gap+length, 5.5, stop-at-.032/seconds)
+        if gate > max(d, gap+.065/seconds):
+            notes[i] = s, round(gate, 4), m, level, None
+            tied.add(i+1)
+    if tied:
+        notes[:] = [note for i, note in enumerate(notes) if i not in tied]
+
+
 def phrase(plan, notes, chart):
     """Choose pitches on the original kicks before joining repeated roots."""
     if melodic(plan) and len(notes) >= 3:
         _pickups(plan, notes, chart)
     if (plan.get("design") or {}).get("bass_pocket") == 1:
         _pocket(plan, notes, chart)
+        _verse_doubles(plan, notes, chart)
 
 
 def _pickups(plan, notes, chart):

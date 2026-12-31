@@ -45,6 +45,7 @@ def dialog(monkeypatch):
     app.processEvents()
     yield d
     d.close()
+    d.deleteLater()
     app.processEvents()
 
 
@@ -57,9 +58,12 @@ def _wait_for_task(d):
     timer = QTimer(loop)
     timer.setSingleShot(True)
     timer.timeout.connect(loop.quit)
-    d._task.signals.done.connect(loop.quit)
-    d._task.signals.error.connect(loop.quit)
-    timer.start(5000)
+    # The worker may have already emitted its signal before _wait_for_task
+    # starts. Observe completion on the dialog, including that case.
+    check = QTimer(loop)
+    check.timeout.connect(lambda: loop.quit() if d._task is None else None)
+    check.start(20)
+    timer.start(20000)
     loop.exec()
     if d._task is not None:
         pytest.fail("Timed out waiting for audio analysis")

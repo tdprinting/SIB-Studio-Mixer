@@ -1,7 +1,61 @@
-"""Cadences for the generated country singer."""
+"""Country lead phrasing for the singer, fiddle and harmonica."""
 from __future__ import annotations
 
 from . import songcraft
+
+
+def answer(plan, bar, chord, line, earlier):
+    """Leave room for the thumb pattern and answer a repeated two-bar call."""
+    if (len(line) < 3 or bar.last or not chord or bar.role not in ("Verse", "Hook")
+            or (plan.get("design") or {}).get("country_lines") != 1
+            or plan.get("fixed_harmony") or plan.get("custom_sections") or plan.get("songbook")
+            or plan.get("vocal_fit") or "chords" in plan.get("edited_parts", ())
+            or plan["sounds"]["melody"] not in ("live:solo", "live:harmonica")
+            or songcraft.profile(plan) not in ("brushes", "porch")):
+        return line
+    from . import drums, phrases
+    t, d, m, v = line[0]
+    end, length, goal, level = line[-1]
+    if m % 12 not in chord or end+length > bar.cut+.001:
+        return line
+    if bar.role == "Verse":
+        # Let the player carry one long tone under the lyric before
+        # answering it. Preserve both anchors and the entire next bar.
+        if (bar.i % 4 != 2*((plan["arrangement_seed"]+bar.phrase+bar.visit) % 2)
+                or end-t < 5 or end-t > 11 or abs(goal-m) > 7):
+            return line
+        hold = min(end-t-.4, 6.75)
+        if goal == m:
+            # Keep an inside step, avoiding two identical long notes.
+            if len(line) < 4 or line[-2][2] == goal:
+                return line
+            hold = min(hold, line[-2][0]-t-.12)
+        if hold < 2.4:
+            return line
+        reply = line[-2:] if goal == m else line[-1:]
+        shaped = [(t, hold, m, max(1, v-8)), *reply]
+    else:
+        if (bar.i not in (2, 4) or bar.i == 2 and not bar.visit
+                or len(earlier) < 2 or d < 3.5 or end-t < 6
+                or any((s, k) != (a, b) for (s, _, k, _), (a, _, b, _)
+                       in zip(line[:2], earlier[:2]))):
+            return line
+        # A second bow stroke or breath takes the place of the second
+        # high leap. Save a scale approach for the closing chorus.
+        if bar.final_hook and bar.i == 4 and 2 <= abs(goal-m) <= 5:
+            scale = phrases.pitches(plan["root"], plan["scale"])
+            steps = [n for n in scale if min(m,goal) < n < max(m,goal)]
+            if not steps:
+                return line
+            near = min(steps, key=lambda n: abs(n-goal))
+            shaped = [(t, end-t-2.12, m, v), (end-2, 1.88, near, max(1,v-12)), line[-1]]
+        elif (bar.visit+bar.i//2+plan["arrangement_seed"]) % 2:
+            shaped = [(t+2, d-2, m, max(1,v-5)), *line[1:]]
+        elif goal != m and abs(m-goal) <= 7:
+            shaped = [(t, min(end-t-.45, 7.5), m, v), (end, length, goal, max(1,level-4))]
+        else:
+            return line
+    return songcraft._release(shaped, bar.cut, drums.swing_for(plan), plan["bpm"])
 
 
 def cadence(plan, bar, source, chord, vocal, feature=False):

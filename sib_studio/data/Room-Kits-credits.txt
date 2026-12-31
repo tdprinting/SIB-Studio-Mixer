@@ -1,0 +1,16 @@
+SIB Studio Mixer — Brush room and Cross stick
+
+Karoryfer Swirly Drums
+https://github.com/sfzinstruments/karoryfer.swirly-drums
+Brush hits, snare wires, short flutters, closed and partly open hi-hat.
+
+Virtuosity Drums, performed by Austin McMahon
+https://github.com/sfzinstruments/virtuosity_drums
+Kick close and middle microphones, muted snare, cross stick, snare overhead
+and closed and half-open hi-hats.
+
+Both source collections carry the CC0 1.0 Universal dedication.
+https://creativecommons.org/publicdomain/zero/1.0/
+SIB edited, layered, filtered, levelled and retuned individual recordings.
+The archive includes both notices and a source manifest for every strike.
+No songs or performances by reference artists are included.

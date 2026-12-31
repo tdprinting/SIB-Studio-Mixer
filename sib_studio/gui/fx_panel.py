@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 import time
 from PySide6.QtCore import Qt, Signal, QTimer, QEvent
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem, QPushButton,
                                QMenu, QComboBox, QLabel, QScrollArea, QInputDialog, QMessageBox, QToolButton,
-                               QAbstractItemView, QSplitter, QCheckBox, QDialog, QLineEdit)
+                               QAbstractItemView, QSplitter, QCheckBox, QDialog, QLineEdit, QSlider)
 
-from ..core.effects import REGISTRY, CATEGORIES, METERED_INSERTS, detector_source, new_instance, eq_bands_from_params
+from ..core.effects import (REGISTRY, CATEGORIES, METERED_INSERTS, detector_source, new_instance,
+                            eq_bands_from_params, sanitize_instance)
 from ..core.eq import output_db as eq_output_db
 from ..core import presets
 from .widgets import ParamEditor as BaseParamEditor, EQCurve, ReductionMeter
@@ -23,6 +25,9 @@ _ICONS = {}
 
 class ParamEditor(BaseParamEditor):
     """Keep settings accessible and preserve the precision declared by each insert."""
+    gesture_started = Signal()
+    gesture_finished = Signal()
+
     def _row(self, form, prm, control, quick=False):
         if self.d.id == "eq" and self.level == LV.PRO:
             group = {"hpf_on": "Rumble and lows", "mud_freq": "Midrange",
@@ -30,8 +35,23 @@ class ParamEditor(BaseParamEditor):
             if group:
                 self._section(form, group)
         if hasattr(control, "spin"):
+            from ..core.realtime import is_live
             control.slider.setAccessibleName(prm.label)
             control.spin.setAccessibleName(prm.label)
+            control.slider.sliderPressed.connect(self.gesture_started)
+            # ParamControl sends its final value first, even if the last
+            # preview timer hasn't fired yet.
+            control.slider.sliderReleased.connect(self.gesture_finished)
+            # Audition changes during a drag without rebuilding a convolution
+            # impulse on every mouse move. Release still sends the final value.
+            if (is_live(self.d.id) and self.d.id != "vst3"
+                    and (self.d.id not in ("delay", "reverb") or prm.key in ("mix", "duck"))):
+                preview = QTimer(control)
+                preview.setSingleShot(True)
+                preview.setInterval(45)
+                preview.timeout.connect(lambda: control.changed.emit(prm.key, control._value()))
+                control.slider.sliderMoved.connect(lambda _: None if preview.isActive() else preview.start())
+                control.slider.sliderReleased.connect(preview.stop)
             if prm.kind == "float":
                 # 0.25 dB steps and the filter's 0.707 Q need finer precision
                 # than the generic editor infers from the step magnitude.
@@ -314,7 +334,7 @@ class FXRack(QWidget):
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(350)
-        self._debounce.timeout.connect(self._emit_modified)
+        self._debounce.timeout.connect(self._finish_keyboard_edit)
         self._pending = None
         state.selected_track_changed.connect(lambda *_: self._track_selected())
         state.project_replaced.connect(self.refresh)
@@ -487,6 +507,21 @@ class FXRack(QWidget):
         else:
             self._debounce.start()
 
+    def _finish_keyboard_edit(self):
+        # A short pause while listening with the fader held is still part
+        # of the same gesture. Release, navigation or save will commit it.
+        if self.editor and any(s.isSliderDown() for s in self.editor.findChildren(QSlider)):
+            return
+        self._flush_edits()
+
+    def prepare_save(self, *, automatic=False):
+        """Commit keyboard edits before saving. Do not split a held fader."""
+        if automatic and self._pending is not None and self.editor and any(
+                s.isSliderDown() for s in self.editor.findChildren(QSlider)):
+            return False
+        self._flush_edits()
+        return True
+
     def _flush_edits(self):
         if self._pending is not None:
             self._emit_modified()
@@ -629,6 +664,8 @@ class FXRack(QWidget):
             bl.addWidget(self._plugin_box(inst))
         ed = self.editor = ParamEditor(d, inst["params"], level=LV.level())
         ed.changed.connect(lambda k, v, inst=inst: self._param(inst, k, v))
+        ed.gesture_started.connect(self._flush_edits)
+        ed.gesture_finished.connect(self._flush_edits)
         bl.addWidget(ed)
         bl.addStretch(1)
         self.param_area.setWidget(box)
@@ -840,9 +877,29 @@ class FXRack(QWidget):
             return
         name = self.preset.currentText()
         if name.startswith("★ "):
-            new = copy.deepcopy(presets.list_user_presets().get(name[2:], []))
-            for e in new:
-                e["uid"] = new_instance(e["id"])["uid"] if e.get("id") in REGISTRY else e.get("uid")
+            from ..core.project import uid
+            saved = presets.list_user_presets().get(name[2:])
+            try:
+                if not isinstance(saved, list) or not saved:
+                    raise ValueError()
+                new = []
+                for slot in saved:
+                    if not isinstance(slot, dict) or not isinstance(slot.get("id"), str) or not slot["id"]:
+                        raise ValueError()
+                    entry = sanitize_instance(dict(copy.deepcopy(slot), uid=uid()))
+                    effect = REGISTRY.get(entry["id"])
+                    if effect:
+                        for param in effect.params:
+                            value = entry["params"][param.key]
+                            if param.kind in ("float", "int") and not math.isfinite(value):
+                                raise ValueError()
+                            if param.kind == "choice" and value not in param.choices:
+                                raise ValueError()
+                    new.append(entry)
+            except (TypeError, ValueError, KeyError, AttributeError):
+                self.state.status.emit(f"Unable to load {name}. The current effects are unchanged.")
+                self._fill_presets()
+                return
         elif self.target == "master":
             new = presets.chain_master()
         else:
@@ -858,8 +915,18 @@ class FXRack(QWidget):
             return
         name, ok = QInputDialog.getText(self, "Save preset", "Preset name:")
         if ok and name.strip():
-            presets.save_user_preset(name.strip(), ch)
+            name = name.strip()
+            if name in presets.list_user_presets() and QMessageBox.question(
+                    self, "Replace preset?", f"Replace the saved preset '{name}'?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+            try:
+                presets.save_user_preset(name, ch)
+            except (OSError, TypeError, ValueError) as exc:
+                QMessageBox.warning(self, "Save preset", f"Could not save the preset. {exc}")
+                return
             self._fill_presets()
+            self.preset.setCurrentText(f"★ {name}")
             self.state.status.emit(f"Saved preset '{name}'")
 
     def _copy_chain(self):

@@ -63,7 +63,7 @@ def test_octave_splice_rejects_aliases_and_tapers_both_directions():
 
 def test_only_the_named_instrument_is_chopped_and_the_choice_is_saved(tmp_path):
     q = "psychedelic trap with chopped chords, a singer and a deep 808"
-    for p in producer.shortlist(idea=q, seed=908):
+    for p in producer.shortlist(idea=q, seed=908, beat_vocals=True):
         assert p["vocal_hook"]["mode"] == "refrain"
         assert p["effect"]["mode"] == "slices"
         assert E.reroll(p, "melody")["effect"] == p["effect"]

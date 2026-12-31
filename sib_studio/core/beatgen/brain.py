@@ -55,10 +55,20 @@ class BeatBrain:
         try:
             with open(self.path, encoding="utf-8") as fh:
                 d = json.load(fh)
-            if d.get("version") == VERSION:
-                self.data.update(d)
+            self.load_data(d)
         except (OSError, ValueError):
             pass
+
+    def load_data(self, data):
+        """Restore ratings and history independently on desktop and phone."""
+        self.data = _empty()
+        if not isinstance(data, dict) or data.get("version") != VERSION:
+            return
+        for key, default in self.data.items():
+            if isinstance(data.get(key), type(default)):
+                self.data[key] = data[key]
+        if isinstance(data.get("recent_songs"), dict):
+            self.data["recent_songs"] = data["recent_songs"]
 
     def save(self):
         tmp = self.path + ".tmp"
@@ -71,7 +81,15 @@ class BeatBrain:
         self.save()
 
     def recent_songs(self, style):
-        return self.data.get("recent_songs", {}).get(style, [])[-8:]
+        rows = self.data.get("recent_songs", {}).get(style)
+        if not isinstance(rows, list):
+            return []
+        # Legacy entries may omit player identities, but rhythm and
+        # contour must still be numeric to compare them to a new song.
+        return [row for row in rows[-8:] if isinstance(row, dict)
+                and all(isinstance(row.get(key), list)
+                        and all(isinstance(n, (int, float)) for n in row[key])
+                        for key in ("onsets", "contour"))]
 
     def remember_song(self, plan):
         """Anti-repetition memory is separate from the user's musical ratings."""
@@ -79,8 +97,11 @@ class BeatBrain:
         style = plan["style"]
         item = signature(plan)
         recent = self.recent_songs(style)
-        if item and item not in recent:
-            self.data.setdefault("recent_songs", {})[style] = (recent + [item])[-8:]
+        if item and (not recent or recent[-1] != item):
+            # A, B, A makes A the last heard song. Do not let replays
+            # consume two of the eight slots or change the user's ratings.
+            fresh = [old for old in recent if old != item]
+            self.data.setdefault("recent_songs", {})[style] = (fresh + [item])[-8:]
             try:
                 self.save()
             except OSError:

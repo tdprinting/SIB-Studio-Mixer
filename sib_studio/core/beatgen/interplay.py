@@ -612,7 +612,7 @@ def _voice(chords, foreground, previous, *, strum=False, repeat_strums=False, sp
     return [(t, d, mapping.get(m, m), v) for t, d, m, v in chords], placement
 
 
-def arrange(plan, score, chart, sung):
+def arrange(plan, score, chart, sung, *, replies=True, voicing=True):
     """Use the final, section-specific lines. Keep guitar fingering and singer roles."""
     crossover = country_trap.active(plan)
     new_score = (plan.get("design") or {}).get("version") == 2 and (supported(plan) or crossover)
@@ -625,8 +625,8 @@ def arrange(plan, score, chart, sung):
         connect = requested or auto and (crossover or production_mix.turns(plan) or beat_switch.phrased(plan))
         resolve_slides(score["bass"], len(chart), loop, connect=connect, requested=requested,
                        swing=swing_for(plan))
-    replies = active(plan, "replies")
-    voicing = active(plan, "voicing")
+    replies = replies and active(plan, "replies")
+    voicing = voicing and active(plan, "voicing")
     strum = guitar.active(plan, "chords")
     if not (replies or voicing):
         return

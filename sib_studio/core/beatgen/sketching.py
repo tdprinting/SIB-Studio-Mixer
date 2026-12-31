@@ -13,6 +13,17 @@ import numpy as np
 from . import drums, theory
 
 
+def mono_input(audio):
+    """Keep a performance when two mic channels have opposite polarity."""
+    mix = audio.mean(axis=1)
+    if audio.shape[1] == 2:
+        left, right = audio.T
+        if np.dot(mix, mix) < .1 * max(np.dot(left, left), np.dot(right, right)):
+            # Use a fixed polarity across consecutive decoder blocks.
+            return .5 * (left - right)
+    return mix
+
+
 @dataclass(frozen=True)
 class Sketch:
     bpm: int

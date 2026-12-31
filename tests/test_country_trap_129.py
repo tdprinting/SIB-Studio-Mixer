@@ -44,7 +44,10 @@ def test_ordinary_country_beat_and_named_bands_keep_their_drummers(text):
     p = E.make_plan(text, seed=4527)
     assert country.enabled(p) and not country_trap.active(p)
     assert not hi_hats.available(p) and not sub_bass.supported(p)
-    assert "treatment" not in p and p["sounds"]["drums"] in ("kit:country","kit:roadhouse")
+    assert "treatment" not in p
+    assert p["sounds"]["drums"] in ("kit:country", "kit:roadhouse", "kit:brushroom")
+    if p["sounds"]["drums"] == "kit:brushroom":
+        assert country.enabled(p) in ("brushes", "porch")
 
 
 def test_pinned_bass_charts_singers_and_imported_kit_take_precedence():

@@ -113,3 +113,4 @@ def test_ui_preserves_existing_mutes(monkeypatch,tmp_path):
         assert not panel.phrasing_divider.isVisible()
     finally:
         panel.close()
+        panel.deleteLater()

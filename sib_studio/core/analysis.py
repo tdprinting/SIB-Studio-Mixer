@@ -144,15 +144,19 @@ def short_term_lufs(x, sr, window_s=3.0) -> float:
     return float(-0.691 + 10 * np.log10(max(z, 1e-12)))
 
 
-def true_peak_db(x, sr, *, cancel=None) -> float:
+_PEAK_MARGIN = 32
+
+
+def true_peak_windows(x, sr, frames, *, cancel=None):
+    """Linear intersample peaks per time window, linked across channels."""
+    if frames < 1:
+        raise ValueError("A peak window needs at least one frame.")
     x = dsp.as2d(x)
-    if len(x) == 0:
-        return -120.0
     # The 4x polyphase filter needs neighboring samples at each block boundary.
-    # Keep the oversampled working set bounded and scan the entire file.
-    peak = 0.0
-    block = max(int(sr * 5), 1)
-    margin = 32
+    # Round the working block to whole windows, including at 22050 Hz.
+    block = max(int(sr * 5)//frames, 1)*frames
+    peaks = np.empty((len(x)+frames-1)//frames, np.float64)
+    margin = _PEAK_MARGIN
     for start in range(0, len(x), block):
         if cancel and cancel():
             raise InterruptedError()
@@ -160,8 +164,42 @@ def true_peak_db(x, sr, *, cancel=None) -> float:
         first, last = max(0, start - margin), min(len(x), end + margin)
         up = signal.resample_poly(x[first:last], 4, 1, axis=0)
         center = up[4 * (start - first):4 * (end - first)]
-        peak = max(peak, float(np.max(np.abs(center))))
-    return float(dsp.lin_to_db(peak))
+        full, tail = divmod(end-start, frames)
+        i = start//frames
+        if full:
+            group = center[:4*full*frames].reshape(full, -1)
+            peaks[i:i+full] = np.maximum(group.max(axis=1), -group.min(axis=1))
+            del group
+        if tail:
+            peaks[i+full] = np.max(np.abs(center[4*full*frames:]))
+        del center, up
+    return peaks
+
+
+def refresh_true_peaks(x, sr, frames, peaks, knots):
+    """Update the meter after a piecewise-linear gain change on the same grid."""
+    if frames < 1 or len(peaks) != (len(x)+frames-1)//frames or len(knots) != len(peaks)+1:
+        raise ValueError("The gain envelope must match the measured audio.")
+    touched = np.flatnonzero((knots[:-1] != 1.) | (knots[1:] != 1.))
+    if not len(touched):
+        return
+    # A changed sample can affect a peak in a neighboring window. Remeasure
+    # that neighbor with another filter margin of real context on each side.
+    # Group close strokes so a sustained loud section gets one normal scan.
+    extra = (_PEAK_MARGIN+frames-1)//frames
+    gap = max(4*extra+1, round(.12*sr/frames))
+    for group in np.split(touched, np.flatnonzero(np.diff(touched) > gap)+1):
+        start, end = max(0, group[0]-extra), min(len(peaks), group[-1]+1+extra)
+        first, last = max(0, start-extra), end+extra
+        updated = true_peak_windows(x[first*frames:last*frames], sr, frames)
+        peaks[start:end] = updated[start-first:end-first]
+
+
+def true_peak_db(x, sr, *, cancel=None) -> float:
+    if not len(x):
+        return -120.0
+    peaks = true_peak_windows(x, sr, max(int(sr*5), 1), cancel=cancel)
+    return float(dsp.lin_to_db(float(peaks.max())))
 
 
 def match_preview_levels(audio, sr):

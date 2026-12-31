@@ -253,7 +253,9 @@ def arrange(plan, score, chart):
     low, high = registers.bounds(voice, (55, 81))
     held = voice in ("live:strings", "live:solo", "live:pedalsteel", "live:cello",
                      "synth:drift", "synth:halo", "synth:velvet")
-    sparse = plan.get("density") == "open" or plan.get("take") == "Space" or voices.backing(plan.get("idea"))
+    from . import song_lead
+    sparse = (song_lead.active(plan) or plan.get("density") == "open" or plan.get("take") == "Space"
+              or voices.backing(plan.get("idea")))
     for start, (section, _, parts) in enumerate(chart):
         end = start + section.size
         if section.i or not section.next_hook or end >= len(chart):

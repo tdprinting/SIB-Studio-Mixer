@@ -283,6 +283,38 @@ def _pulse(bar, hats, kit, sung, double):
     return out
 
 
+def _sixteenth_dynamics(plan, bar, hats, kit):
+    """Phrase a requested sixteenth-note line without changing the player's grid."""
+    if ((plan.get("design") or {}).get("stick_motion") != 1
+            or plan.get("vocal_fit") or plan.get("sketch") or plan.get("reference")
+            or "drums" in plan.get("edited_parts", ()) or len(hats) < 6):
+        return hats
+    # Repeat a two-bar motion. Across the next four bars answer on the
+    # other side of the snare. A pickup can lean into a syncopated kick.
+    seed = plan["rhythm"]["seed"]
+    side = (bar.i + bar.visit + seed//11) % 2
+    turn = (bar.phrase + bar.visit + seed//7) % 2
+    pickup = (7 if side else 11) if turn else (3 if side else 13)
+    back = {round(t) for t, v, w in kit if v in balance.BACK and w >= 60}
+    kicks = {round(t) for t, v, w in kit if v == "kick" and w >= 76}
+    out = []
+    for t, name, velocity in hats:
+        step = round(t)
+        if name == "hat" and step % 4:
+            after = step-1 in back
+            lift = step == pickup or (step % 2 and step+1 in kicks and step > 1)
+            if step % 2:
+                amount = .58 if after else 1.21 if lift else .74 if step % 4 == 1 else .88
+                if bar.role == "Verse" and not lift:
+                    amount *= .86
+            else:
+                answer = (step//4+side) % 2
+                amount = .83 if step-2 in back else 1.04 if answer else .89
+            velocity = max(1, min(127, round(velocity*amount)))
+        out.append((t, name, velocity))
+    return out
+
+
 def _turnaround(plan, bar, hats, kit, sung, kicks):
     """Resolve a written hat triplet without moving the backbeat or splitting hands."""
     for t, name, _ in hats:
@@ -458,6 +490,87 @@ def vocal_pickups(plan, mode, chart, bars, sung):
             break
 
 
+def pressure(plan):
+    """Use the recorded cymbal's wash only on newly produced drum kits."""
+    design = plan.get("design") or {}
+    return (design.get("hat_pressure") == 1 and not plan.get("custom_sections")
+            and not plan.get("reference") and not plan.get("sketch") and not plan.get("kit_source")
+            and plan.get("density") != "original" and plan["sounds"].get("drums") != "kit:ref"
+            and design.get("hat_style") not in ("written", "off")
+            and "openhat" not in design.get("omit_hits", ()) and not design.get("section_parts"))
+
+
+def pedal_moves(clock, step, feel, seed):
+    """Choose light, leaning or released strokes before slicing a pad or excerpt."""
+    result = {}
+    hats = sorted((t, key, v) for t, key, v in clock if key in ("hat", "openhat", "pedal"))
+    for i, (t, key, v) in enumerate(hats):
+        if key != "hat" or v < 44:
+            continue
+        gap = (hats[i+1][0]-t)*step if i+1 < len(hats) else 1.
+        previous = (t-hats[i-1][0])*step if i else 1.
+        if gap < .115 or previous < .082:
+            continue  # play through rolls with the pedal down
+        bar, slot = divmod(round(t), 16)
+        # Mark a recurring off-beat in each two-bar cell. Leave the foot
+        # lighter on the final stroke before space, then close on the one.
+        accent = (6, 10, 12, 14)[(seed+bar % 2) % 4]
+        loose = v >= 68 or slot == accent or gap >= .41 and slot >= 6
+        amount = 2 if loose else 1
+        if loose and (slot == accent or slot >= 12 and bar % 2 or feel == "swing" and v >= 80):
+            amount = 3
+        if feel == "push" and gap < .24:
+            amount = max(1, amount-1)
+        result[t] = min(amount, 1 if gap < .16 else 2 if gap < .21 else 3)
+    return result
+
+
+def _lean(plan, bar, hats, kit):
+    """Shift one accent off the quarter and let it lead the foot into an answer."""
+    from . import drumcraft
+    bounce = plan.get("take") == "Bounce"
+    if (plan["style"] not in ("trap", "melodic_trap") or bar.i % 4 not in (1, 2)
+            or bar.role == "Verse" and bar.i < 4 or len(hats) < 4
+            or any(voice != "hat" for _, voice, _ in hats)
+            or not drumcraft.phrasing(plan, bar, bounce=bounce)):
+        return hats
+    # One answer per four bars. On the repeat, shift the breath to the
+    # other side of the backbeat. Keep fast rolls and downbeats intact.
+    seed = plan["rhythm"]["seed"]
+    turn = (seed//19 + bar.visit + bar.phrase) % 2
+    if bar.i % 4 != 1+turn:
+        return hats
+    singles = {round(t): (t, v) for t, _, v in hats
+               if v >= 43 and abs(t-round(t)) < .08 and all(
+                   t == u or abs(t-u) > 1.25 for u, *_ in hats)}
+    feet = [round(t) for t, name, _ in kit if name == "kick"]
+    if not feet:
+        return hats
+    order = (10, 14, 6, 2) if turn else (6, 2, 14, 10)
+    options = [step for step in order if step in singles and step not in feet
+               and (step//8*8 + 4) in singles and not any(
+                   abs(t-step) < .85 and k in balance.BACK for t, k, _ in kit)]
+    if not options:
+        return hats
+    step = min(options, key=lambda t: not any(k-t in (1, 2) for k in feet))
+    quarter = (step//8)*8 + 4
+    at, v = singles[step]
+    beat, weight = singles[quarter]
+    # Trade the emphasis between the two sticks. The hook can let a
+    # real open cymbal ring for an eighth before the next pedal closure.
+    loose = (bounce and bar.role == "Hook" and step in (2, 10)
+             and step+2 in singles and (seed//31+bar.visit+bar.phrase) % 2 == 0)
+    accent = min(86, max(v+9, weight-3))
+    result = []
+    for t, voice, level in hats:
+        if t == at:
+            voice, level = ("openhat", round(.82*accent)) if loose else (voice, accent)
+        elif t == beat:
+            level = max(32, round(level*.74))
+        result.append((t, voice, level))
+    return result
+
+
 def play(plan, mode, bar, kit, sung):
     if mode == "written" or not kit:
         return kit
@@ -479,11 +592,15 @@ def play(plan, mode, bar, kit, sung):
         hats = list(keep.values())
     elif mode in ("eighths", "sixteenths"):
         hats = _pulse(bar, hats, kit, sung, mode == "sixteenths")
+        if mode == "sixteenths":
+            hats = _sixteenth_dynamics(plan, bar, hats, kit)
     else:
         if mode != "auto":
             hats = [h for h in hats if abs(h[0]-round(h[0])) < .15]
         if mode != "straight":
             hats = _reply(plan, mode, bar, hats, kit, sung)
+        if mode == "auto" and not sung:
+            hats = _lean(plan, bar, hats, kit)
     if hats is original or hats == original:
         return kit
     return sorted([h for h in kit if h[1] not in _HATS]+hats, key=lambda h: h[0])

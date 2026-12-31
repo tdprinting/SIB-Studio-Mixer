@@ -239,6 +239,49 @@ def _fill(plan, bar, next_role, cut):
     return min(s for s,v,vel in strokes), strokes
 
 
+def _drill_hands(plan, bar, kit, fill):
+    """Answer a pair of bars without obscuring beat three or the next downbeat."""
+    # The underlying one-bar kit can contain two extra backbeats AND a
+    # four-hit roll. A separate fill writer already takes the phrase ends.
+    # Keep the late answer from that kit on alternate bars. Let the other
+    # hand play the 3+3+2, including any subdivisions the drummer wrote.
+    verse = bar.role == "Verse"
+    open_space = plan.get("take") == "Space" or plan["density"] == "open"
+    phase = (plan["rhythm"]["orbit"] + bar.visit + bar.i//4 + int(verse)) % 4
+    response = bar.i % 2 == (0 if phase == 3 and not verse else 1)
+    late = [(t, v, vel) for t, v, vel in kit if v in BACK and 11.5 < t < fill]
+    reply = None
+    if late and response:
+        # Pick a written answer, never add one where the original left
+        # space. On the approach to a fill leave the drummer a free hand.
+        target = 12 if phase == 2 and not bar.final_hook else 14
+        reply = min(late, key=lambda h: (abs(h[0]-target), -h[2]))
+        if reply[0] > fill - 1.3 or (open_space and bar.i % 4 != 1):
+            reply = None
+    steps = [s for s, v, _ in kit if v in ("hat", "openhat")]
+    out = []
+    for t, voice, vel in kit:
+        slot = round(t)
+        if voice in BACK and 11.5 < t < fill:
+            if (t, voice, vel) != reply:
+                continue
+            # A short pickup in a verse, a stronger response on the hook.
+            cap = 63 if open_space or verse and not bar.visit else 90 if bar.final_hook else 79
+            vel = min(vel, cap + phase*2)
+        elif (voice == "hat" and t < fill and abs(t-slot) < .13 and slot in (0, 3, 6, 8, 11, 14)
+              and not any(0 < abs(t-s) < .78 for s in steps)):
+            # Vary the hand doing the answering, keeping the rapid notes
+            # of a triplet roll and the open cymbal's decay unchanged.
+            if slot in (3, 11):
+                vel = _gain(vel * (.94 if slot == (11 if response else 3) else .74))
+            elif slot in (6, 14):
+                vel = _gain(vel * (.72 if reply and abs(t-reply[0]) < .15 else .87))
+            elif slot == 8:
+                vel = _gain(vel * .86)
+        out.append((t, voice, vel))
+    return out
+
+
 def _kit(plan, bar, hits, next_role, cut, switch, rng):
     style, r = plan["style"], plan["rhythm"]
     verse, pre = bar.role=="Verse", bar.role=="Pre-Hook"
@@ -559,8 +602,17 @@ def play(plan, bar, hits, bass, degree, dest, drums_on, bass_on, next_role):
     edits = set(plan.get("edited_parts", ()))
     # Manual patterns bypass generated fills and bass substitutions.
     if "drums" in edits:
-        return ([x for x in hits if x[0]<bar.cut] if drums_on else [],
-                list(bass) if bass_on else [])
+        kit = [x for x in hits if x[0] < bar.cut] if drums_on else []
+        low = list(bass) if bass_on else []
+        if bar.cut < 16 and r.get("grid_timing") == 2:
+            # The transition rests on the song clock. An edited roll can
+            # straddle that boundary after eighth-note swing. Keep its
+            # earlier strokes and end a delayed bass note at the same cut.
+            swing = swing_for(plan)
+            kit = [h for h in kit if apply_swing(h[0], swing) < bar.cut]
+            low = [(t, min(d, bar.cut-at), *note) for t, d, *note in low
+                   if (at := apply_swing(t, swing)) < bar.cut]
+        return kit, low
     rap = plan.get("rap") or {}
     if rap.get("version") in (1,2) and rap.get("lane") in rap_drums.CALLS and not plan.get("reference"):
         kit, low = rap_drums.play(plan,bar,bass,degree,dest,drums_on,bass_on,next_role)
@@ -603,6 +655,13 @@ def play(plan, bar, hits, bass, degree, dest, drums_on, bass_on, next_role):
             kit = pocket(plan,bar,kit,start)
         kit = _phrase_hats(plan, bar, kit, start)
     kit, pickup = interplay.kick_turn(plan, bar, kit, start, next_role)
+    # Reserve the drummer's answer before thinning the hands. Otherwise
+    # dropping a snare can move a kick and change a written 808 slide.
+    if (plan["style"] == "drill" and (plan.get("design") or {}).get("drill_hands") == 1
+            and r["fills"] != "more" and not plan.get("vocal_fit") and not plan.get("reference")
+            and not plan.get("instrument_clip") and not plan.get("sketch") and not switch
+            and bar.role in ("Verse", "Hook", "Loop", "Loop A", "Loop B")):
+        kit = _drill_hands(plan, bar, kit, start)
     kit = balance.feet(plan, bar, kit)
     if pickup is not None and not any(t == pickup and v == "kick" for t, v, _ in kit):
         pickup = None

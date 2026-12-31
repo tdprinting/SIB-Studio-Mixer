@@ -23,7 +23,7 @@ _ANSWERS = {
 }
 
 
-def _eligible(plan, bar):
+def _eligible(plan, bar, *, bounce=False):
     design = plan.get("design") or {}
     if (design.get("studio_pocket") != 1 or plan.get("style") not in _ANSWERS
             or bar.role not in ("Hook", "Verse", "Loop", "Loop A", "Loop B")
@@ -31,7 +31,8 @@ def _eligible(plan, bar):
             or plan.get("sketch") or plan.get("instrument_clip") or plan.get("kit_source")
             or plan.get("direction") in ("switch", "coast") or design.get("swing_division") == 8
             or plan["sounds"].get("drums") == "kit:ref" or plan.get("density") != "balanced"
-            or plan.get("take") in ("Space", "Bounce") or plan["energy"] < .8
+            or plan.get("take") == "Space" or (plan.get("take") == "Bounce") != bounce
+            or plan["energy"] < .8
             or plan["rhythm"]["fills"] != "auto" or plan["rhythm"].get("groove_version") != 2
             or design.get("section_parts")
             or "drums" in design.get("omit_parts", ()) or design.get("omit_hits")
@@ -59,6 +60,84 @@ def _figure(style, key, seed, cell):
 def _response(plan):
     r = plan["rhythm"]
     return _figure(plan["style"], flow.mode(plan), r["seed"], r["cell"][0])
+
+
+def phrasing(plan, bar, *, bounce=False):
+    """New instrumental phrases only. Keep the original take under a fitted voice."""
+    return ((plan.get("design") or {}).get("groove_phrasing") == 1
+            and bar.role in ("Hook", "Verse") and not bar.last
+            and (plan.get("rap") or {}).get("phrasing") == 2
+            and not (plan.get("vocal_fit") or plan.get("songbook") or plan.get("vocal_hook"))
+            and "bass" not in plan["design"].get("omit_parts", ())
+            and (not bounce or plan["style"] in ("trap", "melodic_trap") and flow.mode(plan) is not None)
+            and _eligible(plan, bar, bounce=bounce))
+
+
+def _bounce(plan, bar, kit):
+    """Answer the repeated last eighth earlier, keeping the call and the number of kicks."""
+    slot = flow.slot(bar)
+    if slot not in (2, 4, 6) or not phrasing(plan, bar, bounce=True):
+        return kit
+    # The first four verse bars introduce the player. Trade the answer
+    # between bars five and three each time the eight-bar phrase returns.
+    if bar.role == "Verse":
+        if slot != (2 if (bar.visit + bar.i//8) % 2 else 4):
+            return kit
+    elif slot == 4 or not bar.final_hook and slot != (6 if bar.visit % 2 else 2):
+        return kit
+    feet = [h for h in kit if h[1] == "kick"]
+    if len(feet) < 3 or feet[0][0] != 0 or feet[-1][0] != 14 or feet[-2][0] >= 8:
+        return kit
+    # On the final hook trade the offbeat answer for a kick on four.
+    # Never displace an intentional double or a backbeat.
+    target = min(12, max(10, _response(plan)[2]))
+    if bar.final_hook and slot == 6:
+        target = 10 if target == 12 else 12
+    swing = swing_for(plan)
+    if (apply_swing(target, swing)-apply_swing(feet[-2][0], swing) < 1.99
+            or any(abs(t-target) < .4 and k in balance.BACK for t, k, _ in kit)):
+        return kit
+    return sorted((target, k, v) if k == "kick" and t == 14 else (t, k, v)
+                  for t, k, v in kit)
+
+
+def ghost_phase(plan, bar):
+    """Return the preferred side of a verse pickup, or None for an unadorned bar."""
+    if (bar.role != "Verse" or bar.i < 4 or not phrasing(plan, bar)
+            or plan["rhythm"].get("soft_snare")):
+        return None
+    seed = plan["rhythm"]["seed"]
+    phase = (seed//17 + bar.phrase + bar.visit) % 2
+    return phase if bar.i % 4 == 1 + phase else None
+
+
+def _ghost(plan, bar, kit):
+    """One quiet hand stroke in a four-bar verse, away from the kick and the lyric."""
+    phase = ghost_phase(plan, bar)
+    if phase is None:
+        return kit
+    back = [(t, v) for t, name, v in kit if name in balance.BACK]
+    feet = [t for t, name, _ in kit if name == "kick"]
+    if not feet or not back or any(v < 65 for _, v in back):
+        return kit
+    # The two-and-four player ghosts the second backbeat. In half time
+    # the reply sits either side of three. Use the same swung subdivision
+    # as the foot and leave the other hand's rolls and timing independent.
+    anchor, level = back[-1]
+    near = round(anchor)
+    if near not in (8, 12) or abs(anchor-near) > .16:
+        return kit
+    swing = swing_for(plan)
+    for delta in ((-1, 1) if phase else (1, -1)):
+        target = near + delta
+        at = apply_swing(target, swing)
+        if (min(abs(at-apply_swing(t, swing)) for t in feet) < .85
+                or abs(at-apply_swing(anchor, swing))*15/plan["bpm"] < .065):
+            continue
+        voice = "rim" if plan["style"] == "westcoast" else "snare"
+        touch = max(38, min(56, round(level * (.48 if delta < 0 else .42))))
+        return sorted([*kit, (target, voice, touch)])
+    return kit
 
 
 def backbeat_phrase(plan, bar, kit, cut):
@@ -117,12 +196,17 @@ def backbeat_phrase(plan, bar, kit, cut):
 
 def shape(plan, bar, kit, cut, next_role):
     """Trade a kick between the two halves of a verse and recall it in the hook."""
-    if (not kit or cut < 16 or bar.last or not _eligible(plan, bar)
+    if (not kit or cut < 16 or bar.last
             or bar.i == bar.size-2 and next_role == "Hook" and bar.role == "Verse"):
+        return kit
+    if plan.get("take") == "Bounce":
+        return _bounce(plan, bar, kit)
+    if not _eligible(plan, bar):
         return kit
     i = flow.slot(bar)
     verse = bar.role == "Verse"
-    if i not in ((1, 2, 5, 6) if verse else (2, 6)):
+    final = bar.final_hook and i in (4, 6) and phrasing(plan, bar)
+    if not final and i not in ((1, 2, 5, 6) if verse else (2, 6)):
         return kit
     feet = [h for h in kit if h[1] == "kick"]
     # A missing downbeat, the signature pair, and written doubles are
@@ -132,7 +216,15 @@ def shape(plan, bar, kit, cut, next_role):
     cue, early, answer, color = _response(plan)
     swing = swing_for(plan)
     phase = (color + bar.visit + bar.i // 8) % 4
-    if i in (1, 5):
+    if final:
+        # The final hook often repeats the same two feet four times.
+        # Move one answer across the backbeat, recall the original
+        # syncopation two bars later and echo it softly in the gap.
+        if len(feet) != 2 or not 2 <= feet[1][0] <= 7:
+            return kit
+        target = answer if i == 4 else min(14, feet[1][0] + 8)
+        result = [h for h in kit if h != feet[1]] if i == 4 else kit
+    elif i in (1, 5):
         # On the reprise, invert which bar carries the spoken reply.
         if i == 5 and bar.visit:
             return kit  # the turnaround writer owns the approach here
@@ -156,6 +248,8 @@ def shape(plan, bar, kit, cut, next_role):
                    for t, k, _ in result if k == "kick")):
         return kit
     gain = .82 if target == cue + 8 else .74
+    if final:
+        gain = .86 if i == 4 else .73
     return sorted([*result, (target, "kick", max(1, round(feet[0][2] * gain)))])
 
 
@@ -163,6 +257,8 @@ def hands(plan, bar, kit, sung):
     """Pass one accent between the foot and the closed hat. Leave rolls whole."""
     if not kit or not _eligible(plan, bar):
         return kit
+    if not sung:
+        kit = _ghost(plan, bar, kit)
     # Trap's explicit Original setting also owns older takes without a
     # hat style. Boom bap and West Coast use their own drummer instead.
     if plan["style"] in ("trap", "melodic_trap") and plan["design"].get("hat_style") != "auto":

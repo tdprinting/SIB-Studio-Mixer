@@ -294,7 +294,7 @@ class AdlibPanel(QWidget):
         self.alt_pan.setChecked(True)
         self.alt_pan.setToolTip("Automatically alternates repeated ad-libs between Left and Right so they frame the lead")
         of.addRow(self.alt_pan)
-        self.every = QComboBox(); self.every.addItems(["Once at playhead", "In lead vocal gaps (call-and-response)",
+        self.every = QComboBox(); self.every.addItems(["Once at playhead", "Answer the lead in gaps",
                                                        "Every bar in selection", "Every 2 bars in selection",
                                                        "Every 4 bars in selection"])
         of.addRow("Where", self.every)
@@ -302,7 +302,7 @@ class AdlibPanel(QWidget):
         of.addRow("Track", self.target)
         lay.addWidget(o)
         row = QHBoxLayout()
-        pv = QPushButton("▶ Preview"); pv.clicked.connect(self._preview)
+        pv = QPushButton("Preview"); pv.clicked.connect(self._preview)
         self.auto_prev = QCheckBox("auto")
         ins = QPushButton("Insert ⤵"); ins.setObjectName("primary"); ins.clicked.connect(self._insert)
         fav = QToolButton(); fav.setText("★"); fav.setToolTip("Favourite"); fav.clicked.connect(self._fav)
@@ -537,7 +537,8 @@ class AnalyzerPanel(QWidget):
             self.lbl[k] = v
         lay.addLayout(mrow)
         b = QHBoxLayout()
-        self.mask_btn = QPushButton("Find where beat and vocals clash (masking)")
+        self.mask_btn = QPushButton("Find masking")
+        self.mask_btn.setToolTip("Find frequencies where the beat and vocals clash")
         self.mask_btn.clicked.connect(self.masking)
         clr = QPushButton("Clear"); clr.clicked.connect(self._clear)
         rst = QPushButton("Reset meters"); rst.clicked.connect(self._reset)
@@ -656,6 +657,7 @@ class AnalyzerPanel(QWidget):
 # ============================================================================ Spectral view
 class SpectroCanvas(QWidget):
     box_selected = Signal(float, float, float, float)   # t0, t1 (s, relative), f0, f1 (Hz)
+    box_cleared = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -666,14 +668,25 @@ class SpectroCanvas(QWidget):
         self.box = None
         self._drag = None
 
+    def clear(self):
+        self.img = self._buf = self._drag = self.box = None
+        self.box_cleared.emit()
+        self.update()
+
     def set_data(self, f, t, db, dur):
+        self.clear()
+        if not db.size or not len(t) or dur <= 0 or f[-1] <= 40:
+            return
         lo, hi = np.percentile(db, 5), np.percentile(db, 99.5)
         z = np.clip((db - lo) / max(hi - lo, 1e-6), 0, 1)
         # log frequency resampling to 256 rows
         rows = 256
         fr = np.geomspace(40, f[-1], rows)
-        idx = np.clip(np.searchsorted(f, fr), 0, len(f) - 1)
-        z = z[idx][::-1]
+        idx = np.searchsorted((f[:-1] + f[1:]) / 2, fr)
+        # Frame centers include STFT padding, unlike the displayed time range.
+        centers = (np.arange(len(t)) + .5) * dur / len(t)
+        columns = np.searchsorted((t[:-1] + t[1:]) / 2, centers)
+        z = z[np.ix_(idx[::-1], columns)]
         r = (np.clip(z * 2.2 - 0.6, 0, 1) * 255).astype(np.uint8)
         g = (np.clip(z * 1.6 - 0.5, 0, 1) ** 1.5 * 255).astype(np.uint8)
         b = (np.clip(z * 2.0, 0, 1) * 200 * (1 - np.clip(z * 2 - 1, 0, 1) * 0.5)).astype(np.uint8)
@@ -688,7 +701,7 @@ class SpectroCanvas(QWidget):
         self.update()
 
     def _f_of(self, y):
-        frac = 1 - y / max(self.height(), 1)
+        frac = min(1., max(0., 1 - y / max(self.height(), 1)))
         return float(self.flo * (self.fmax / self.flo) ** frac)
 
     def _y_of(self, f):
@@ -712,30 +725,41 @@ class SpectroCanvas(QWidget):
             x0, y0, x1, y1 = self.box
             p.setPen(QPen(QColor("#ffffff"), 1, Qt.DashLine))
             p.setBrush(QColor(255, 255, 255, 40))
-            p.drawRect(QRectF(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)))
+            p.drawRect(QRectF(min(x0, x1) * self.width(), min(y0, y1) * self.height(),
+                              abs(x1 - x0) * self.width(), abs(y1 - y0) * self.height()))
         p.end()
 
+    def _point(self, e):
+        pos = e.position()
+        return (min(1., max(0., pos.x() / max(1, self.width()))),
+                min(1., max(0., pos.y() / max(1, self.height()))))
+
     def mousePressEvent(self, e):
-        if self.img is None:
+        if self.img is None or e.button() != Qt.LeftButton:
             return
-        self._drag = (e.position().x(), e.position().y())
+        self.box_cleared.emit()
+        self._drag = self._point(e)
         self.box = (*self._drag, *self._drag)
+        self.update()
 
     def mouseMoveEvent(self, e):
         if self._drag:
-            self.box = (*self._drag, e.position().x(), e.position().y())
+            self.box = (*self._drag, *self._point(e))
             self.update()
 
     def mouseReleaseEvent(self, e):
-        if not self._drag or not self.box:
+        if not self._drag or e.button() != Qt.LeftButton:
             return
+        self.box = (*self._drag, *self._point(e))
         self._drag = None
         x0, y0, x1, y1 = self.box
-        w = max(self.width(), 1)
-        t0, t1 = sorted((x0 / w * self.dur, x1 / w * self.dur))
-        f0, f1 = sorted((self._f_of(y0), self._f_of(y1)))
-        if t1 - t0 > 0.005:
-            self.box_selected.emit(t0, t1, f0, f1)
+        self.update()
+        if abs(x1 - x0) * self.width() < 2 or abs(y1 - y0) * self.height() < 2:
+            self.box = None
+            return
+        t0, t1 = sorted((x0 * self.dur, x1 * self.dur))
+        f0, f1 = sorted(self._f_of(y * self.height()) for y in (y0, y1))
+        self.box_selected.emit(t0, t1, f0, f1)
 
 
 class SpectralPanel(QWidget):
@@ -753,11 +777,12 @@ class SpectralPanel(QWidget):
         lay.addWidget(tip)
         self.canvas = SpectroCanvas()
         self.canvas.box_selected.connect(self._box)
+        self.canvas.box_cleared.connect(self._clear_box)
         lay.addWidget(self.canvas, 1)
         row = QHBoxLayout()
         sh = QPushButton("Show spectrum"); sh.clicked.connect(self.show_spec)
         row.addWidget(sh)
-        row.addWidget(QLabel("Reduce box by"))
+        row.addWidget(QLabel("Gain"))
         self.gain = QDoubleSpinBox(); self.gain.setRange(-80, 0); self.gain.setValue(-30); self.gain.setSuffix(" dB")
         row.addWidget(self.gain)
         self.apply_btn = QPushButton("Apply to box"); self.apply_btn.setEnabled(False)
@@ -767,40 +792,103 @@ class SpectralPanel(QWidget):
         lay.addLayout(row)
         self.info = QLabel("")
         self.info.setObjectName("muted")
+        self.info.setTextFormat(Qt.PlainText)
+        self.info.setWordWrap(True)
         lay.addWidget(self.info)
         self.src = None
         self.sel = None
+        self._source = None
+        self.gain.valueChanged.connect(lambda value: self.apply_btn.setEnabled(self.sel is not None and value < 0))
+        state.project_replaced.connect(self._clear)
+        state.selected_track_changed.connect(self._clear)
+        state.selection_changed.connect(self._clear)
+        state.track_modified.connect(self._check_source)
+        state.tracks_changed.connect(self._check_source)
+
+    def _clear_box(self):
+        self.sel = None
+        self.apply_btn.setEnabled(False)
+        if self.src:
+            self.info.setText("Drag a box over the noise.")
+
+    def _clear(self, *_):
+        self.src = self._source = None
+        self.canvas.clear()
+        self.info.clear()
+
+    def _source_key(self):
+        p = self.state.project
+        t = p.track(self.state.current_track) if p else None
+        if t is None:
+            return None
+        return (id(p), p.sr, id(t), tuple((id(c), c.audio_key()) for c in t.clips))
+
+    def _check_source(self, *_):
+        if self.src and self._source != self._source_key():
+            self._clear()
+            self.info.setText("The audio changed. Press Show spectrum to refresh.")
+
+    def current(self, box):
+        self._check_source()
+        return bool(self.src and box.get("source") is self._source
+                    and self.src == (box["track"], box["start"], box["end"]))
 
     def show_spec(self):
+        self._clear()
         p = self.state.project
-        t = p.track(self.state.current_track) if self.state.current_track else None
+        t = p.track(self.state.current_track) if p and self.state.current_track else None
         if not t:
             self.info.setText("Select a track first")
             return
+        clips = [c for c in reversed(t.clips) if not c.muted and c.length > 0]
         if self.state.has_range:
-            a, b = self.state.range()
-        else:
-            sel = [c for c in t.clips if c.id in self.state.selected_clips] or t.clips[:1]
-            if not sel:
-                self.info.setText("No audio on this track")
+            span = self.state.range_for_track(t.id)
+            if not span:
+                self.info.setText("Select a range on this track.")
                 return
-            a, b = sel[0].start, sel[0].end
+            a, b = span
+        else:
+            if self.state.selected_clips:
+                clips = [c for c in clips if c.id in self.state.selected_clips]
+            if not clips:
+                self.info.setText("Select an unmuted audio clip on this track.")
+                return
+            clip = next((c for c in clips if c.start <= self.state.playhead < c.end),
+                        min(clips, key=lambda c: c.start))
+            a, b = clip.start, clip.end
+        a = max(0, a)
         b = min(b, a + p.sr * 30)
-        off, audio = p.render_track_dry(t, a, b)
-        self.src = (t.id, a, b)
+        if b <= a or not any(c.start < b and c.end > a for c in clips):
+            self.info.setText("No unmuted audio in this selection.")
+            return
+        try:
+            off, audio = p.render_track_dry(t, a, b)
+        except (OSError, RuntimeError, KeyError, ValueError) as exc:
+            self.info.setText(f"Could not load the audio. {exc}")
+            return
+        if not len(audio) or not np.any(audio):
+            self.info.setText("This selection is silent.")
+            return
         f, tt, db = dsp.spectrogram_db(audio, p.sr)
-        self.canvas.set_data(f, tt, db, (b - a) / p.sr)
+        self.canvas.set_data(f, tt, db, len(audio) / p.sr)
+        self.src = (t.id, off, off + len(audio))
+        self._source = self._source_key()
         self.info.setText(f"{t.name}: {fmt_time(a, p.sr)} – {fmt_time(b, p.sr)}. Drag a box over the noise.")
         self.apply_btn.setEnabled(False)
 
     def _box(self, t0, t1, f0, f1):
+        if not self.src or round(t1 * self.state.project.sr) <= round(t0 * self.state.project.sr) or f1 <= f0:
+            self._clear_box()
+            return
         self.sel = (t0, t1, f0, f1)
-        self.apply_btn.setEnabled(True)
+        self.apply_btn.setEnabled(self.gain.value() < 0)
         self.info.setText(f"Box: {t0:.2f}-{t1:.2f}s, {f0:.0f}-{f1:.0f} Hz")
 
     def _apply(self):
-        if not self.src or not self.sel:
+        self._check_source()
+        if not self.src or not self.sel or not self.gain.value():
             return
         tid, a, b = self.src
         t0, t1, f0, f1 = self.sel
-        self.apply_box.emit(dict(track=tid, start=a, end=b, t0=t0, t1=t1, f0=f0, f1=f1, gain_db=self.gain.value()))
+        self.apply_box.emit(dict(track=tid, start=a, end=b, t0=t0, t1=t1, f0=f0, f1=f1,
+                                 gain_db=self.gain.value(), source=self._source))

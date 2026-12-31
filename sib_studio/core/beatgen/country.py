@@ -983,6 +983,8 @@ def kit(plan,bar,cut,rng):
         kit.append((0,"crash",73 if bar.final_hook else 60))
     # The train's ghost strokes sit under the accented offbeats.
     if train:
+        from . import country_player
+        feather = country_player.phrasing(plan, "drums")
         for t in range(12 if fill else 16):
             if quiet and t%2 and t<8:
                 continue
@@ -996,13 +998,32 @@ def kit(plan,bar,cut,rng):
                 elif t % 4 == 3:
                     v += 7
                 lag = (0., .054, .078, -.031)[t % 4]
-            kit.append((t+lag*plan["humanize"],"snare",v+rng.randint(-5,4)))
+            v += rng.randint(-5,4)
+            if feather and t % 4 != 2:
+                # The leading hand accents the offbeat. Keep the rebound
+                # under the guitar and clear the foot on the quarter notes.
+                v = round(v * (.56 if t % 2 else .62))
+            kit.append((t+lag*plan["humanize"],"snare",v))
         kit.extend((t,"pedal",54) for t in (4,12))
     else:
+        # These accents belong to the written brush part. Muting room
+        # processing or changing one hat must leave every snare intact.
+        wire = (develop and mode == "brushes" and plan["sounds"]["drums"] == "kit:brushroom"
+                and (plan.get("design") or {}).get("country_touch") == 1
+                and plan.get("humanize", .2) > 0 and "drums" not in plan.get("edited_parts", ())
+                and not (plan.get("sketch") or plan.get("instrument_clip") or plan.get("vocal_fit"))
+                and (not plan.get("custom_sections") or plan.get("_audition", {}).get("generated_form")))
         for t in (4,12):
             voice="rim" if quiet and mode!="brushes" else "snare"
             # Use the actual brush takes even on the stronger strokes.
             v=(65 if quiet else 77 if mode=="brushes" else 82)+(3 if t==12 else 0)
+            if wire:
+                # Lean on two, answer on four, then back off before a
+                # turnaround. The rhythm and the drummer's timing stay put.
+                side = (bar.i + bar.visit + seed//13) % 2
+                rise = (0, 2, 1, -2)[(bar.i + bar.phrase + seed//31) % 4]
+                lean = 2 if (t == 4) == bool(side) else -4
+                v += round((rise + lean - 2*(fill and t == 12)) * min(1., 2.5*plan["humanize"]))
             if develop:
                 # The backbeat sits behind the kick; the heel stays on time.
                 ms = {"highway": 5., "porch": 12., "brushes": 17., "radio": 8.}[mode]

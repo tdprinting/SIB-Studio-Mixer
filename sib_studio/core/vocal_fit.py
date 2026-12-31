@@ -462,7 +462,7 @@ def compose(take, analysis, options=Options(), *, seed=None, progress=None, rece
         degrees, harmony = _harmony(candidate, grid, pitch, analysis.pitch_confidence)
         entrance = _reprise(sections, grid, degrees) if options.full_song else None
         bars = [[*row[:4], int(d), row[5]] for row,d in zip(grid, degrees)]
-        candidate["vocal_fit"] = {"version": 1, "bars": bars, "performance": 1}
+        candidate["vocal_fit"] = {"version": 1, "bars": bars, "performance": 1, "rhythm_version": 2}
         if call := _call(entrance, grid, pitch, analysis.pitch_confidence):
             candidate["vocal_fit"]["call"] = call
         score = harmony + _groove(candidate, grid) - .016*i - ensemble.repetition(candidate["sounds"], recent)

@@ -143,6 +143,23 @@ def choose(plan, avoid=(), *, sketch=False):
     octave = shimmer.requested(text)
     grains, _ = granular.request(text)
     layer, _, omit = resampled_chords.request(text)
+    # With a written refrain, favour timbre over rewriting its rhythm.
+    # Keep the intentional reverse/chop/freeze requests below authoritative.
+    from . import song_lead
+    focused = song_lead.active(plan)
+    if focused:
+        auto = False
+        if options != ("cab",):
+            colors = ("twin", "tape", "off") if strings else ("tape", "off")
+            if lead in ("live:twang", "live:clean", "live:jazzgtr"):
+                colors += ("cab", "cab")
+            elif plan.get("style") == "country":
+                colors += ("slap",)
+            elif plan.get("mood") in ("dark", "emotional", "sad", "mysterious") or route in ("night", "haze"):
+                colors += ("dusk", "dusk")
+            elif plan.get("style") in ("rnb", "westcoast", "lofi"):
+                colors += ("rotate",)
+            options = colors
     if "backwards" in omit:
         options = tuple(name for name in options if name != "reverse")
     if "halfspeed" in omit:
@@ -178,6 +195,8 @@ def choose(plan, avoid=(), *, sketch=False):
     rng = random.Random(plan["seed"] ^ 0xF137)
     mode = rng.choice(pool)
     depth = .42 if rap.steady(plan) and mode not in ("dusk","twin","cab",*CHORD_WINDOWS) else 1.
+    if focused and mode in ("slap", "dusk", "rotate", "tape", "twin"):
+        depth = {"slap": .58, "dusk": .72, "rotate": .45, "tape": .55, "twin": .75}[mode]
     fx = dict(mode=mode, phase=rng.randrange(8), depth=round(depth*rng.uniform(.77,1.18),3),
               period=rng.choice([2,3,4,6]), version=1)
     if mode != "off" and (placement := _placement(text)):

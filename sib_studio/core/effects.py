@@ -82,6 +82,10 @@ def new_instance(effect_id: str, enabled=True, **overrides) -> dict:
 
 def sanitize_instance(inst: dict) -> dict:
     """Fill in params added in newer versions; drop unknown ones."""
+    # Unavailable inserts also need an identity for bypass, selection, and reorder.
+    if not inst.get("uid"):
+        inst["uid"] = uuid.uuid4().hex[:10]
+    inst.setdefault("enabled", True)
     d = REGISTRY.get(inst.get("id"))
     if d is None:
         return inst
@@ -93,8 +97,6 @@ def sanitize_instance(inst: dict) -> dict:
     if d.id == "eq":
         p["bands"] = normalize_bands(p["bands"])
         p["output_db"] = eq_output_db(p)
-    inst.setdefault("uid", uuid.uuid4().hex[:10])
-    inst.setdefault("enabled", True)
     if "automation" in inst:
         lanes = normalize_insert_automation(inst.pop("automation"))
         if lanes:

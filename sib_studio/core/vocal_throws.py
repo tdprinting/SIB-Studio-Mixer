@@ -101,7 +101,8 @@ def render(events, off, dry, sr, bpm, cancel=None):
     return start, out if last == len(out) else out[:last].copy()
 
 
-def auto_detect_throws(project, track, kind="delay", min_gap_ms=420.0, tail_word_ms=320.0, amount_db=-10.0):
+def auto_detect_throws(project, track, kind="delay", min_gap_ms=420.0, tail_word_ms=320.0, amount_db=-10.0,
+                       *, before_apply=None):
     """Find phrase endings followed by a breathing gap and return non-destructive throws for those tail words."""
     from .vocal_edit import detect_phrases
 
@@ -134,11 +135,13 @@ def auto_detect_throws(project, track, kind="delay", min_gap_ms=420.0, tail_word
             continue
         ev = new_throw(w_start, w_end, kind)
         ev["amount_db"] = float(amount_db)
-        track.throws.append(ev)
         existing.append((w_start, w_end, kind))
         added.append(ev)
 
     if added:
+        if before_apply is not None:
+            before_apply()
+        track.throws.extend(added)
         project.invalidate(track)
         project.dirty = True
     return added

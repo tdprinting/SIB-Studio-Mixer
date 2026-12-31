@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication, QWidget, QMessageBox
 
 from sib_studio.core.beatgen import engine as E
@@ -61,7 +62,7 @@ def booth(tmp_path,monkeypatch):
     dlg.reject()
     dlg.deleteLater()
     panel.deleteLater()
-    app.processEvents()
+    app.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 def test_selected_clip_project_grid_and_manual_tempo(booth):

@@ -33,6 +33,57 @@ def test_failed_save_as_keeps_original_manifest_and_audio(tmp_path, monkeypatch)
     np.testing.assert_array_equal(reopened.pool.get(clip.file_id), song.pool.get(clip.file_id))
 
 
+def test_save_as_recovers_a_played_missing_take_but_never_borrows_another_song(tmp_path, monkeypatch):
+    song = project.Project("Session", sr=48000, folder=str(tmp_path / "Source"))
+    track = song.add_track("Harmonies")
+    take = np.linspace(-1.12, 1.03, 384, dtype=np.float32).reshape(-1, 2)
+    clip = song.add_clip_from_array(track, take, 80, "Double")
+    original = song.save()
+    src = Path(song.pool.path(clip.file_id))
+    src.unlink()  # Only the played buffer remains.
+    dest = tmp_path / "Another" / "Audio" / src.name
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"a different take")
+    with pytest.raises(FileExistsError, match="missing"):
+        song.save(dest.parent.parent / "Session.sibproj")
+    assert song.saved_path == original
+    assert dest.read_bytes() == b"a different take"
+    export = tmp_path / "Rescued" / "Session.sibproj"
+    with monkeypatch.context() as patch:
+        def disk_full(*args):
+            raise OSError("disk full")
+        patch.setattr(project, "save_audio", disk_full)
+        with pytest.raises(OSError, match="disk full"):
+            song.save(export)
+    assert song.saved_path == original
+    assert not list(export.parent.rglob("*.wav")) and not export.exists()
+    song.save(export)
+    recovered = project.Project.open(export)
+    assert recovered.sr == 48000 and not src.exists()
+    np.testing.assert_array_equal(recovered.pool.get(clip.file_id), take)
+    # Without audio in memory we can still preserve the edit and missing path.
+    cold = project.Project.open(original)
+    cold.save(tmp_path / "Offline" / "Session.sibproj")
+    assert not Path(cold.pool.path(clip.file_id)).exists()
+    assert cold.pool.files[clip.file_id]["path"] == song.pool.files[clip.file_id]["path"]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_import_does_not_publish_wrong_rate_audio_after_background_decode(tmp_path, monkeypatch, batch):
+    song = project.Project(sr=44100, folder=str(tmp_path))
+    def change_rate(path, target_sr):
+        song.sr = 48000
+        return np.zeros((882, 2), np.float32), target_sr
+    monkeypatch.setattr(project, "load_import", change_rate)
+    with pytest.raises(ValueError, match="sample rate changed"):
+        if batch:
+            song.pool.import_files(["Drums.wav", "Hats.wav"])
+        else:
+            song.pool.import_file("Beat.wav")
+    assert not song.pool.files and not song.pool.cache
+    assert not list(tmp_path.rglob("*.wav"))
+
+
 def test_unsaved_song_can_be_recovered_and_normal_save_retires_snapshot(tmp_path):
     song = project.Project("Untitled", folder=str(tmp_path))
     song.add_track("Lead")

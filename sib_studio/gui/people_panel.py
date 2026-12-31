@@ -129,13 +129,48 @@ def setup_recording(win):
         return False
     proj = win.state.project
     win._rec_tracks = {}
-    for p in armed:
+    used_names = set()
+    for p in e.people:
+        # Reserve names even while a singer is disarmed. Switching who records
+        # should not route a second singer with the same name onto the first.
         name = f"{p.get('name') or p['id']} Vocal"
-        t = next((v for v in proj.vocal_tracks() if v.name == name), None)
+        if name.casefold() in used_names:
+            name += f" ({p['id']})"
+        used_names.add(name.casefold())
+        if not p.get("enabled", True) or not p.get("armed"):
+            continue
+        # A display name is editable. Persist the booth input on its lane
+        # and keep printed performances separate from takes that need FX.
+        printed = bool(p.get("print_fx"))
+        vocals = proj.vocal_tracks()
+        t = next((v for v in vocals if v.recording_person == p["id"] and v.input_printed == printed), None)
         if t is None:
+            legacy = [v for v in vocals if not v.recording_person and v.name == name
+                      and not (printed and any(f.get("enabled", True) for f in v.fx))]
+            if len(legacy) == 1:
+                t = legacy[0]
+        if t is None:
+            taken = {v.name.casefold() for v in vocals}
+            if name.casefold() in taken:
+                base = name + (" (printed)" if printed else " (dry)")
+                name = base
+                n = 2
+                while name.casefold() in taken:
+                    name = f"{base} {n}"
+                    n += 1
             t = proj.add_track(name, "vocal", "Lead")
+            # Replace the generic lead preset only on a new lane. Printed
+            # takes already contain the rack, and reused lanes keep their mix.
+            rack = [] if p.get("print_fx") else p.get("rack") or []
+            t.fx = [dict(copy.deepcopy(fx), uid=uuid.uuid4().hex[:10]) for fx in rack]
+        t.recording_person = p["id"]
+        t.input_printed = printed
         t.armed = True
         win._rec_tracks[p["id"]] = t
+    destinations = {t.id for t in win._rec_tracks.values()}
+    for t in proj.vocal_tracks():
+        if t.recording_person and t.id not in destinations:
+            t.armed = False
     e.record_people = [p["id"] for p in armed]
     win.state.tracks_changed.emit()
     return True
@@ -144,7 +179,6 @@ def setup_recording(win):
 def save_takes(win, person_takes, punch=False):
     proj = win.state.project
     changed, lines = [], []
-    rack_of = {p["id"]: p for p in win.engine.people}
     for pid, takes in person_takes.items():
         t = win._rec_tracks.get(pid)
         takes = capture.usable_takes(takes, proj.sr, punch)
@@ -153,10 +187,6 @@ def save_takes(win, person_takes, punch=False):
         if not changed:
             win.state.push_undo("Punch in" if punch else "Record")
         capture.add_takes(proj, t, takes, punch)
-        person = rack_of.get(pid, {})
-        if not t.fx and person.get("rack") and not person.get("print_fx"):
-            # recorded dry: the track gets the same effects the singer heard (full-quality SIB Tune etc.)
-            t.fx = [dict(copy.deepcopy(e), uid=uuid.uuid4().hex[:10]) for e in person["rack"]]
         changed.append(t.id)
         peak = max(float(np.max(np.abs(data))) for _, data in takes)
         warn = " (clipped)" if peak >= 0.99 else (" (silent)" if peak < 0.001 else

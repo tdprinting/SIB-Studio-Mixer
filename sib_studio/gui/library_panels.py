@@ -4,12 +4,13 @@ from __future__ import annotations
 import os
 import time
 import numpy as np
-from PySide6.QtCore import Qt, Signal, QMimeData, QUrl, QSize
+from PySide6.QtCore import Qt, Signal, QMimeData, QUrl, QSize, QTimer
 from PySide6.QtGui import QPainter, QColor, QPen
+from shiboken6 import isValid
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QLineEdit,
                                QListWidget, QListWidgetItem, QDialog, QFormLayout, QDialogButtonBox, QCheckBox,
                                QSpinBox, QFileDialog, QMessageBox, QToolButton, QAbstractItemView, QFrame,
-                               QSplitter, QPlainTextEdit, QDoubleSpinBox)
+                               QSplitter, QPlainTextEdit, QDoubleSpinBox, QMenu)
 
 from . import glass, theme
 from .workers import run_task
@@ -26,22 +27,38 @@ AUDIO_FILTER = "Audio (" + " ".join(f"*{e}" for e in AUDIO_EXTENSIONS) + ")"
 FIT_LABEL = {"same": "✓ same key", "relative": "✓ relative key", "close": "≈ close key"}
 
 
-def _play(a, sr):
-    if sd is None:
-        return
-    try:
-        sd.stop()
-        sd.play(np.clip(a, -1, 1), sr)
-    except Exception:
-        pass
+class _Preview:
+    """Only the latest requested library preview may reach the speakers."""
+    active = None
 
+    def begin(self):
+        if _Preview.active is not None:
+            _Preview.active.stop()
+        _Preview.active = self
+        self.request = object()
+        self.playing = False
+        return self.request
 
-def _stop():
-    if sd is not None:
-        try:
-            sd.stop()
-        except Exception:
-            pass
+    def current(self, request):
+        return self is _Preview.active and self.request is request
+
+    def play(self, request, audio, sr):
+        if not self.current(request):
+            return
+        if sd is None:
+            raise RuntimeError("No audio output is available.")
+        sd.play(np.clip(audio, -1, 1), sr)
+        self.playing = True
+
+    def stop(self):
+        if _Preview.active is self:
+            _Preview.active = None
+            if self.playing:
+                try:
+                    sd.stop()
+                except Exception:
+                    pass
+            self.playing = False
 
 
 def fmt_len(s):
@@ -163,6 +180,9 @@ class BeatPanel(QWidget):
         super().__init__(parent)
         self.state = state
         self.items = []
+        self._player = _Preview()
+        self.destroyed.connect(self._player.stop)
+        self.state.project_replaced.connect(self._player.stop)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
 
@@ -204,19 +224,21 @@ class BeatPanel(QWidget):
         fr2 = QHBoxLayout()
         self.fav_only = QCheckBox("★ only")
         self.fav_only.toggled.connect(self.refresh)
-        self.fits = QCheckBox("Fits song key")
+        self.fits = QCheckBox("Fits key")
         self.fits.setToolTip("Only beats in the song's key, its relative key, or a neighbouring key")
         self.fits.toggled.connect(self.refresh)
         self.bpm_min = QSpinBox(); self.bpm_min.setRange(0, 300); self.bpm_min.setSpecialValueText("any")
         self.bpm_max = QSpinBox(); self.bpm_max.setRange(0, 300); self.bpm_max.setSpecialValueText("any")
         for s in (self.bpm_min, self.bpm_max):
             s.valueChanged.connect(self.refresh)
+        self.bpm_min.setAccessibleName("Minimum BPM")
+        self.bpm_max.setAccessibleName("Maximum BPM")
         fr2.addWidget(self.fav_only)
         fr2.addWidget(self.fits)
         fr2.addStretch(1)
         fr2.addWidget(QLabel("BPM"))
         fr2.addWidget(self.bpm_min)
-        fr2.addWidget(QLabel("–"))
+        fr2.addWidget(QLabel("to"))
         fr2.addWidget(self.bpm_max)
         lay.addLayout(fr2)
 
@@ -236,6 +258,8 @@ class BeatPanel(QWidget):
         cl = QVBoxLayout(card)
         self.title = QLabel("")
         self.title.setObjectName("big")
+        self.title.setWordWrap(True)
+        self.title.setTextFormat(Qt.PlainText)
         self.details = QLabel("")
         self.details.setWordWrap(True)
         self.wave = MiniWave()
@@ -252,7 +276,7 @@ class BeatPanel(QWidget):
         stop = QPushButton("■")
         stop.setToolTip("Stop preview")
         stop.setFixedWidth(40)
-        stop.clicked.connect(_stop)
+        stop.clicked.connect(self._player.stop)
         use = QPushButton("Use in song ⤵")
         use.setObjectName("primary")
         use.setToolTip("Replace the song's beat with this one (Ctrl+Z to undo). Double-click does the same.\n"
@@ -275,14 +299,19 @@ class BeatPanel(QWidget):
         self.reopen_bm.setToolTip("Reopen this generated beat in Beat Maker to tweak its stems, chords, or drums")
         self.reopen_bm.setVisible(False)
         self.reopen_bm.clicked.connect(self._reopen_in_beatmaker)
-        ra = QToolButton(); ra.setText("⟳ Re-analyse"); ra.clicked.connect(self._reanalyse)
-        de = QToolButton(); de.setText("Delete"); de.setToolTip("Remove from library"); de.clicked.connect(self._delete)
-        op = QToolButton(); op.setText("Open folder")
-        op.clicked.connect(lambda: open_path(beats.library_dir()))
-        for w in (fav, ed, self.reopen_bm, ra, de):
+        more = QToolButton()
+        more.setText("More ▾")
+        more.setPopupMode(QToolButton.InstantPopup)
+        options = QMenu(more)
+        options.addAction("Re-analyse beat", self._reanalyse)
+        options.addAction("Open library folder", lambda: open_path(beats.library_dir()))
+        options.addSeparator()
+        options.addAction("Delete from library…", self._delete)
+        more.setMenu(options)
+        for w in (fav, ed, self.reopen_bm):
             row2.addWidget(w)
         row2.addStretch(1)
-        row2.addWidget(op)
+        row2.addWidget(more)
         lay.addLayout(row2)
         self.state.project_replaced.connect(self.refresh)   # key-fit badges follow the open song
         self.refresh()
@@ -315,9 +344,9 @@ class BeatPanel(QWidget):
             it.setToolTip("Drag onto the timeline, or double-click to use it in the song")
             it.setSizeHint(QSize(0, 44))
             self.list.addItem(it)
-        self.list.blockSignals(False)
         row = next((i for i, m in enumerate(self.items) if m["id"] == cur_id), 0 if self.items else -1)
         self.list.setCurrentRow(row)
+        self.list.blockSignals(False)
         self._show_current(row)
         empty = not self.items
         self.empty_hint.setVisible(empty)
@@ -332,6 +361,7 @@ class BeatPanel(QWidget):
         return self.items[r] if 0 <= r < len(self.items) else None
 
     def _show_current(self, *_):
+        self._player.stop()
         m = self._cur()
         self.card.setVisible(m is not None)
         if hasattr(self, "reopen_bm"):
@@ -431,14 +461,31 @@ class BeatPanel(QWidget):
         if not m:
             return
         sr = 44100
+        player = self._player
+        token = player.begin()
         self.state.status.emit(f"Previewing '{m['name']}'…")
-        run_task(lambda task: beats.load_preview(m, sr, 30), lambda a: _play(a, sr),
-                 lambda e: self.state.status.emit(f"Can't play this beat: {e}"))
+
+        def failed(exc):
+            if player.current(token):
+                player.stop()
+                self.state.status.emit(f"Can't play this beat: {exc}")
+
+        def done(data):
+            try:
+                player.play(token, data, sr)
+            except Exception as exc:
+                failed(exc)
+
+        run_task(lambda task: beats.load_preview(m, sr, 30), done, failed)
+
+    def hideEvent(self, event):
+        self._player.stop()
+        super().hideEvent(event)
 
     def _use(self, replace):
         m = self._cur()
         if m:
-            _stop()
+            self._player.stop()
             self.use_beat.emit(m, replace)
 
     def _fav(self):
@@ -451,11 +498,12 @@ class BeatPanel(QWidget):
         m = self._cur()
         if not m:
             return
-        d = BeatEditDialog(m, self)
-        if d.exec():
-            beats.update_meta(m["id"], name=d.name.text().strip() or m["name"], producer=d.producer.text().strip(),
-                              tags=d.tags.text().strip(), bpm=round(d.bpm.value(), 1))
-            self.refresh()
+        from .dialogs import temporary_dialog
+        with temporary_dialog(BeatEditDialog(m, self)) as d:
+            if d.exec():
+                beats.update_meta(m["id"], name=d.name.text().strip() or m["name"], producer=d.producer.text().strip(),
+                                  tags=d.tags.text().strip(), bpm=round(d.bpm.value(), 1))
+                self.refresh()
 
     def _reanalyse(self):
         m = self._cur()
@@ -492,6 +540,13 @@ class ProjectManager(QDialog):
         self.cur = None
         self._load_token = 0
         self._preview_audio = None
+        self._load_delay = QTimer(self)
+        self._load_delay.setSingleShot(True)
+        self._load_delay.setInterval(140)
+        self._load_delay.timeout.connect(self._load_wave)
+        self._reading = False
+        self._player = _Preview()
+        self.destroyed.connect(self._player.stop)
         extra = self._settings.value("pm/folders", []) or []
         self.folders = [default_projects_dir()] + ([extra] if isinstance(extra, str) else list(extra))
 
@@ -572,7 +627,7 @@ class ProjectManager(QDialog):
         self.play_btn.clicked.connect(self._preview)
         stop = QPushButton("■")
         stop.setFixedWidth(40)
-        stop.clicked.connect(_stop)
+        stop.clicked.connect(self._player.stop)
         self.prev_lbl = QLabel("")
         self.prev_lbl.setObjectName("muted")
         pr.addWidget(self.play_btn)
@@ -631,7 +686,7 @@ class ProjectManager(QDialog):
         self.summaries = [P.summarize(p) for p in paths]
         self._fill()
 
-    def _fill(self, *_):
+    def _fill(self, *_, preferred_path=None):
         from ..core import projects as P
         q = self.search.text().lower().split()
         items = []
@@ -649,7 +704,7 @@ class ProjectManager(QDialog):
         else:
             items.sort(key=lambda s: -s.get("modified", 0))
         self.shown = items
-        cur_path = self.cur["path"] if self.cur else None
+        cur_path = preferred_path or (self.cur["path"] if self.cur else None)
         self.list.blockSignals(True)
         self.list.clear()
         for s in items:
@@ -659,20 +714,27 @@ class ProjectManager(QDialog):
             it.setIcon(glass.media_icon("tape"))
             it.setToolTip(s["path"])
             self.list.addItem(it)
-        self.list.blockSignals(False)
         self.count_lbl.setText(f"{len(items)} of {len(self.summaries)} songs  ·  looking in: "
                                + ", ".join(os.path.basename(f) or f for f in self.folders) + " + recent files")
         row = next((i for i, s in enumerate(items) if s["path"] == cur_path), 0 if items else -1)
         self.list.setCurrentRow(row)
-        self._select(row)
+        self.list.blockSignals(False)
+        # Typing a search that retains the same row should neither restart
+        # playback nor decode the entire song again. Rescans get new summaries.
+        if row < 0 or self.cur is not items[row]:
+            self._select(row)
 
     def _select(self, row):
         from ..core import projects as P
+        self._player.stop()
+        self._load_delay.stop()
+        self._load_token += 1
+        self._preview_audio = None
         s = self.shown[row] if 0 <= row < len(self.shown) else None
         self.cur = s
         ok = s is not None and not s.get("error")
         self.open_btn.setEnabled(ok)
-        self.play_btn.setEnabled(ok)
+        self.play_btn.setEnabled(False)
         if not ok:
             self.title.setText(s["name"] if s else ("No songs yet" if not self.summaries else "No match"))
             self.sub.setText(s["error"] if s else
@@ -718,36 +780,50 @@ class ProjectManager(QDialog):
         if not s.get("analysed"):
             rows.append(f"<span style='color:{theme.MUTED}'>Beat not analysed yet (key/BPM are defaults).</span>")
         self.info.setText("<br>".join(r for r in rows if r))
-        self._load_wave(s)
-
-    def _load_wave(self, s):
-        from ..core import projects as P
-        self._load_token += 1
-        tok = self._load_token
         self.wave.set_peaks([])
         self.prev_lbl.setText("loading waveform…")
-        self._preview_audio = None
+        self._load_delay.start()
+
+    def _load_wave(self):
+        """Coalesce fast navigation. Hold at most one full decode at once."""
+        from ..core import projects as P
+        if self._reading or not self.cur or self.cur.get("error"):
+            return
+        self._reading = True
+        tok, s = self._load_token, self.cur
 
         def job(task):
             a, sr, label = P.preview_audio(s, max_seconds=None)
             return a, sr, label, P.peaks(a)
 
         def done(r):
+            if not isValid(self):
+                return
+            self._reading = False
             if tok != self._load_token:
-                return          # user already moved on to another song
+                if self.cur and not self._load_delay.isActive():
+                    self._load_wave()
+                return
+            if r is None:
+                self.prev_lbl.setText("couldn't load audio for a preview")
+                return
             a, sr, label, pk = r
             self._preview_audio = (a, sr)
+            self.play_btn.setEnabled(True)
             self.wave.set_peaks(pk)
             self.prev_lbl.setText(f"Preview plays the {label}")
 
-        run_task(job, done, lambda e: self.prev_lbl.setText("couldn't load audio for a preview")
-                 if tok == self._load_token else None)
+        run_task(job, done, lambda _: done(None))
 
     # ------------------------------------------------------------------ actions
     def _preview(self):
         if self._preview_audio is not None:
             a, sr = self._preview_audio
-            _play(a, sr)
+            try:
+                self._player.play(self._player.begin(), a, sr)
+            except Exception as exc:
+                self._player.stop()
+                self.prev_lbl.setText(f"Could not play preview. {exc}")
 
     def _show_folder(self):
         if self.cur:
@@ -755,7 +831,6 @@ class ProjectManager(QDialog):
 
     def _open(self):
         if self.cur and not self.cur.get("error"):
-            _stop()
             path = self.cur["path"]
             self.accept()
             self.open_requested.emit(path)
@@ -773,10 +848,15 @@ class ProjectManager(QDialog):
         if p:
             s = P.summarize(p)
             self.summaries = [x for x in self.summaries if x["path"] != s["path"]] + [s]
-            self.cur = s
-            self._fill()
+            self.search.blockSignals(True)
+            self.search.clear()
+            self.search.blockSignals(False)
+            self._fill(preferred_path=s["path"])
 
-    def reject(self):
-        _stop()
+    def done(self, result):
+        self._player.stop()
+        self._load_delay.stop()
+        self.cur = None
         self._load_token += 1
-        super().reject()
+        self._preview_audio = None
+        super().done(result)
