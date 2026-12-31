@@ -836,6 +836,7 @@ class BeatMakerPanel(QScrollArea):
         self.seed_box.textChanged.connect(self._voice_check_retry)
         self.style.currentIndexChanged.connect(self._voice_check_retry)
         self.mood.currentIndexChanged.connect(self._voice_check_retry)
+        self.country_feel.currentIndexChanged.connect(self._voice_check_retry)
         self.idea.textChanged.connect(self._voice_check_retry)
         self.theme_picker.currentIndexChanged.connect(self._voice_check_retry)
         self.seed_box.setToolTip("Repeat a phone or desktop session with the same settings. "
@@ -1782,8 +1783,9 @@ class BeatMakerPanel(QScrollArea):
         if self.idea.text().strip() and self.idea.text() != self._voice_suggestion:
             return ("idea",)
         if self.seed_box.text() or self.ref:
-            return ("fixed", self.seed_box.text(), self.style.currentData(), self.mood.currentData(),
-                    id(self.ref))
+            style = self.style.currentData()
+            band = self.country_feel.currentData() if style == "country" else None
+            return ("fixed", self.seed_box.text(), style, self.mood.currentData(), band, id(self.ref))
         return None
 
     def _voice_check_retry(self):

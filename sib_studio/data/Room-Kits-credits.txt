@@ -1,4 +1,4 @@
-SIB Studio Mixer — Brush room and Cross stick
+SIB Studio Mixer — Brush room, Live sticks and Cross stick
 
 Karoryfer Swirly Drums
 https://github.com/sfzinstruments/karoryfer.swirly-drums
@@ -9,6 +9,9 @@ Virtuosity Drums, performed by Austin McMahon
 https://github.com/sfzinstruments/virtuosity_drums
 Kick close and middle microphones, muted snare, cross stick, snare overhead
 and closed and half-open hi-hats.
+Live sticks uses the drum and overhead microphones from individual kick,
+snare, cross-stick and hi-hat strikes. Selected strikes also use the
+middle or room pair from the same take.
 
 Both source collections carry the CC0 1.0 Universal dedication.
 https://creativecommons.org/publicdomain/zero/1.0/

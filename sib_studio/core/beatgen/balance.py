@@ -70,6 +70,10 @@ def hands(plan, bar, kit):
     exposed = bar.role in ("Bridge", "Intro", "Outro") or (bar.role == "Verse" and bar.i < 4)
     restrained = r["fills"] != "more" and plan["density"] != "full"
     train = (plan.get("playing") or {}).get("country") == "train"
+    from . import country_player
+    shuffle = (sparse and (plan.get("playing") or {}).get("country") == "shuffle"
+               and not r.get("hook_edits") and swing_for(plan) >= .1
+               and country_player.band_performance(plan) == "shuffle")
     from .rap import steady
     # In the steady half-time arrangement the quarter-note hat is the
     # reference pulse throughout, including on the first beat of a hook.
@@ -94,7 +98,11 @@ def hands(plan, bar, kit):
             if weak and restrained and voice in ("hat", "shaker", "cabasa", "pedal"):
                 # Do not pull the first hit out of a triplet or roll.
                 roll = any(v == voice and .28 <= abs(u-t) < 1.25 for u, v, _ in kit)
-                if not roll and (step == gap and (exposed or sparse or len(lead) >= 4)
+                # A quiet shuffle has only two upbeat strokes in the whole
+                # bar. Its pickup into three is the only audible swing when
+                # the lead rests. The second pickup may yield to the fill.
+                pickup = shuffle and voice == "hat" and step == 6 and step not in kicks
+                if not (roll or pickup) and (step == gap and (exposed or sparse or len(lead) >= 4)
                         or sparse and exposed and step % 2 == 0
                         or step in lead and step in kicks and len(lead) >= 4):
                     continue

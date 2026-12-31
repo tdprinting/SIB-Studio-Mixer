@@ -92,6 +92,11 @@ const wk=process.argv.includes('--webkit')
      idea:'Country instrumental',palette:'acoustic',seed:62980473,length:'auto_song',flow:'auto',
      environment:'off',beat_vocals:false}])
    }
+   for(const part of ['Verse','Hook']){
+    cases.push(['Country · Live sticks '+part,{style:'country',country_feel:'highway',bpm:116,seed:1125,
+     sounds:{drums:'kit:livesticks',melody:'live:twang',chords:'live:steelgtr'},length:'auto_song',
+     idea:'An open road country rock instrumental',flow:'auto',environment:'off',beat_vocals:false},part])
+   }
    cases.push(['Auto Producer train verse',{style:'country',country_feel:'train',idea:'Full country instrumental with banjo and steel-string acoustic guitar',
     seed:4418,length:'auto_song',flow:'auto',environment:'off',beat_vocals:false},'Verse'])
    cases.push(['Auto Producer steel hook',{style:'country',country_feel:'brushes',idea:'Country ballad instrumental with pedal steel melody and acoustic guitar',

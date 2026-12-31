@@ -2882,6 +2882,12 @@ def performance_changes(old, new):
     elif studio_depth.active(new) and (studio_depth.arrivals(old, sections(old))
                                       != studio_depth.arrivals(new, sections(new))):
         dirty.add("chords")
+    old_band, new_band = country_player.band_performance(old), country_player.band_performance(new)
+    if old_band != new_band:
+        if "highway" in (old_band, new_band):
+            dirty.update(("chords", "drums", "melody"))
+        elif old["sounds"].get("melody") in guitar.SOUNDS:
+            dirty.add("melody")
     if (country_player.kit(old) != country_player.kit(new)
             or country_player.phrasing(old, "drums") != country_player.phrasing(new, "drums")
             or backbeat.recording(old) != backbeat.recording(new)
@@ -2932,7 +2938,7 @@ def score_changes(before, after):
     """Tuple equality alone misses changes to a singer, string or solo marker."""
     return {part for part in PARTS if before[part] != after[part] or any(
         getattr(before[part], key, None) != getattr(after[part], key, None)
-        for key in ("roles", "fingers", "solos"))}
+        for key in ("roles", "fingers", "solos", "landings"))}
 
 
 def reusable_units(old, new, before, after, changed, cached):

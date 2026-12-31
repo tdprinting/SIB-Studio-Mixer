@@ -146,8 +146,22 @@ async function run(p){
   assert.ok(await tabs.evaluateAll(btns=>btns.every(b=>b.scrollWidth<=b.clientWidth+1&&b.scrollHeight<=b.clientHeight+1)))
   if(process.env.SIB_COUNTRY_QA)await $('#takeTabs').screenshot({path:'build/qa131/take-'+name+width+'.png'})
  }
+ // A fixed-seed retry remembers the singer. Changing the band starts a new take.
+ await tap('nav [data-tab="make"]')
+ if(await $('#takes').isChecked())await tap('#takes')
+ await choose(feel,'highway')
+ await tap('#beatVocals')
+ await tap('#generate')
+ await $('#subtitle').filter({hasText:'Highway rock'}).waitFor()
+ await p.waitForFunction(()=>document.querySelector('#status').hidden)
+ await $('#player').evaluate(a=>a.pause())
+ await tap('nav [data-tab="make"]')
+ assert.ok(await $('#beatVocals').isChecked())
+ await choose(feel,'brushes')
+ assert.ok(!await $('#beatVocals').isChecked())
+ assert.ok(!await $('#atmosphere').isChecked())
  assert.deepEqual(errors,[])
- console.log(name,'PASS country feel, clock, small phone, no mic, identical train recall, 3 playable labeled Country songs')
+ console.log(name,'PASS country feel, clock, small phone, no mic, identical train recall, 3 playable labeled Country songs, singer reset on band change')
 }
 
 ;(async()=>{

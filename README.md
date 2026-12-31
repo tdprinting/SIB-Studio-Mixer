@@ -66,6 +66,13 @@ Type *acoustic only* to have the generator choose acoustic players. Explicit ins
 choices still take priority. **Synthetic singing** and ambience start off.
 The band has separate mix and room controls.
 
+For the new **Live sticks** drums in 1.32.3, choose **Country · Live sticks**
+as the drum kit or include *live sticks drums* in your idea. Try **Honky-tonk
+shuffle** at **104 BPM** with seed **10432** for a piano-led take and a quieter
+harmonica take. The quieter guitar answers the upright bass on beat two.
+**Highway rock** adds wider acoustic strums and electric guitar bends that
+resolve to notes in the chord. Your saved beats retain their original kit.
+
 Use **Auto Producer** on Windows or **3 takes** on iPhone to compare alternatives.
 On the phone, tap **Render full song** to hear how the players change their replies
 between choruses. Share an **Editable SIB beat** to continue on the other device.

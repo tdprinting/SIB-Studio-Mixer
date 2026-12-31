@@ -112,7 +112,7 @@ def test_muted_articulations_and_explicit_instrument_choices():
     assert session.PALETTES.keys() == drums.STYLES.keys()
     assert session.KITS.keys() == drums.STYLES.keys() | {
         "dryroom", "wideclap", "softroom", "roadhouse", "flashpop", "dustcut", "nightwire",
-        "brushroom", "crossstick"}
+        "brushroom", "crossstick", "livesticks"}
     assert {sid[5:] for sid, _ in sounds.catalog() if sid.startswith("live:")} == (
         (set(session.INSTRUMENTS) - set(session.BASSES)) | {"pedalsteel", "felt"})
 

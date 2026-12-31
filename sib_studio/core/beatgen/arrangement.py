@@ -1177,6 +1177,7 @@ def excerpt(score, spans):
     for part, track in score.items():
         roles = getattr(track, "roles", None)
         fingers = getattr(track, "fingers", None)
+        landings = getattr(track, "landings", {})
         clip = singing.Score() if roles is not None else guitar.Notes() if fingers is not None else []
         cursor = 0
         for start, length in spans:
@@ -1195,6 +1196,8 @@ def excerpt(score, spans):
                         clip.roles[onset, note[1]] = roles[t, note[1]]
                     if fingers is not None and (t, note[1]) in fingers:
                         clip.fingers[onset, note[1]] = fingers[t, note[1]]
+                    if (t, note[1]) in landings:
+                        clip.landings[onset, note[1]] = landings[t, note[1]]
             cursor += length
         result[part] = clip
     return result
@@ -1839,4 +1842,7 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
             if hasattr(track, name):
                 mapping = getattr(track, name)
                 setattr(track, name, {(t, T.in_register(m+shift)): value for (t, m), value in mapping.items()})
+    if plan["design"].get("country_groove") == 1:
+        from . import country_player
+        country_player.mark_electric(plan, output["melody"], chart)
     return output, offset//16

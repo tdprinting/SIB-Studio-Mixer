@@ -668,7 +668,22 @@ def reply(plan, bar, notes, target, parts, changed, lead, *, requested=False):
         if bar.role == "Hook" and not bar.final_hook and not bar.visit:
             return []
     last = max((s+d for s, d, *_ in lead), default=-1)
-    return _fit([n for n in notes if n[0] >= last + 1][:1], target, .94, changed)
+    reply = _fit([n for n in notes if n[0] >= last + 1][:1], target, .94, changed)
+    if (reply and cfg.get("country_groove") == 1 and country_lines.enabled(plan)
+            and plan.get("humanize", .2) > 0 and not cfg.get("manual_answer")
+            and not plan.get("vocal_hook") and "counter" not in plan.get("edited_parts", ())
+            and plan["sounds"]["counter"] in ("live:solo", "live:harmonica")):
+        # A single detached bow at the end of a drum fill sounds like a
+        # stray accent. Only play when there is time for a sustained reply.
+        from . import drums
+        swing = drums.swing_for(plan)
+        t, d, pitch, level = reply[0]
+        room = bar.cut - drums.apply_swing(t, swing) - .28
+        enough = .45 * plan["bpm"] / 15
+        if room < enough:
+            return []
+        reply = [(t, round(min(room, max(enough, d)), 4), pitch, level)]
+    return reply
 
 
 def trade(plan, bar, lead, parts):
@@ -700,6 +715,8 @@ def configure(plan, *, auto_emotion=True, manual_comp=False):
     if country.enabled(plan) and active(plan) and not plan.get("custom_sections"):
         cfg["country_performance"] = 1
         cfg["country_strings"] = 1
+        if country.enabled(plan) in ("highway", "radio", "porch", "shuffle"):
+            cfg["country_groove"] = 1
         from . import hook_comp
         if hook_comp.requested(plan.get("idea")):
             cfg["country_pick"] = 1

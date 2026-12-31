@@ -1,4 +1,4 @@
-# SIB Studio Mixer 1.32.2 · Country
+# SIB Studio Mixer 1.32.3 · Country
 
 ## Make a beat
 
@@ -31,6 +31,27 @@ for the exact sound of a print. To move the score between devices, share the
 - The feel control is for a new arrangement. Imported sources, Songbook timing, manual
   parts and the **Original** arrangement keep their own controls. **Full** remains
   available for requests with more layers and fills.
+
+## Live sticks and guitar phrasing in 1.32.3
+
+Choose **Honky-tonk shuffle** at **104 BPM** with seed **10432**, a blank idea
+and three takes. Listen for **June Tavern** with piano, upright bass and a fiddle
+bridge and **Cedar Hall** with harmonica and a light guitar backbeat. For a faster
+guitar feature, use **Highway rock** at **116 BPM** with seed **1125**.
+
+- Select **Country · Live sticks** or write *live sticks drums* in the idea. A
+  quiet verse can use the cross-stick before the snare comes forward. New
+  shuffles, pop and rock arrangements can pick this kit automatically. A saved
+  arrangement keeps its own kit, as does a new beat with a kit selected by hand.
+- A sparse shuffle keeps the late hi-hat before beat three. When the bass can
+  carry the downbeat, the guitar can answer on two and split a pair of strings
+  across the swung eighth. A lone fiddle or harmonica reply needs time to sound.
+- The Highway rock wrist moves farther across the acoustic strings. The lead
+  guitarist can slide from the last pitch or bend to a chord tone. The score,
+  audio and MIDI retain the same targets. Written notes, player edits and old
+  files without the new performance flag keep their earlier interpretation.
+- A deliberate change of Country feel starts a fresh take even with a fixed
+  seed. Both apps respect the current **Synthetic singing** setting.
 
 ## Starting with a blank idea in 1.32.2
 
@@ -118,7 +139,11 @@ covering 11 pitches, two strengths and two takes. The source manifest is
 The 12 added brush samples combine individual microphones from
 [Karoryfer Swirly Drums](https://shop.karoryfer.com/pages/free-swirly-drums)
 under its [CC0 dedication](https://github.com/sfzinstruments/karoryfer.swirly-drums/blob/c40dafe0011cb2e54c0c220ff0fa308a11fc60f5/license).
-The room-kit manifest is [here](../tools/room-kit-sources.json). The two archives
+**Live sticks** adds 30 hits from [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums)
+under CC0. Each kick, snare, cross-stick and closed or open hi-hat has two strengths
+and three performances per strength. The close, overhead and room microphones for
+a strike all come from the same take. Rebuild with `python tools/build_studio_kits.py --room`
+using the [room-kit manifest](../tools/room-kit-sources.json). The instrument archives
 include notices and source mappings. The mobile build splits the same recordings
 into packs. Refresh **Offline** on an existing installation before traveling.
 
@@ -140,10 +165,12 @@ They do not score artistic quality.
 | Melody and reply notes per verse bar | 1.84 | 1.15 |
 | Melody and reply notes per hook bar | 1.93 | 1.91 |
 
-The local **Country Sessions 1.32** listening set has 11 full instrumentals.
-Five comparisons show the arrangement changes. Select **104 BPM** for three more
-comparisons of the guitar performances, all from session seed 10432. Each pair
-is matched to −16 LUFS for switching during playback. Downloads use the full-level
+The local **Country Sessions 1.32** listening set has 15 full instrumentals.
+Select **Live sticks** for tracks 12–15. Switch between Roadhouse and Live sticks
+on **June Turnpike**, hear the fiddle leave room for a fill on **June Tavern**,
+or follow the quieter shuffle on **Cedar Hall**. **Guitar takes** compares three
+1.32.2 guitar performances at 104 BPM. Five other pairs compare arrangement changes.
+The 11 pairs are matched to −16 LUFS for switching. Downloads use the full-level
 revised mix. The listening files are separate from the app and repository.
 
 For a development checkout, pull Git LFS, install the project dependencies and pytest,

@@ -33,6 +33,7 @@ CYMBALS = (1, 4, 5)
 # The following targets refer to the first 80 ms before that stage.
 TARGET = {
     "brushroom": (.134, .115, .129, .126),
+    "livesticks": (.193, .131, .139, .111, None, .115),
     "crossstick": (.178, .162, .129, .142),
     "flashpop": (.176, .165, .144, .160, .138, .115, .135),
     "dustcut": (.175, .157, .155, .158, .125, .108, .143),
@@ -40,6 +41,7 @@ TARGET = {
 }
 SECONDS = {
     "brushroom": (.35, .58, .36, .84),
+    "livesticks": (.47, .64, .29, .91, None, .49),
     "crossstick": (.31, .36, .22, .65),
     "flashpop": (.40, .58, .35, .94, .42, .34, .43),
     "dustcut": (.34, .42, .34, .65, .30, .27, .37),
@@ -85,8 +87,9 @@ def rms(y):
 class Strikes:
     """Voices share a common strike and calibrated level before layering."""
 
-    def __init__(self, files):
+    def __init__(self, files, sticks=None):
         self.files = files
+        self.sticks = sticks
         self.used = set()
         self.trace = []
 
@@ -238,11 +241,50 @@ def design(pool, kit, pad, layer, rr):
     return finish(y, kit, pad, layer, rr)
 
 
+def live_sticks(pool, pad, layer, rr):
+    """Blend matched mics from the same take. Keep the travel time to the room."""
+    tracks = []
+    for key in pool.sticks[pad][layer*3+rr]:
+        pool.used.add(key)
+        pool.trace.append(key)
+        x, sr = sf.read(pool.files[key], frames=57600, always_2d=True)
+        if sr != 48000:
+            raise ValueError(f"Check {key} microphone rate")
+        tracks.append(x.mean(axis=1))
+    if len({len(track) for track in tracks}) != 1:
+        raise ValueError(f"Check {pad} microphone alignment")
+    wave = signal.resample_poly(np.array(tracks), 147, 160, axis=1)
+    front = abs(wave[0])
+    start = max(0, np.flatnonzero(front > .04*np.max(front))[0] - round(.0008*RATE))
+    wave = wave[:, start:start+MAXLEN]
+    main, other = wave[:2]
+    if pad == "Kick":
+        # Protect the close low cycles. Use the other microphones for
+        # beater and snare-wire sound above the bass notes.
+        y = filtered(main, 39, "highpass")
+        y += .72*filtered(other, 165, "highpass") + 1.4*filtered(wave[2], 190, "highpass")
+        beater = filtered(main+.65*wave[2], 1320, "highpass")
+        # A little stick definition above the sustained low string. Only
+        # the initial beater contact needs the parallel microphone.
+        edge = np.exp(-np.arange(len(y))/(RATE*.022))
+        boost = min(12., .093*rms(y[:2600])/rms((beater*edge)[:2600]))
+        y += beater*(.58+boost*edge)
+    elif pad in ("Rim", "Snare"):
+        room = filtered(wave[2], 210, "highpass")
+        y = main + .48*other + (.22 if pad == "Rim" else .46)*room
+        y = filtered(y, 145 if pad == "Rim" else 118, "highpass")
+    else:
+        y = filtered(main+.37*other, 1130 if pad == "Hat" else 735, "highpass")
+    return y
+
+
 def room_voice(pool, kit, pad, layer, rr):
     """Each pad has three different performances at each dynamic."""
     pool.trace.clear()
     tap = pool.tap
     i = rr + 1
+    if kit == "livesticks":
+        return finish(live_sticks(pool, pad, layer, rr), kit, pad, layer, rr)
     if kit == "brushroom":
         if pad == "Kick":
             # A lightly struck head, with the top of the room microphone
@@ -326,7 +368,7 @@ def build(cache, dest, credits, *, sources=SOURCES, kits=KIT_NAMES, pads=PADS, v
     entries = {**sources["samples"], **sources["notices"]}
     with ThreadPoolExecutor(4) as pool:
         files = dict(pool.map(lambda item: obtain(item, cache, sources), entries.items()))
-    strikes = Strikes(files)
+    strikes = Strikes(files, sources.get("sticks"))
     index, trace = {}, {}
     def put(name, data, metadata=True):
         entry = ZipInfo(name)
@@ -339,7 +381,8 @@ def build(cache, dest, credits, *, sources=SOURCES, kits=KIT_NAMES, pads=PADS, v
     dest.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(dest, 'w') as z:
         for kit in kits:
-            for pad in ((*pads, "Edge", "Sweep") if kit == "brushroom" else pads):
+            extras = {"brushroom": ("Edge", "Sweep"), "livesticks": ("Rim",)}
+            for pad in (*pads, *extras.get(kit, ())):
                 group = kit + pad
                 rows = index[group] = []
                 for layer in range(2):
@@ -368,12 +411,12 @@ if __name__ == "__main__":
     parser.add_argument("--cache", type=Path, default=Path("build/studio-kit-samples"))
     parser.add_argument("--dest", type=Path)
     parser.add_argument("--credits", type=Path)
-    parser.add_argument("--room", action="store_true", help="Build Brush room and Cross stick.")
+    parser.add_argument("--room", action="store_true", help="Build Brush room, Live sticks and Cross stick.")
     args = parser.parse_args()
     data = Path("sib_studio/data")
     if args.room:
         src = json.loads(INFO.with_name("room-kit-sources.json").read_bytes())
         build(args.cache, args.dest or data/"room-kits.zip", args.credits or data/"Room-Kits-credits.txt",
-              sources=src, kits=("brushroom", "crossstick"), pads=PADS[:4], voice=room_voice, folder="room")
+              sources=src, kits=("brushroom", "crossstick", "livesticks"), pads=PADS[:4], voice=room_voice, folder="room")
     else:
         build(args.cache, args.dest or data/"studio-kits.zip", args.credits or data/"Studio-Kits-credits.txt")

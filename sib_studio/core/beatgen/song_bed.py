@@ -352,6 +352,9 @@ def arrange(plan, output, chart, *, gestures=None):
     # strum in an automatic full-band answer, once per eight-bar phrase.
     hand = (fretted and guitar.country_acoustic(plan) and plan["guitar"]["mode"] in ("auto", "strum")
             and plan["design"].get("country_pick") == 1)
+    feel = country_player.band_performance(plan) if hand else None
+    rock = feel == "highway"
+    shuffle = feel == "shuffle" and (plan.get("take") == "Space" or plan["density"] == "open")
     fills = None
     if (fretted and plan["design"].get("country_pick") == 1 and not plan.get("edited_parts")
             and not plan.get("vocal_hook") and not plan["design"].get("open_hook")
@@ -422,7 +425,8 @@ def arrange(plan, output, chart, *, gestures=None):
             sweep = hand and bool(strings) and i not in solos and family in ("pulse", "hold") and len(pitches) > 1
             if sweep:
                 width = abs(strings[pitches[-1]]-strings[pitches[0]])
-                spacing = country_player.hand_spacing(bar, attack, up, width, plan["playing"]["country"])
+                spacing = country_player.hand_spacing(bar, attack, up, width, plan["playing"]["country"],
+                                                      rock=rock)
             elif acoustic_hand and family == "pulse" and len(pitches) > 1:
                 width = abs(strings[pitches[-1]]-strings[pitches[0]])
                 spacing = country_player.sweep_ms(bar, up, width)
@@ -477,7 +481,8 @@ def arrange(plan, output, chart, *, gestures=None):
                 and _two_guitars(bar, start, stop, grip, answer, front[i], bottom[i], swing, play)):
             continue
         if (acoustic_hand and family == "pulse" and not gesture
-                and country_player.brush(bar, grip, answer, stop, front[i], bottom[i], swing, play)):
+                and country_player.brush(bar, grip, answer, stop, front[i], bottom[i], swing, play,
+                                         shuffle=shuffle)):
             continue
         if (bows and sustain and bar.role == "Verse" and bottom[i] and not bar.guides
                 and not gesture and bar.i % 4 in (2, 3) and not closed):

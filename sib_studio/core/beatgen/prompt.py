@@ -287,7 +287,7 @@ PICKED_BASS = re.compile(r"\b(?:pick|picked|plectrum)[ -](?:electric )?bass\b", 
 DRUM_KITS = {"flash pop": "flashpop", "flash": "flashpop", "dust cut": "dustcut", "night wire": "nightwire",
              "brush room": "brushroom", "cross stick": "crossstick", "cross-stick": "crossstick",
              "wide clap": "wideclap", "wide-clap": "wideclap", "dry room": "dryroom",
-             "soft room": "softroom", "roadhouse": "roadhouse"}
+             "soft room": "softroom", "roadhouse": "roadhouse", "live sticks": "livesticks"}
 _KIT_SUFFIX = r"(?:drum kits?|kits?|drums?)"
 _KIT_NAME = "|".join(DRUM_KITS)
 # A direction like "no wide clap" describes a hand, not a whole kit.

@@ -55,6 +55,21 @@ def test_only_a_fixed_blank_brief_keeps_the_singer_for_retry(panel, monkeypatch,
     assert E.voices.active(rendered[0])
 
 
+def test_seeded_country_band_change_clears_only_a_previous_singer(panel):
+    panel.idea.clear()
+    panel.style.setCurrentIndex(panel.style.findData("country"))
+    panel.seed_box.setText("10432")
+    panel.include_voice.setChecked(True)
+    panel.country_feel.setCurrentIndex(panel.country_feel.findData("highway"))
+    assert panel._options()["beat_vocals"]
+    panel._voice_after_generation(panel._voice_brief())
+    assert panel._options()["beat_vocals"]  # deliberate retry
+    panel.country_feel.setCurrentIndex(panel.country_feel.findData("brushes"))
+    assert not panel.include_voice.isChecked()
+    assert not panel._options()["beat_vocals"]
+    assert E.voices.active(panel.plan)
+
+
 def test_singer_mute_does_not_silence_the_next_generation_or_comparison(panel, monkeypatch):
     from sib_studio.gui import beat_comparison, beatmaker_panel as ui
 

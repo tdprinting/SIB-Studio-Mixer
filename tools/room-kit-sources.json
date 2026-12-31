@@ -578,6 +578,363 @@
       "swirly",
       "Samples/snare_stir/stir_dl4_rr3.wav",
       "bd9471584060a8e959a6eaa525ed61e825f6bb6bf24870471a8bc3efdb54820f"
+    ],
+    "sticks.kick.0.oh": [
+      "virtuosity",
+      "Samples/oh/kick/oh_kick_snon_vl2_rr1.flac",
+      "72d67008439ced422b6ef952efcc6ed66979f1319a56ef82ab0a531485741dee"
+    ],
+    "sticks.kick.2.oh": [
+      "virtuosity",
+      "Samples/oh/kick/oh_kick_snon_vl2_rr3.flac",
+      "b0ec78ac5e50286dda5d823ea3c10c8f6276822f7144026c93d4347cb1c18309"
+    ],
+    "sticks.kick.3.kickmic": [
+      "virtuosity",
+      "Samples/kickmic/kick/kickmic_kick_snon_vl2_rr4.flac",
+      "ee6312864c5f48348e88817a9993ab4fe400fe4d7f141ad15df6330ff16943bd"
+    ],
+    "sticks.kick.3.mid": [
+      "virtuosity",
+      "Samples/mid/kick/mid_kick_snon_vl2_rr4.flac",
+      "5acb1dffc5e1ca23e8085549dd39bc639d61b9757405a78c4a419a9f6d1ee371"
+    ],
+    "sticks.kick.3.oh": [
+      "virtuosity",
+      "Samples/oh/kick/oh_kick_snon_vl2_rr4.flac",
+      "d78d34fd51147b85317d5893004afaa7d90926307ba11c6b0a285bf52b2b68f9"
+    ],
+    "sticks.kick.4.oh": [
+      "virtuosity",
+      "Samples/oh/kick/oh_kick_snon_vl4_rr1.flac",
+      "48254fc11d8daab4601283205f0c0b7dcb6374f120aff4bda2191462ce2dde2d"
+    ],
+    "sticks.kick.6.oh": [
+      "virtuosity",
+      "Samples/oh/kick/oh_kick_snon_vl4_rr3.flac",
+      "2b02a03ca37485844a9ab8304c7456ca121a11d2ba54cb378bc680fdf145dff9"
+    ],
+    "sticks.kick.7.kickmic": [
+      "virtuosity",
+      "Samples/kickmic/kick/kickmic_kick_snon_vl4_rr4.flac",
+      "56a761ae239e1f0c2899889df6fecabbd8847956ce9a33d3612fd511b54b82b0"
+    ],
+    "sticks.kick.7.mid": [
+      "virtuosity",
+      "Samples/mid/kick/mid_kick_snon_vl4_rr4.flac",
+      "63e2730bc745ae94c4bdb0d42d6055ba6aff7765ac29358cc48c53eb44f2c6f2"
+    ],
+    "sticks.kick.7.oh": [
+      "virtuosity",
+      "Samples/oh/kick/oh_kick_snon_vl4_rr4.flac",
+      "87be80086e8b0dd6809f81224ae2bc59f9792cf2e174f32ae149840f731c2a03"
+    ],
+    "sticks.back.0.snaremic": [
+      "virtuosity",
+      "Samples/snaremic/snare/snaremic_snare_center_vl14.flac",
+      "a9918e1387646ce3669af61d64ad47b8d62c033ed2ed7718c14838fd0ac8ca79"
+    ],
+    "sticks.back.0.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_center_vl14.flac",
+      "821f11c5c61e1f08fa1e8ac6e814dd1b63fff561a1d5c819fc4724b2a74b713f"
+    ],
+    "sticks.back.0.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_center_vl14.flac",
+      "135b0371252feee7b44623a5a91dc9ebf2bc2a6d821410df3c817128f51a61cb"
+    ],
+    "sticks.back.2.snaremic": [
+      "virtuosity",
+      "Samples/snaremic/snare/snaremic_snare_center_vl16.flac",
+      "d401a7cf2ff0c5b0a4fe7aab05b7a0c7dc5a2539e848bc5e5ea0f4faffcfa056"
+    ],
+    "sticks.back.2.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_center_vl16.flac",
+      "87d84255d6be22dfec5e2a2ef67340f8ac619471da068f8ac27cc511919944ad"
+    ],
+    "sticks.back.2.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_center_vl16.flac",
+      "f287145cf9bc6630ee27aac2159dd4b06663a2cf64914d01bf198232f237b591"
+    ],
+    "sticks.back.3.snaremic": [
+      "virtuosity",
+      "Samples/snaremic/snare/snaremic_snare_center_vl17.flac",
+      "7d49bfaaee791c42da605cb6f037fa744836228fc7de3730bf12fe2c47812208"
+    ],
+    "sticks.back.3.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_center_vl17.flac",
+      "7d1a10b5fea3551a11e04f6c6468dc81450dea4874687b3a6091234d504fb01f"
+    ],
+    "sticks.back.3.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_center_vl17.flac",
+      "d82db97a9e8cdd2f323f7959f8906fd9d46fc7e0bbcba9feaa81be6747d86537"
+    ],
+    "sticks.back.4.snaremic": [
+      "virtuosity",
+      "Samples/snaremic/snare/snaremic_snare_center_vl26.flac",
+      "0502bc52223f14b111be0f741325faa892f745bd8fc173ec9e960b5c7533c289"
+    ],
+    "sticks.back.4.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_center_vl26.flac",
+      "0e43265973be2fe792aa3546da5ea2067f52e620b459de71373d165e3c5c3eca"
+    ],
+    "sticks.back.4.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_center_vl26.flac",
+      "af664cac75cea90f77636189acdbd8aacf3967562a4a12d70fd7cd8655b0186f"
+    ],
+    "sticks.back.6.snaremic": [
+      "virtuosity",
+      "Samples/snaremic/snare/snaremic_snare_center_vl28.flac",
+      "f4a29c85cc19af4e18ff55f0e5e1e758e2dd78ed780dbd745c351937a42cec65"
+    ],
+    "sticks.back.6.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_center_vl28.flac",
+      "58f273440da5633a93b5011901f01c0a7b1063284e3110bd4f765e27b2f5baba"
+    ],
+    "sticks.back.6.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_center_vl28.flac",
+      "ceb719bccbe7af4cf485701af61ec734bd41ae418f4e8029e8bb73f031845a98"
+    ],
+    "sticks.back.7.snaremic": [
+      "virtuosity",
+      "Samples/snaremic/snare/snaremic_snare_center_vl29.flac",
+      "72c3099d9079f2c258eeaa94c942a95f2239256ac4e47eee1c3316a24f8ddf66"
+    ],
+    "sticks.back.7.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_center_vl29.flac",
+      "88bc830690eee4b5675377f91ab3c341de54e8cf08d94d95312e7583fccf944d"
+    ],
+    "sticks.back.7.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_center_vl29.flac",
+      "3494f3263ec2acc5cb3985322591a97c47114405ade14bc6ae7a7f88a326a04a"
+    ],
+    "sticks.tip.0.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_closed_vl2_rr1.flac",
+      "466a0dac394ae52abea418ca62c27614986159cd6c7127cb25b4991a9cb614df"
+    ],
+    "sticks.tip.2.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_closed_vl2_rr3.flac",
+      "06ceaa4a7375307520ce9dd59c68c5e44c01dc7d3fcb85111213db079123d182"
+    ],
+    "sticks.tip.3.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_closed_vl2_rr4.flac",
+      "c4d7b235e1cda3830de9d22b80b5a746d636cf949183186e029927bdf5c96591"
+    ],
+    "sticks.tip.3.mid": [
+      "virtuosity",
+      "Samples/mid/hh/mid_hh_closed_vl2_rr4.flac",
+      "9bda8bd6a57490309067bdfdb3a933debbef8d727e4d100711e4913b02bd0b09"
+    ],
+    "sticks.tip.4.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_closed_vl3_rr1.flac",
+      "328a4d33daf15c72362db234312eba56eda60c1668f5c39a5527d61279793fef"
+    ],
+    "sticks.tip.6.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_closed_vl3_rr3.flac",
+      "2183465bbbeacabe792712f4ed5efc78b33517cf5dbc53e34b8e5b6215bc3139"
+    ],
+    "sticks.tip.7.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_closed_vl3_rr4.flac",
+      "62e71f489b2b1c81169e16f430f2458aed0b698d6467318deedfd8198c07c34e"
+    ],
+    "sticks.tip.7.mid": [
+      "virtuosity",
+      "Samples/mid/hh/mid_hh_closed_vl3_rr4.flac",
+      "9bdf0ed07bf835cd40a8a2f77a5e1e8217f2c4e1512bd71e90552a6c6e4d3e9d"
+    ],
+    "sticks.lift.4.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_half_vl3_rr1.flac",
+      "34de5087e14ef8f9d2acaa907dfa5581c1976c0a7311f89df71b7f7bcc874a7f"
+    ],
+    "sticks.lift.4.mid": [
+      "virtuosity",
+      "Samples/mid/hh/mid_hh_half_vl3_rr1.flac",
+      "0c7eb972ce0cb443773c2c13614defb66dbeef9248529b6a2bac4fd0830ec94c"
+    ],
+    "sticks.lift.6.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_half_vl3_rr3.flac",
+      "cd2ec324cb63dd0923ba0ad9454d2e953a665da49af2bac62b6866da41eb92d2"
+    ],
+    "sticks.lift.6.mid": [
+      "virtuosity",
+      "Samples/mid/hh/mid_hh_half_vl3_rr3.flac",
+      "54f193a99dc9e4a5e2e4672bac309a92c70f6a256851ab32ebf92097019665aa"
+    ],
+    "sticks.lift.7.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_half_vl3_rr4.flac",
+      "ccded8bf68e42c40be60a7116b386a142e911a136f4ef1421dd833b5b017941f"
+    ],
+    "sticks.lift.7.mid": [
+      "virtuosity",
+      "Samples/mid/hh/mid_hh_half_vl3_rr4.flac",
+      "19aadfedcc72557fd837787338921dcb9bfa878f78de274f568853592d4fe2a5"
+    ],
+    "sticks.lift.0.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_34_vl2_rr1.flac",
+      "9643c37512ebd5ef8514aa9b87648ff992dfe9ff8004cc59165e4b2d13e48f59"
+    ],
+    "sticks.lift.0.mid": [
+      "virtuosity",
+      "Samples/mid/hh/mid_hh_34_vl2_rr1.flac",
+      "6d2f0c6be001e115d59564b9b93fa16424e119342c148b19fd4e48492d63bcfc"
+    ],
+    "sticks.lift.2.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_34_vl2_rr3.flac",
+      "10c842006a8a966666e24215c3470c1f3a98d868510c797e4c78d02b31bbb5a5"
+    ],
+    "sticks.lift.2.mid": [
+      "virtuosity",
+      "Samples/mid/hh/mid_hh_34_vl2_rr3.flac",
+      "538d1ea57c61a255bd1fd538a936be96ab8c57297894c417fa6d98853543a0fc"
+    ],
+    "sticks.lift.3.oh": [
+      "virtuosity",
+      "Samples/oh/hh/oh_hh_34_vl2_rr4.flac",
+      "30ac7cd6e8fe16badf04c91b912a674b7b16e30f9d89c1c58b6174d4efdfacb2"
+    ],
+    "sticks.lift.3.mid": [
+      "virtuosity",
+      "Samples/mid/hh/mid_hh_34_vl2_rr4.flac",
+      "7b04dfffda52d3f8221cd542ba5fa3d66c8db55fc61e954b58b7588b74473611"
+    ],
+    "sticks.side.0.snaremic": [
+      "virtuosity",
+      "Samples/snaremic/snare/snaremic_snare_crossstick_vl4.flac",
+      "5723f21370a6784b4f52fef43bc0c31751ffe45355cc0602cd7b595e80cf33e3"
+    ],
+    "sticks.side.0.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_crossstick_vl4.flac",
+      "02444cdbd262ef63a3718cd76ab1212395240b6813659d6de630ae6121e19486"
+    ],
+    "sticks.side.0.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_crossstick_vl4.flac",
+      "1e831d0d65d76c88962efdc7ee3d901cfea85439187632fab8d7890ef0bbce47"
+    ],
+    "sticks.side.2.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_crossstick_vl6.flac",
+      "71548beef7036dcf71b2e74c7c067b2b24ac54e72a63d29b56fce054d84452fd"
+    ],
+    "sticks.side.2.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_crossstick_vl6.flac",
+      "f0f7874edc5d8aa340cbc02c1267200a01bf1aefe7986467c667f34fdc53ea27"
+    ],
+    "sticks.side.3.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_crossstick_vl7.flac",
+      "6dcbd22ac377fad2ae60877ea1b437f57e56d0673c7bae862e07b3f43b19df66"
+    ],
+    "sticks.side.3.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_crossstick_vl7.flac",
+      "48c90166b6a6041d9365b804e5a6d07f299d1c5f4b9c21c1f7179c77b9da017d"
+    ],
+    "sticks.side.4.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_crossstick_vl11.flac",
+      "e7dae0fbb98b9da5650b6d8cdb5e86930e0afb65fd207f092e1ae1e4abeaf965"
+    ],
+    "sticks.side.4.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_crossstick_vl11.flac",
+      "8053a21e958790c4a5d201ee1cf032feeada3011e5d80bbe4afc37b288ad3e87"
+    ],
+    "sticks.side.6.snaremic": [
+      "virtuosity",
+      "Samples/snaremic/snare/snaremic_snare_crossstick_vl13.flac",
+      "563a3478501c1c601f4b85a8fd4429b70d8d9cb3c74e5bb85bfe7a3bbe60252f"
+    ],
+    "sticks.side.6.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_crossstick_vl13.flac",
+      "62ab7e1ac01eda9546031e120f0146509f39b707a545cb20083909063aa2666d"
+    ],
+    "sticks.side.6.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_crossstick_vl13.flac",
+      "6c77f5498c464597a6e68c88ab9c7d567c369408f7829f7ef7552056950fcf57"
+    ],
+    "sticks.side.7.snaremic": [
+      "virtuosity",
+      "Samples/snaremic/snare/snaremic_snare_crossstick_vl14.flac",
+      "e12c2d9e137229810c1749ce2502415acc4c203ea05d7ab1a79876d6513da014"
+    ],
+    "sticks.side.7.oh": [
+      "virtuosity",
+      "Samples/oh/snare/oh_snare_crossstick_vl14.flac",
+      "c2f3991d7664ad735f43c9d6b54bd363bc822f54bfe7ee9b3cab2b7de5935bce"
+    ],
+    "sticks.side.7.room": [
+      "virtuosity",
+      "Samples/room/snare/room_snare_crossstick_vl14.flac",
+      "b09fe02b5d5de7d2a465c9cc57d08fd86e049b24f92d6cda2ec3295d937e85ce"
+    ]
+  },
+  "sticks": {
+    "Kick": [
+      ["kickmic.kick.2.1", "mid.kick.2.1", "sticks.kick.0.oh"],
+      ["kickmic.kick.2.3", "mid.kick.2.3", "sticks.kick.2.oh"],
+      ["sticks.kick.3.kickmic", "sticks.kick.3.mid", "sticks.kick.3.oh"],
+      ["kickmic.kick.4.1", "mid.kick.4.1", "sticks.kick.4.oh"],
+      ["kickmic.kick.4.3", "mid.kick.4.3", "sticks.kick.6.oh"],
+      ["sticks.kick.7.kickmic", "sticks.kick.7.mid", "sticks.kick.7.oh"]
+    ],
+    "Snare": [
+      ["sticks.back.0.snaremic", "sticks.back.0.oh", "sticks.back.0.room"],
+      ["sticks.back.2.snaremic", "sticks.back.2.oh", "sticks.back.2.room"],
+      ["sticks.back.3.snaremic", "sticks.back.3.oh", "sticks.back.3.room"],
+      ["sticks.back.4.snaremic", "sticks.back.4.oh", "sticks.back.4.room"],
+      ["sticks.back.6.snaremic", "sticks.back.6.oh", "sticks.back.6.room"],
+      ["sticks.back.7.snaremic", "sticks.back.7.oh", "sticks.back.7.room"]
+    ],
+    "Hat": [
+      ["sticks.tip.0.oh", "mid.closed.0.1"],
+      ["sticks.tip.2.oh", "mid.closed.0.3"],
+      ["sticks.tip.3.oh", "sticks.tip.3.mid"],
+      ["sticks.tip.4.oh", "mid.closed.1.1"],
+      ["sticks.tip.6.oh", "mid.closed.1.3"],
+      ["sticks.tip.7.oh", "sticks.tip.7.mid"]
+    ],
+    "Openhat": [
+      ["sticks.lift.4.oh", "sticks.lift.4.mid"],
+      ["sticks.lift.6.oh", "sticks.lift.6.mid"],
+      ["sticks.lift.7.oh", "sticks.lift.7.mid"],
+      ["sticks.lift.0.oh", "sticks.lift.0.mid"],
+      ["sticks.lift.2.oh", "sticks.lift.2.mid"],
+      ["sticks.lift.3.oh", "sticks.lift.3.mid"]
+    ],
+    "Rim": [
+      ["sticks.side.0.snaremic", "sticks.side.0.oh", "sticks.side.0.room"],
+      ["crossstick.0.1", "sticks.side.2.oh", "sticks.side.2.room"],
+      ["crossstick.0.2", "sticks.side.3.oh", "sticks.side.3.room"],
+      ["crossstick.1.3", "sticks.side.4.oh", "sticks.side.4.room"],
+      ["sticks.side.6.snaremic", "sticks.side.6.oh", "sticks.side.6.room"],
+      ["sticks.side.7.snaremic", "sticks.side.7.oh", "sticks.side.7.room"]
     ]
   }
 }

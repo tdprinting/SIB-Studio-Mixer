@@ -118,6 +118,7 @@ class Notes(list):
         super().__init__()
         self.fingers={}
         self.solos=set()
+        self.landings={}
 
 
 def _solo_phrase(plan, bar, target, hook, previous, *, sung=False):
@@ -270,6 +271,7 @@ def perform(plan,part,score,feel,strength):
                    and not (plan.get("songbook") or plan.get("vocal_fit")))
     playing=getattr(score,"solos",set())
     fingers=getattr(score,"fingers",{})
+    landings = getattr(score, "landings", {})
     steel = chords and plan["sounds"][part] == "live:steelgtr" and country_acoustic(plan)
     prev=None
     last_gesture=-32
@@ -424,6 +426,23 @@ def perform(plan,part,score,feel,strength):
                 noise="gtr_fingers"
             elif prev and gap>.14 and rng.random()<.28:
                 noise="gtr_release"
+        fretted_slide = fretted
+        landing = landings.get((t, m))
+        if (landing and mode == "plain" and expressive and not solo and not chords
+                and t-last_gesture >= 24 and sec >= .255 and strength > 0):
+            kind, distance = landing
+            if cfg["slides" if kind == "slide" else "bends"]:
+                mode, start = kind, float(distance)
+                if kind == "slide":
+                    speed = min(.39*sec, .034+.015*abs(start))
+                    fretted_slide = True
+                else:
+                    speed = min(.36*sec, .088+.014*abs(start))
+                    last_bend = t
+                velocity = max(1, round(velocity*.92))
+                noise = ""
+                depth = .053*min(1., strength*2.2) if sec > .35 else 0.
+                last_gesture = t
         contact = release = 0.
         if focused and mode != "mute" and not solo:
             # A small early release stops a short upstroke. Allow a long
@@ -444,7 +463,7 @@ def perform(plan,part,score,feel,strength):
         if steel and 0 <= string < 6:
             layer = 0 if velocity < 59 else 1 if velocity < 73 else 2
         touch=Touch(string,mode,start,speed,depth,rng.uniform(4.55,5.95),noise,soft,balanced,expressive,
-                    fretted=fretted and mode=="slide",round_pickup=fretted and bridge_lead,
+                    fretted=fretted_slide and mode=="slide",round_pickup=fretted and bridge_lead,
                     release=release, contact=contact, steel_layer=layer)
         take.append((s,duration,m,velocity,touch))
         prev=t,d,m

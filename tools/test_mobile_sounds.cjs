@@ -62,7 +62,7 @@ const wk=process.argv.includes('--webkit'),all=process.argv.includes('--all')
     'sf:0:0','sf:0:33','sf:0:52','sf:0:73','sf:0:110','kit:808','kit:standard','kit:electronic',
     'live:cp80','live:wurli','live:mando','live:drawbar','live:pianet','synth:alloy','synth:vapor',
     'live:c5grand','live:bridgegtr','live:handpan','live:chimes','live:pickbass',
-    'kit:flashpop','kit:dustcut','kit:nightwire','kit:brushroom','kit:crossstick']
+    'kit:flashpop','kit:dustcut','kit:nightwire','kit:brushroom','kit:crossstick','kit:livesticks']
    const ids=all?[...new Set([...chosen,...Object.keys(catalog.sounds),...Object.keys(catalog.kits)])]:chosen
    window.measures={}
    for(const sound of ids){
@@ -98,7 +98,7 @@ const wk=process.argv.includes('--webkit'),all=process.argv.includes('--all')
   await c.setOffline(true)
   const res=await page.evaluate(async()=>{
    openPlayer()
-   for(const sound of ['sf:0:52','surge:lead','live:mando','live:pianet','dexed:29','kit:808','kit:brushroom','kit:crossstick']){
+   for(const sound of ['sf:0:52','surge:lead','live:mando','live:pianet','dexed:29','kit:808','kit:brushroom','kit:crossstick','kit:livesticks']){
     const {bytes}=await playReq({action:'audition',sound,root:2})
     if(String(checkAudio(bytes))!==String(measures[sound]))throw Error('Offline mismatch: '+sound)
    }

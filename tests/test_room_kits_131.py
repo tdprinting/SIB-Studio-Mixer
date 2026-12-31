@@ -75,6 +75,13 @@ def test_room_bank_has_independent_performances_and_redistribution_records():
                 assert sr == 44100 and y.ndim == 1 and len(y) > .2*sr
                 assert .1 < np.max(abs(y)) < .95
                 assert abs(y[0]) < .0001 and abs(y[-1]) < .0001
+                if group.startswith("livesticks"):
+                    # Each mic must hear the same strike, including the
+                    # room tail. Never combine separate performances.
+                    keys = src["outputs"][name]
+                    assert len(keys) >= 2
+                    takes = {src["samples"][key][1].split("/")[-1].split("_", 1)[1] for key in keys}
+                    assert len(takes) == 1
                 used.update(src["outputs"][name])
                 hits.add(raw)
             assert len(hits) == 6, group
@@ -85,6 +92,7 @@ def test_room_bank_has_independent_performances_and_redistribution_records():
 @pytest.mark.parametrize("key,label,idea", [
     ("brushroom", "brush room", "slow country ballad"),
     ("crossstick", "cross stick", "piano trap swing"),
+    ("livesticks", "live sticks", "country shuffle"),
 ])
 def test_room_kit_requests_exclusions_edits_and_playback_survive_recall(key, label, idea):
     sound = "kit:" + key
@@ -94,7 +102,10 @@ def test_room_kit_requests_exclusions_edits_and_playback_survive_recall(key, lab
     assert sounds.available(sound) and sound in dict(sounds.catalog("drums"))
     p = E.make_plan(idea+" with "+label+" kit", seed=212, length="loop8")
     assert p["sounds"]["drums"] == sound
-    for voice, threshold in zip(("kick","snare","hat","openhat"), session.KITS[key].layers):
+    velocities = dict(zip(("kick","snare","hat","openhat"), session.KITS[key].layers))
+    if key == "livesticks":
+        velocities["rim"] = 80
+    for voice, threshold in velocities.items():
         rr = {}
         files = [session.kit_file(key, voice, vel, rr) for vel in [threshold-1]*4+[threshold]*4]
         assert files[0] == files[3] and files[4] == files[7] and len(set(files)) == 6
@@ -116,7 +127,7 @@ def test_room_kit_requests_exclusions_edits_and_playback_survive_recall(key, lab
 @pytest.mark.parametrize("kit, alternate, style", [
     ("brushroom", "country", "country"), ("crossstick", "boombap", "boombap"),
     ("dustcut", "boombap", "drill"), ("nightwire", "trap", "melodic_trap"),
-    ("flashpop", "pop", "pop"),
+    ("flashpop", "pop", "pop"), ("livesticks", "roadhouse", "country"),
 ])
 def test_missing_microphone_swaps_only_playback_and_recovers_after_install(kit, alternate, style, monkeypatch):
     from sib_studio.core.beatgen import workstation

@@ -434,7 +434,8 @@ function singerBrief(){
  if(val('idea').trim()||val('themeId'))return true
  const capture=clip||pads.length?phraseRevision:null
  if(val('seed')===''&&capture===null)return false
- return JSON.stringify([val('seed'),val('style'),val('mood'),capture])
+ const band=val('style')==='country'?val('country_feel'):null
+ return JSON.stringify([val('seed'),val('style'),val('mood'),band,capture])
 }
 function checkSingerRetry(){
  if(singerRetry&&singerRetry!==singerBrief())resetSinger()

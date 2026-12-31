@@ -190,6 +190,57 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0):
     return out
 
 
+def band_performance(plan):
+    """Only fresh performances. Imported sources and manual forms own their timing."""
+    if ((plan.get("design") or {}).get("country_groove") == 1
+            and plan.get("humanize", .2) > 0 and not plan["design"].get("lean")):
+        from . import country_lines
+        if country_lines.enabled(plan):
+            return plan["playing"]["country"]
+
+
+def mark_electric(plan, score, chart):
+    """Resolve a picked phrase on a chord tone. Never fill the rest with new notes."""
+    if (not isinstance(score, guitar.Notes) or not score
+            or plan["sounds"].get("melody") not in ("live:twang", "live:clean", "live:bridgegtr")
+            or band_performance(plan) not in ("highway", "radio", "porch", "shuffle")
+            or not active(plan, "melody") or plan.get("vocal_hook")
+            or "chords" in plan.get("edited_parts", ()) or plan["guitar"].get("mode") == "written"):
+        return
+    from . import theory
+    cfg = plan["guitar"]
+    scale = set(theory.scale_notes(plan["root"], plan["scale"]))
+    step = 15./plan["bpm"]
+    last = -99
+    notes = sorted(score)
+    for i, (t, d, m, *_) in enumerate(notes):
+        j = int(t//16)
+        if j in score.solos or not 55 <= m <= 81 or t-last < 36 or not 0 <= j < len(chart):
+            continue
+        bar, pcs, _ = chart[j]
+        if (not bar.has_chords or bar.root_pc is None or d*step < .306
+                or m % 12 not in pcs or t % 16+2 > bar.cut
+                or i+1 < len(notes) and (notes[i+1][0]-t-d)*step < .11):
+            continue
+        prev, hold, source = notes[i-1][:3] if i else (-9, 0, m)
+        gap, distance = (t-prev-hold)*step, source-m
+        # A small gap is a fresh pick from the previous fret. Keep the
+        # intervening silence. Truly connected notes already have a slur.
+        if (cfg["slides"] and 0 < abs(distance) <= 3 and .071 < gap < .385
+                and source % 12 in scale and t % 16 >= 4 and int(prev//16) == j):
+            score.landings[t, m] = ("slide", distance)
+        else:
+            # Approach a minor third from the second by one fret. The
+            # major third and fifth take a whole step from the scale.
+            target = (m-bar.root_pc) % 12
+            below = 1 if target == 3 else 2
+            if (not cfg["bends"] or d*step < .395 or target not in (3, 4, 7)
+                    or (m-below) % 12 not in scale or t % 16 < 4 and not 0 < abs(distance) <= 4):
+                continue
+            score.landings[t, m] = ("bend", -below)
+        last = t
+
+
 def rhythm_guitar(plan, bar, exposed):
     """Let the acoustic ring behind beat three, with a breath at each turnaround.
 
@@ -231,7 +282,7 @@ def sweep_ms(bar, up, width):
     return min((21., 24., 18., 26.)[bar.i % 4], 32./max(1, width))
 
 
-def hand_spacing(bar, beat, up, width, band):
+def hand_spacing(bar, beat, up, width, band, *, rock=False):
     """Milliseconds per string. The bass stroke leads a quicker treble return."""
     # Keep the opening of each phrase recognizable. Let the hand relax
     # on the way into a change, then tighten it for a fast snare roll.
@@ -247,6 +298,9 @@ def hand_spacing(bar, beat, up, width, band):
         pace *= .58
     elif beat:
         pace *= .88
+    if rock:
+        # Open the chord with a wider sweep, especially on the bass side.
+        return min(72., span*pace*(1.22 if up else 1.36))/max(1, width)
     return min(58., span*pace)/max(1, width)
 
 
@@ -376,6 +430,31 @@ def backbeat(plan, bar, strings, grip, low, front, swing):
         light = (not full and phase % 2) or (band == "train" and phase == 0)
         brush(12, 15.65 if band == "porch" else 15.05, -10 if phase == 2 else -7,
               up=phase == 1 and side == 0, light=light)
+    elif band == "highway" and band_performance(plan):
+        if turn and not full:
+            return []
+        # Keep the wrist moving in eighths, missing strings on the way
+        # back down. Let the upper pair ring over the next bass stroke.
+        if turn:
+            brush(0, 9.8, -4)
+        elif (phase+side) % 2 == 0:
+            brush(0, 5.77 if full else 9.75, -6)
+            if full:
+                # A lead figure or a bass pickup already marks the turn.
+                # Save the last downstroke for a gap in both lines.
+                reply = len(front) < 2 and not any(a >= 11 for a, _, _ in low)
+                brush(6, 11.8 if reply else 12.85, -17, up=True, light=True)
+                if reply:
+                    brush(12, 15.25, -10, light=bool(front))
+            elif not any(9 <= t < 12 for t, _, _ in front):
+                brush(10, 13.75, -19, up=True, light=True)
+        else:
+            thumb(0)
+            brush(4, 9.65 if full else 10.15, -5 if full else -10)
+            if full and len(front) < 3:
+                brush(10, 14.5, -17, up=True, light=True)
+            elif not full and not front and phase == 2:
+                brush(12, 15.25, -18, light=True)
     elif not full and turn:
         return []
     elif (phase+side) % 2 and not turn:
@@ -438,12 +517,27 @@ def crosspick(bar, strokes, low, front, swing):
     return [*strokes[:-1], *response]
 
 
-def brush(bar, grip, answer, stop, front, bass, swing, play):
+def brush(bar, grip, answer, stop, front, bass, swing, play, *, shuffle=False):
     """Share the backbeat with the bass, reusing only the written strings."""
     from . import drums
     phase = bar.i % 4
     if len(grip) < 2 or stop < 9:
         return False
+    if shuffle and not answer and not bar.last and swing >= .1 and not bar.guides:
+        # The bass owns one and three. Brush beat two, then let the top
+        # string fall on the late eighth of the next bar. Split the same
+        # grip so a sparse take stays as light as the player asked for.
+        at = drums.apply_swing(6, swing)
+        release = min(stop, 11.9) if phase == 1 else 8.6 if phase == 0 else 7.4
+        room = not any(3.45 <= a < at+.6 or (a < release and b > 4 and abs(m-k) in (0, 1, 11, 13))
+                       for a, b, k in front for m in grip)
+        if phase != 3 and room and any(a < .5 and b > 4 for a, b, _ in bass):
+            if phase == 1:
+                play(grip[:-1], 4, 7.6, -5)
+                play(grip[-1:], 6, release, -7, up=True)
+            else:
+                play(grip, 4, release, -5)
+            return True
     if answer:
         # Two repeated pairs can give us a thumb, a brush and a reply.
         if phase != 0 or len(grip) != 2 or answer < 8:

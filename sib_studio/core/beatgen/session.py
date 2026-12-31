@@ -133,16 +133,19 @@ for _id, _title, _decay, _thresholds in (
 ROOM_KIT_GROUPS = {}
 for _id, _title, _decay, _thresholds, _other in (
     ("brushroom", "Country · Brush room", .208, (90,75,59,65), ("stick","rim","tamb")),
+    ("livesticks", "Country · Live sticks", .209, (89,84,58,68), ("stick","livesticksRim","tamb")),
     ("crossstick", "Rap · Cross stick", .112, (103,83,66,70), ("clap","rim","clave")),
 ):
     _groups = tuple(_id+v for v in ("Kick","Snare","Hat","Openhat"))
-    KITS[_id] = Kit(_title, *_groups, *_other, (0,0,0), _decay, _thresholds)
+    _tuning = (.6, -2.35, -.4) if _id == "livesticks" else (0,0,0)
+    KITS[_id] = Kit(_title, *_groups, *_other, _tuning, _decay, _thresholds)
     ROOM_KIT_GROUPS.update(dict.fromkeys(_groups, _id))
-ROOM_KIT_GROUPS.update(brushroomEdge="brushroom", brushroomSweep="brushroom")
+ROOM_KIT_GROUPS.update(brushroomEdge="brushroom", brushroomSweep="brushroom",
+                       livesticksRim="livesticks")
 
 
 _ALTERNATE_KIT = {"brushroom": "country", "crossstick": "boombap", "dustcut": "boombap",
-                  "nightwire": "trap", "flashpop": "pop"}
+                  "nightwire": "trap", "flashpop": "pop", "livesticks": "roadhouse"}
 
 
 def kit_installed(key):
@@ -174,6 +177,10 @@ def _kit_choices(style, feel, *, focused=False):
     if style == "country":
         if feel == "trap":
             return ("melodic_trap", "dryroom", "wideclap")
+        if focused and feel == "shuffle":
+            return ("country", "livesticks", "livesticks")
+        if focused and feel in ("radio", "highway"):
+            return ("country", "roadhouse", "livesticks")
         if feel == "radio":
             return ("roadhouse", "country")
         # Train rolls need the matching velocity curve before the wire
@@ -489,7 +496,7 @@ def kit_file(style, voice, velocity, counts, *, country_feel=None, inside_kick=F
     """Select a microphone take. Auditions can advance the kit without decoding it."""
     kit = KITS[style]
     shells = ("brush" if style in ("lofi","pluggnb","country","brushroom") else "room" if style in
-              ("rnb","pop","westcoast","afro","latin_trap","softroom","roadhouse","flashpop") else "dry")
+              ("rnb","pop","westcoast","afro","latin_trap","softroom","roadhouse","livesticks","flashpop") else "dry")
     group = getattr(kit, voice, None) if voice in ("kick", "snare", "clap", "hat", "openhat", "rim", "perc") else {
         "snap": "slap", "crash": "crash", "cowbell": "cowbell", "shaker": "shaker", "logdrum": "djembe",
         "htom": shells+"htom", "ltom": shells+"ltom", "ride": shells+"Ride",

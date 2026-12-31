@@ -78,6 +78,8 @@ def drums_bus(d, sr, plan, hits=()):
                and plan.get("style") in (*song_lead.RAP, *song_lead.SOUL))
     strokes = production_mix.kit_attacks(plan, hits, sr)
     mic = production_mix.kit_presence(plan)
+    road = (band and plan["sounds"]["drums"] in ("kit:country", "kit:roadhouse")
+            and country_player.band_performance(plan) == "highway")
     send = sends.route(plan, "drums")
     for v, a in d.items():
         a = _fit(a, n)
@@ -87,7 +89,12 @@ def drums_bus(d, sr, plan, hits=()):
             a = a[:, :1]
         if v == "kick":
             a = dsp.highpass(a, sr, 30)
-            if wire:
+            if road:
+                # The felt beater and the electric bass overlap around
+                # 145 Hz. Keep the pick audible under the backbeat.
+                a = _eq(a, sr, ("lowshelf", 70, -.75, .8), ("peak", 145, -2.65, 1.15),
+                        ("peak", 345, -1.6, 1.22), ("peak", 3120, 2.65, .86))
+            elif wire:
                 # This shorter beater already has a quiet low end.
                 a = _eq(a, sr, ("peak", 84, -1.6, 1.1))
             elif brushes:
@@ -96,7 +103,7 @@ def drums_bus(d, sr, plan, hits=()):
                 a = _eq(a, sr, ("peak", 153, -2.8, 1.35), ("peak", 350, -2., 1.2))
             else:
                 a = _eq(a, sr, ("lowshelf", 60, 2.0, 0.7), ("peak", 350, -3.0, 1.2), ("peak", 4000, 2.0, 1.0))
-            a = dsp.transient_shaper(a, sr, attack_db=.65 if brushes else 1.25 if support else 3.0)
+            a = dsp.transient_shaper(a, sr, attack_db=.65 if brushes else 1.35 if road else 1.25 if support else 3.0)
             production_mix.kick_attack(plan, a, hits, sr)
             g = 1.0
         elif v in ("snare", "clap", "snap"):
@@ -246,12 +253,23 @@ def drums_bus(d, sr, plan, hits=()):
                     g *= .84
             elif v == "rim":
                 g *= .86
+        if natural and plan["sounds"]["drums"] == "kit:livesticks":
+            # Match the close mics to the quieter overheads. Save a little
+            # of the room for the two backbeats, leaving the kick dry.
+            g *= {"hat": 1.43, "kick": 1.16, "snare": .86, "rim": .71, "openhat": 1.14}.get(v, 1.)
+            if send.room == "auto" and v in ("snare", "rim"):
+                room_send += a*.42
+        if road:
+            g *= {"kick": .815, "rim": .92, "hat": .91, "openhat": .91}.get(v, 1.)
+            if send.room == "auto" and v in ("snare", "rim"):
+                room_send += a*.58
         bus += a * g
         del a
     if send.level:
         decay = {"close": .47, "hall": 1.25}.get(send.room, .8)
+        return_level = .42 if road and send.room == "auto" else .25
         bus += dsp.reverb(room_send, sr, decay_s=decay, predelay_ms=8, size=0.4, mix=1.0, wet_only=True,
-                          low_cut=300, high_cut=8000, partitioned=studio_depth.active(plan)) * (.25*send.level)
+                          low_cut=300, high_cut=8000, partitioned=studio_depth.active(plan)) * (return_level*send.level)
     del room_send
     if modern and not natural:
         bus *= .68
@@ -312,6 +330,8 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
         from . import country_lines
         if country_lines.enabled(plan):
             ir = studio_depth.tracking_room(sr, band == "brushes")
+    road = (ir is not None and band == "highway" and guitar.active(plan, kind)
+            and country_player.band_performance(plan) == "highway")
     room = functools.partial(send.reverb, plan=plan, partitioned=studio, ir=ir)
     lead_clock = None
     if (kind == "melody" and send.echo and echo_pocket.enabled(plan)
@@ -342,7 +362,8 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
         if not send.dry and any(k in plan["sounds"].get("chords", "") for k in ("pad", "choir", "rage", ":89", ":94", ":99", ":90")):
             a = dsp.chorus(a, sr, mix=0.2)
         a = dsp.stereo_width(a, 1.35)
-        a = room(a, sr, decay_s=1.55 if recorded else 2.2, predelay_ms=20, mix=.14 if recorded else .22)
+        a = room(a, sr, decay_s=1.55 if recorded else 2.2, predelay_ms=20,
+                 mix=.22 if road or not recorded else .14)
         if natural:
             a = _pan(a,-.18)
         depth = .32 if production_mix.active(plan) else .6
@@ -435,7 +456,7 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
             decay = max(1.45, min(2.55, beats*60/plan["bpm"]))
             a = room(a, sr, decay_s=round(decay, 2), predelay_ms=34, mix=.26 if dark else .195)
         else:
-            a = room(a, sr, decay_s=1.6, predelay_ms=30, mix=0.16)
+            a = room(a, sr, decay_s=1.6, predelay_ms=30, mix=.30 if road else .16)
         a = dsp.stereo_width(a, 1.2)
         a = a * (1 - 0.3 * (1 - duck))
     if plan.get("direction"):

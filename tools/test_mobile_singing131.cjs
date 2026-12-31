@@ -19,9 +19,10 @@ const env={$,C,all:()=>[],metadata(){},clearTheme(){$('#themeId').value=''},val:
  async request(data){sent.push(data);return {takes:[{plan:{bpm:100}}]}}}
 const api=new Function(...Object.keys(env),
  'let initialPreset=true,clip,drumClip,pads=[],phraseRevision=0,rec,micPending,busy=false,history=[];\n'+
+ grab('function bandClock(', 'function metadata(')+
  grab('let inherited=','function clearTheme(')+grab('function values()',"$('#compose').onsubmit=")+
  grab('function resetSinger()','function clearTransport(')+grab('function resetGuide()','async function phraseData()')+
- '\nreturn {preset,values,resetSinger,resetLayers,submit,attach,setPads(v){pads=v;captureFields()}}')(...Object.values(env))
+ '\nreturn {preset,values,countryControls,resetSinger,resetLayers,submit,attach,setPads(v){pads=v;captureFields()}}')(...Object.values(env))
 const singing=on=>{$('#beatVocals').checked=on;$('#beatVocals').onchange()}
 api.preset('');api.preset('0');api.resetLayers()
 assert.equal(api.values().options.beat_vocals,false)
@@ -63,6 +64,24 @@ singing(true)
 api.resetLayers()
 assert.equal(api.values().options.beat_vocals,false)
 assert.equal(api.values().options.environment,'off')
+api.preset('')
+$('#style').value='country'
+$('#direction').value='late'
+for(const feel of ['brushes','highway','trap']){
+ $('#country_feel').value=feel
+ api.countryControls()
+ const {options,edit}=api.values()
+ assert.equal(options.country_feel,feel)
+ assert.equal(options.beat_vocals,false)
+ assert.equal(options.environment,'off')
+ assert.equal(edit.voice,undefined)
+ assert.equal(options.direction,undefined)
+}
+$('#style').value='rap'
+api.countryControls()
+assert.equal($('#country_feel').value,'auto')
+assert.equal(api.values().options.country_feel,undefined)
+assert.equal(api.values().options.direction,'late')
 async function retries(){
  async function sameIdea(){
   singing(true)
@@ -100,6 +119,13 @@ async function retries(){
  await sameIdea()
  $('#style').value='country'
  assert.equal(api.values().options.beat_vocals,false)
+ $('#country_feel').value='highway'
+ api.countryControls()
+ await sameIdea()
+ assert.equal(sent.at(-1).options.country_feel,'highway')
+ $('#country_feel').value='brushes'
+ assert.equal(api.values().options.beat_vocals,false)
+ assert.equal(api.values().edit.voice,undefined)
  await sameIdea()
  $('#mood').value='bright'
  assert.equal(api.values().options.beat_vocals,false)
@@ -127,5 +153,5 @@ async function retries(){
  api.setPads([])
  assert.equal(api.values().options.beat_vocals,false)
 }
-retries().then(()=>console.log('PASS instrumental startup, explicit singing, seed and recording retries, independent ambience'))
+retries().then(()=>console.log('PASS instrumental startup, explicit singing, seed and recording retries, Country band changes, independent ambience'))
  .catch(error=>{console.error(error);process.exitCode=1})
