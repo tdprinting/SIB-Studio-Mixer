@@ -679,6 +679,67 @@ def finish_audio(audio: np.ndarray, sr: int, profile: str = "auto", *,
     )
 
 
+def metrics_dict(plan: dict | None, audio: np.ndarray | None, sr: int) -> dict:
+    """Return JSON-serializable mastering telemetry & normalized 5-band spectrum for Desktop/Mobile UI."""
+    cfg = config(plan) if plan else {"profile": "auto", "chorus_bloom": True, "unmask": True}
+    is_on = active(plan) if plan else True
+    prof = resolve_profile(plan, cfg["profile"])
+    cur_key = cfg["profile"] if (is_on or (plan and plan.get("finisher"))) else "off"
+
+    if audio is not None and len(audio):
+        m = analyze_mix(audio, sr)
+    else:
+        m = MixMetrics(-60.0, -60.0, 0.0, 1.0, 0.0, {name: -60.0 for name, *_ in _BANDS})
+
+    mid_db = m.bands_db.get("Mid", -30.0)
+    band_rows = []
+    for idx, (name, lo, hi, center_hz) in enumerate(_BANDS):
+        db = float(m.bands_db.get(name, -60.0))
+        rel = db - mid_db
+        target_rel = float(prof.spectral_target[idx])
+        # Map relative dB (-16..+8 dB around Mid) cleanly into [0.08, 0.96] visual bar height
+        norm = float(np.clip((rel + 14.0) / 22.0, 0.06, 0.96)) if mid_db > -55.0 else 0.08
+        target_norm = float(np.clip((target_rel + 14.0) / 22.0, 0.06, 0.96))
+        hz_lbl = f"{int(lo)}–{int(hi)} Hz" if hi < 1000 else f"{int(lo) if lo < 1000 else f'{lo/1000:.1f}k'}–{hi/1000:.1f}k"
+        band_rows.append({
+            "name": name,
+            "hz": hz_lbl,
+            "centerHz": center_hz,
+            "db": round(db, 1),
+            "relDb": round(rel, 1),
+            "norm": round(norm, 3),
+            "targetNorm": round(target_norm, 3),
+        })
+
+    return {
+        "active": bool(is_on),
+        "profile": cur_key,
+        "resolved": prof.key,
+        "resolvedLabel": prof.label,
+        "description": prof.description,
+        "chorusBloom": bool(cfg["chorus_bloom"]),
+        "unmask": bool(cfg["unmask"]),
+        "targetLufs": prof.target_lufs,
+        "ceilingDb": prof.ceiling_db,
+        "chorusLiftDb": prof.chorus_lift_db,
+        "chorusWidthBoost": round(prof.chorus_width_boost * 100),
+        "lufs": round(m.lufs, 1),
+        "truePeakDb": round(m.true_peak_db, 1),
+        "crestDb": round(m.crest_db, 1),
+        "stereoWidth": round(m.stereo_width * 100),
+        "correlation": round(m.correlation, 2),
+        "bands": band_rows,
+    }
+
+
+def ab_bypass_mix(plan: dict, unit_proc: dict, fx_stem: np.ndarray | None, sr: int, sps: float,
+                  mutes=None) -> np.ndarray:
+    """Fast (<0.3s) legacy/bypassed comparison master from cached unit stems for instant Before/After A/B."""
+    from . import engine as E
+    raw_plan = change(plan, profile="off")
+    return E.master_from_processed(raw_plan, unit_proc, fx_stem, sr, sps, mutes=mutes)
+
+
 def inspect_mix(plan: dict, audio: np.ndarray, sr: int) -> str:
     """Build a human-readable Studio Finisher status & mastering readout for an already-rendered mix."""
     cfg = config(plan)

@@ -305,7 +305,7 @@ def matched(plans, passage):
     return dict(sr=rate, matched=list(compare.MONITORS), shared=common, part=passage)
 
 
-def render(p,part,sr=24000,stems=False,recording=False,master=False):
+def render(p,part,sr=24000,stems=False,recording=False,master=False,*,report_out=None):
     original=p
     p=portable(p)
     sps=15/p["bpm"]
@@ -356,6 +356,8 @@ def render(p,part,sr=24000,stems=False,recording=False,master=False):
             return sr
         audio=E.render_mix(p,sr,progress,recording=recording)
     write_audio("output.wav",audio,sr,p,"PCM_24" if recording or master else "PCM_16")
+    if isinstance(report_out, dict):
+        report_out.update(E.finisher.metrics_dict(original, audio, sr))
     return sr
 
 
@@ -433,6 +435,15 @@ def handle(req):
         rates=export_rates(p)["stems" if action=="stems" else "mix"]
         sr=req.get("sr",rates[0] if rates else 24000)
         return dict(sr=render(p,"full",sr,stems=action=="stems",recording=action=="recording",master=action=="master"))
+    if action=="finisher_ab":
+        part=req.get("part","full")
+        passages=compare.passages(p)
+        if part!="full" and part not in passages:
+            part="Hook" if "Hook" in passages else next(iter(passages),"full")
+        raw_p=E.finisher.change(p,profile="off")
+        metrics={}
+        sr=render(raw_p,part,req.get("sr",24000),report_out=metrics)
+        return dict(sr=sr,part=part,finisher=metrics)
     result=dict(takes=[data_for(take) for take in plans])
     part=req.get("part","full")
     if action=="compare" or (len(plans)>1 and part!="full" and compare.shared(plans)):
@@ -442,7 +453,10 @@ def handle(req):
         if part!="full" and part not in passages:
             part="Hook" if "Hook" in passages else next(iter(passages),"full")
         result["part"]=part
-        result["sr"]=render(p,part,req.get("sr",24000))
+        metrics={}
+        result["sr"]=render(p,part,req.get("sr",24000),report_out=metrics)
+        if metrics:
+            result["finisher"]=metrics
     if action=="compose":
         memory.remember_song(p)
         result["memory"]=memory.data

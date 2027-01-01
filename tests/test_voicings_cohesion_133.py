@@ -463,3 +463,68 @@ def test_studio_finisher_workstation_settings_and_render_parity(tmp_path):
     assert wav_report.after.true_peak_db <= -1.35
 
 
+def test_visual_studio_finisher_desktop_widget_and_mobile_ab_endpoints(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from sib_studio.core.beatgen import finisher, mixing as M
+    from sib_studio.gui.finisher_panel import StudioFinisherPanel
+    import mobile.studio as mobile_studio
+
+    monkeypatch.setattr(mobile_studio, "TMP", tmp_path)
+
+    app = QApplication.instance() or QApplication([])
+    p = workstation.compose(False, idea="90s country neon moon slow two-step", seed=1992, length="loop")[0]
+    sr = 16000
+    units = E.render_units(p, sr=sr)
+    sps = 15.0 / p["bpm"]
+    n = max(len(a) for a in units.values())
+    fx = M.transition_track(p, E.sections(p), sps, n, sr)
+    finished = E.master_from_processed(p, units, fx, sr, sps)
+    raw = finisher.ab_bypass_mix(p, units, fx, sr, sps)
+    assert raw.shape == finished.shape and np.isfinite(raw).all()
+    assert not np.allclose(raw, finished)
+
+    # Desktop StudioFinisherPanel telemetry, paint, profile cards & A/B signals
+    panel = StudioFinisherPanel()
+    panel.resize(420, 380)
+    panel.toggle_btn.setChecked(True)
+    data = finisher.metrics_dict(p, finished, sr)
+    assert data["active"] and data["resolved"] == "nashville_warm"
+    assert len(data["bands"]) == 5
+    panel.update_state(data, ab_raw=False)
+    assert "Nashville Warm" in panel.toggle_btn.text()
+    assert panel.profile_cards["auto"].isChecked()
+    # Render custom QPainter spectrum offscreen cleanly
+    pix = panel.spectrum.grab()
+    assert pix.width() > 0 and pix.height() > 0
+
+    picked = []
+    ab_states = []
+    panel.profile_selected.connect(picked.append)
+    panel.ab_toggled.connect(ab_states.append)
+    panel.profile_cards["radio_gloss"].click()
+    panel.ab_btn.click()
+    assert picked == ["radio_gloss"]
+    assert ab_states == [True]
+
+    # Mobile worker returns finisher telemetry on render & supports finisher_ab
+    res = mobile_studio.handle({
+        "action": "render",
+        "plan": E.serializable_plan(p),
+        "part": "full",
+        "sr": 16000,
+    })
+    assert "finisher" in res and len(res["finisher"]["bands"]) == 5
+    assert res["finisher"]["resolved"] == "nashville_warm"
+
+    ab_res = mobile_studio.handle({
+        "action": "finisher_ab",
+        "plan": E.serializable_plan(p),
+        "part": "full",
+        "sr": 16000,
+    })
+    assert ab_res["sr"] == 16000
+    assert ab_res["finisher"]["active"] is False
+    assert len(ab_res["finisher"]["bands"]) == 5
+
+
+

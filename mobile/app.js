@@ -546,6 +546,7 @@ function playResult(data,index,part,group,resume){
  const detail=[band||C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' · ')
  const loop=resume?.loop??(part!=='full'||p.length.startsWith('loop')&&!p.custom_sections)
  transport(monitorAudio(mode),title,detail,tag,loop,resume)
+ renderFinisherCard(info,result.finisher,part,index,audio,title,detail,tag)
  session.hasPending=editor(info,C,(ops,section=part,notice)=>rerender(ops,section,index,true,notice),
    section=>section===part?$('#restart').click():shared?.includes(section)?compareTakes(section):rerender({},section),part,history.length?undo:null,
    req=>audition({plan:p,action:'listen',...req}),guard(async liked=>{
@@ -630,11 +631,125 @@ $('#restart').onclick=()=>resumePlayback(true)
 $('#loop').onclick=()=>{player.loop=!player.loop;$('#loop').setAttribute('aria-pressed',player.loop)}
 $('#seek').oninput=e=>{if(player.duration)player.currentTime=player.duration*+e.target.value/1000}
 
+function renderFinisherCard(info,metrics,part,index,finishedAudio,title,detail,tag){
+ const host=$('#finisherHost');if(!host)return
+ host.replaceChildren()
+ const p=info?.plan;if(!p)return
+ const card=el('details','','finisher-card')
+ const m=metrics||{active:p.design?.studio_finisher===1&&p.finisher?.profile!=='off',profile:p.finisher?.profile||'auto',resolvedLabel:'Auto',lufs:-12,truePeakDb:-1.4,crestDb:12,stereoWidth:50,correlation:0.75,chorusBloom:p.finisher?.chorus_bloom??true,unmask:p.finisher?.unmask??true,bands:[]}
+ const sum=el('summary')
+ icon(sum,'spark')
+ const sumTitle=el('span','Studio Finisher · '+(m.active?(m.profile==='auto'?'Auto ('+m.resolvedLabel+')':m.resolvedLabel):'Bypassed'))
+ const pill=el('span',m.lufs>-55?m.lufs.toFixed(1)+' LUFS':'—','finisher-pill')
+ sum.append(sumTitle,pill)
+ card.append(sum)
+
+ const body=el('div')
+ const desc=el('p',m.description||'Post-generation mix unmasking, Chorus Bloom, adaptive spectral EQ and commercial mastering.')
+ body.append(desc)
+
+ let abRaw=false,rawBlob=null,rawMetrics=null
+ const abBtn=btn('A/B: Finished',guard(async()=>{
+  if(!m.active||busy)return
+  if(!abRaw){
+   if(!rawBlob){
+    const res=await request({action:'finisher_ab',plan:p,part})
+    rawBlob=new Blob([res.bytes],{type:'audio/wav'})
+    rawMetrics=res.finisher||m
+   }
+   abRaw=true
+   card.classList.add('is-raw')
+   abBtn.textContent='A/B: Raw (Before)'
+   abBtn.setAttribute('aria-pressed','true')
+   paintTelemetry(rawMetrics)
+   transport(rawBlob,title,detail,tag+' · RAW A/B',player.loop,{position:player.currentTime,paused:player.paused,stay:true})
+  }else{
+   abRaw=false
+   card.classList.remove('is-raw')
+   abBtn.textContent='A/B: Finished'
+   abBtn.setAttribute('aria-pressed','false')
+   paintTelemetry(m)
+   transport(finishedAudio,title,detail,tag,player.loop,{position:player.currentTime,paused:player.paused,stay:true})
+  }
+ }),'finisher-ab')
+ abBtn.disabled=!m.active
+ abBtn.setAttribute('aria-pressed','false')
+
+ const bypassBtn=btn(m.active?'Bypass':'Enable Auto',()=>rerender({settings:{finisher_profile:m.active?'off':'auto'}},part,index,true,m.active?'Studio Finisher bypassed':'Studio Finisher enabled'))
+ const topRow=el('div','','row equal');topRow.append(abBtn,bypassBtn);body.append(topRow)
+
+ const specs=[['auto','Auto (Match)','Match genre'],['nashville_warm','Nashville Warm','-11.6 LUFS'],['radio_gloss','Radio Gloss','-10.8 LUFS'],['modern_punch','Modern Punch','-10.4 LUFS'],['analog_tape','Analog Tape','-11.4 LUFS'],['vocal_ready','Vocal-Ready','-13.2 · Open']]
+ const grid=el('div','','finisher-grid')
+ for(const [key,name,sub] of specs){
+  const b=btn('',()=>rerender({settings:{finisher_profile:key}},part,index,true,'Studio Finisher · '+name),'finisher-prof')
+  b.append(el('strong',name),el('small',sub))
+  b.setAttribute('aria-pressed',String(m.active&&m.profile===key))
+  grid.append(b)
+ }
+ body.append(grid)
+
+ const metricsBox=el('div','','finisher-metrics')
+ const specBox=el('div','','finisher-spec')
+ body.append(metricsBox,specBox)
+
+ function paintTelemetry(d){
+  if(!d)return
+  pill.textContent=(abRaw?'RAW ':'')+(d.lufs>-55?d.lufs.toFixed(1)+' LUFS':'—')
+  metricsBox.replaceChildren()
+  const stats=[
+   ['Loudness',d.lufs>-55?d.lufs.toFixed(1):'—','LUFS'],
+   ['True Peak',d.truePeakDb>-55?d.truePeakDb.toFixed(1):'—','dBTP'],
+   ['Punch',d.crestDb?d.crestDb.toFixed(1):'—','dB crest'],
+   ['Width',(d.stereoWidth??0)+'%','Corr '+(d.correlation>=0?'+':'')+(d.correlation??0).toFixed(2)]
+  ]
+  for(const [k,v,s] of stats){
+   const box=el('div','','finisher-stat')
+   box.append(el('span',k),el('strong',v),el('small',s))
+   metricsBox.append(box)
+  }
+  specBox.replaceChildren()
+  for(const row of (d.bands||[])){
+   const col=el('div','','finisher-band')
+   const wrap=el('div','','finisher-barwrap')
+   const bar=el('div','','finisher-bar')
+   bar.style.height=Math.round(Math.max(8,Math.min(100,(row.norm||0.1)*100)))+'%'
+   wrap.append(bar)
+   if(d.active&&!abRaw){
+    const tick=el('div','','finisher-target')
+    tick.style.bottom=Math.round(Math.max(6,Math.min(96,(row.targetNorm||0.5)*100)))+'%'
+    wrap.append(tick)
+   }
+   col.append(wrap,el('small',row.name))
+   specBox.append(col)
+  }
+ }
+ paintTelemetry(m)
+
+ if(m.active){
+  for(const [key,caption,val] of [['finisher_bloom','Chorus bloom',m.chorusBloom],['finisher_unmask','Lead & kick unmasking',m.unmask]]){
+   const chk=Object.assign(el('input'),{type:'checkbox',checked:!!val})
+   chk.onchange=()=>rerender({settings:{[key]:chk.checked}},part,index,true,caption+(chk.checked?' on':' off'))
+   const sw=el('label',caption,'switch');sw.prepend(chk);body.append(sw)
+  }
+ }
+ body.append(btn('Export 24-bit Mastered WAV',guard(async()=>{
+  const render=async sr=>{
+   const data=await request({action:'master',plan:p,part:'full',sr})
+   const file=new File([data.bytes],filename(takeTitle(p))+' - Master.wav',{type:'audio/wav'})
+   sheet('Studio master · 24-bit WAV',el('p',[file.name,(file.size/1e6).toFixed(1)+' MB',data.sr+' Hz'].join(' · ')),shareExport(file,'Share or save to Files'))
+  }
+  await chooseRate(info,'master','Studio master · 24-bit WAV',render)
+ }),'main'))
+
+ card.append(body)
+ host.append(card)
+}
+
 function clearEditor(){
  resetSinger()
  history=[]
  player.dataset.songOffset='0'
- for(const k of ['#takeTabs','#monitor','#locations','#edits','#songActions','#voiceControl','#project'])$(k).replaceChildren()
+ for(const k of ['#takeTabs','#monitor','#locations','#edits','#songActions','#voiceControl','#project','#finisherHost'])$(k).replaceChildren()
 }
 function resetSinger(){
  const toggle=$('#beatVocals')

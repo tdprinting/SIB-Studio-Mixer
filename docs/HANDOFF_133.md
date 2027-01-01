@@ -120,4 +120,16 @@ Following candid stem-by-stem audio auditing of `1.33.0`, `1.33.1` resolves the 
      5. **Commercial Loudness & True-Peak Protection**: Hook-weighted LUFS calibration (`-10.4` to `-13.2 LUFS`) with `-1.4 dBTP` true-peak ceiling and structured `FinishingReport`.
    - Profiles: `auto` (genre-matched), `nashville_warm`, `radio_gloss`, `modern_punch`, `analog_tape`, `vocal_ready`, and `off` (bypass).
    - Exposed in Desktop Beat Maker (`Studio Finisher` submenu + `Inspect Finishing Report…` dialog), Mobile Studio (`Mix & Master Finisher` in `workstation.settings()`), Python APIs (`finish_plan`, `finish_audio`, `finish_wav`), and CLI (`python -m sib_studio.core.beatgen.finisher`).
-6. **Verification**: Expanded `tests/test_voicings_cohesion_133.py` (**51 passed**), verified core beatgen, render parity, desktop UI, and print-dynamics regression suites green, auditioned Before vs. After Studio Finisher WAVs by ear across 4 genres, and rebuilt `build/phone/site`.
+6. **Verification**: Expanded `tests/test_voicings_cohesion_133.py` (**52 passed**), verified core beatgen, render parity, desktop UI, mobile worker, and print-dynamics regression suites green, auditioned Before vs. After Studio Finisher WAVs by ear across 4 genres, and rebuilt `build/phone/site`.
+
+---
+
+## 8. What Changed in 1.33.2 · Visual Studio Finisher Mastering Panel (Desktop & Mobile)
+
+- **Desktop Beat Maker (`sib_studio/gui/finisher_panel.py`, `sib_studio/gui/beatmaker_panel.py`)**:
+  - New collapsible `StudioFinisherPanel` mounted directly inside Beat Maker's generated result view (showing active profile + live LUFS even when collapsed).
+  - **Instant Before / After A/B toggle**: Lazily builds and caches the raw bypassed mix via `finisher.ab_bypass_mix()` and swaps `BeatPlayback` live at the exact playhead position with zero interruption while updating all meters and the 5-band spectrum.
+  - **2×3 Interactive Profile Cards** (`Auto`, `Nashville Warm`, `Radio Gloss`, `Modern Punch`, `Analog Tape`, `Vocal-Ready`) + **Bypass** pill, **4-metric telemetry strip** (`Loudness LUFS`, `True Peak dBTP`, `Punch Crest`, `Stereo Width & Correlation`), custom `QPainter` **5-Band Spectral Balance** analyzer (`SpectrumMeterWidget`) with studio target reference ticks, **Chorus Bloom** & **Lead/Kick Unmasking** toggles, **Export Mastered WAV…**, and **Master WAV File…** (standalone external WAV mastering dialog).
+- **Mobile Studio (`mobile/studio.py`, `mobile/app.js`, `mobile/index.html`, `mobile/studio.css`)**:
+  - Added live `finisher` telemetry (`finisher.metrics_dict()`) to mobile render payloads and a dedicated `action="finisher_ab"` endpoint.
+  - Added the collapsible **Studio Finisher** card right in the Mobile Session tab with live LUFS pill, Before/After A/B toggle, 6 profile cards, 4-stat telemetry strip, 5-band CSS spectral balance bars with target ticks, stage switches, and one-tap **Export 24-bit Mastered WAV**.

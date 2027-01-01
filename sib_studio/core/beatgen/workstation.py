@@ -229,7 +229,10 @@ def catalog():
         directions={k:v.name for k,v in E.production.DIRECTIONS.items()},
         progressions={**{k:v[0] for k,v in E.T.NAMED_PROGRESSIONS.items()}, **E.country.CHANGES},
         qualities=E.T.QUALITY_LABELS, chordRhythms=E.T.CHORD_RHYTHMS,
-        monitors=compare.MONITORS, masks=E.sends.MASKS, sendParts=E.sends.PARTS)
+        monitors=compare.MONITORS, masks=E.sends.MASKS, sendParts=E.sends.PARTS,
+        finisherChoices={k: {"label": v[0], "tip": v[1]} for k, v in E.finisher.CHOICES.items()},
+        finisherProfiles={k: {"label": p.label, "lufs": p.target_lufs, "desc": p.description}
+                          for k, p in E.finisher.PROFILES.items()})
 
 
 def _short(labels):
