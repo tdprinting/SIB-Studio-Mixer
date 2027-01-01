@@ -42,6 +42,12 @@ COUNTRY_UPRIGHT = 6
 TINE_PIANO = 7
 SOFT_BASS = 8
 PIANO_HAND = 9
+SECTION_BLEND = 10
+BAND_TOUCH = 11
+TEXTURE_TOUCH = 12
+BRASS_TOUCH = 13
+BRASS_PUSH = 14
+BRASS_DRIVE = 15
 
 
 def enabled(plan, part):
@@ -57,6 +63,17 @@ def alignment(plan, part, sound=None):
     if sound is not None:
         plan = dict(plan, sounds=dict(plan["sounds"], **{part: sound}))
     design = plan.get("design") or {}
+    if plan.get("director"):
+        from . import director_color
+        if isinstance(plan["director"], dict) and plan["director"].get("brass_touch"):
+            from . import director_horns
+            if key := director_horns.voice(plan, part):
+                return key
+        player = director_color.player(plan, part)
+        if director_color.texture(plan, player):
+            return TEXTURE_TOUCH
+        if player in director_color.PIANOS + director_color.BARS + ("clean", "tapekeys"):
+            return BAND_TOUCH
     if (design.get("voice_leading") == 1 and plan.get("humanize", .2) > 0
             and part not in plan.get("edited_parts", ())
             and plan["sounds"].get(part) in ("live:grand", "live:piano", "live:c5grand", "live:felt")):
@@ -78,7 +95,7 @@ def alignment(plan, part, sound=None):
         from . import song_lead, songcraft
         if song_lead.active(plan):
             if design.get("bow_lines") == 1 and enabled(plan, part):
-                return SECTION_BOW
+                return SECTION_BLEND if design.get("session_touch") == 1 else SECTION_BOW
             # Drill and other styles without a Studio depth control don't
             # have the bow_lines flag. Respect an explicit detached attack.
             if not songcraft.supported(plan) and not re.search(

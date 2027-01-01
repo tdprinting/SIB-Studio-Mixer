@@ -1,5 +1,5 @@
 // Compare live Pyodide generation and MIDI/PCM with the same checkout on Windows.
-// node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ [--webkit] [--all | --ranked | --country | --masters | --phrasing]
+// node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ [--webkit] [--all | --ranked | --country | --masters | --phrasing] [--director]
 const {chromium,webkit}=require('playwright-core')
 const {spawn}=require('node:child_process')
 const {createInterface}=require('node:readline')
@@ -156,8 +156,45 @@ const wk=process.argv.includes('--webkit')
     cases.push(['24-bit master · '+name,options,null,true])
    }
   }
-  for(const [name,options,rankedPart,master,part] of cases){
-   const data=await page.evaluate(async ({options,rankedPart,master,part})=>{
+  if(process.argv.includes('--director')){
+   for(const [,options] of cases)if(!options.vocal_fixture)options.director='auto'
+   for(const [director,idea] of [
+    ['space','Dark trap. Clavinet lead, plucked string answers. Three repeated notes and room to rap.'],
+    ['lift','A four-note falling piano hook with tenor sax answers. Save the hats for the hook.'],
+    ['pulse','Rap beat with a picked guitar lead and punchy drums. Add a two-stage hook.']
+   ])cases.push(['Beat Director · '+director,{idea,director,seed:3425,style:'trap',flow:'auto',
+    length:'auto_song',beat_vocals:false,environment:'off'},'Hook'])
+   const pin={
+    bpm:136,root:7,scale:'minor',style:'trap',half:true,
+    shape:{version:1,bars:Array.from({length:32},(_,i)=>i<2?[0,0,0,2,0]:[6,5,4,5,0]),
+     sections:[[0,4,0,0],[4,8,2,1],[12,8,1,0],[20,8,2,1],[28,4,4,0]]},
+    music:{pace:'pair',accents:Array(32).fill(1),low:[1,2,1]},
+    kit_profile:{kick:[2,-4],hand:[1,2,-12],hat:[-5]},
+    balance:[2,3,0,-4,-8,4],
+    staging:{version:1,kind:'handoff',cues:[[0,4,'expose'],[12,4,'distant'],[24,4,'double']]}
+   }
+   const directorSong={style:'trap',director:'auto',length:'auto_song',palette:'session',seed:143,
+    beat_vocals:false,environment:'off'}
+   cases.push(['Director · pinned verse',{...directorSong,
+    idea:'Full trap. Three note falling one-bar piano riff. Grand piano lead and long 808.'},
+    null,false,'Verse',{pin}])
+   for(const edit of ['Trade the lead in the last hook','Vary melody in the last hook',
+      'Lower bass 2 dB and filter chords in the last hook'])
+    cases.push(['Director · '+edit,{...directorSong,
+     idea:'full song, grand piano lead, clean electric guitar answers'},null,false,'Final hook',{edit}])
+   for(const [mode,idea,part] of [
+    [1,'Chop the lead in the last hook','Final hook'],
+    [2,'Pitch drop on the lead in hooks','Opening hook'],
+    [3,'Scratch the lead in the first hook','Opening hook']
+   ])cases.push(['Director · '+idea,{...directorSong,seed:7294,idea:'Dark trap song. '+idea+'.'},
+                null,false,part,{cut:mode}])
+   cases.push(['Director · jazz',{...directorSong,
+    idea:'Swinging jazz piano lead, Stage 73 chords, tenor sax replies.'},null,false,'Final hook'])
+   cases.push(['Director · horns',{...directorSong,
+    idea:'Short brass stabs, open trumpet lead. Snare on 3.'},null,false,'Hook'])
+  }
+  for(const [name,options,rankedPart,master,part,recipe] of cases){
+   const data=await page.evaluate(async ({options,rankedPart,master,part,recipe})=>{
     const b64=bytes=>{
      let s=''
      for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384))
@@ -180,9 +217,17 @@ const wk=process.argv.includes('--webkit')
      }
      return {options,part:rankedPart,ranked}
     }
+    const settings={}
+    if(recipe?.pin){
+     const book=await workerRequest({action:'study',op:'save',value:recipe.pin})
+     settings.memory=book.memory
+     settings.study=1
+     settings.studyExpected=book.memory.guides[0]
+    }
+    if(recipe?.edit)settings.edit={directionEdit:recipe.edit}
     const first=await workerRequest(options.vocal_fixture?
      {action:'render',plan:options.score,part:options.full_song?'Final hook':'full'}:
-     {action:'compose',options,part:part||(options.length==='loop'?'full':'Hook')})
+     {action:'compose',options,...settings,part:part||(options.length==='loop'?'full':'Hook')})
     if(part&&first.part!==part)throw Error('Missing section '+part)
     const {plan,substitutions}=first.takes[0]
     if(Object.keys(substitutions).length)throw Error(JSON.stringify(substitutions))
@@ -198,8 +243,14 @@ const wk=process.argv.includes('--webkit')
      const file=await workerRequest({action:'master',plan,part:'full',sr:44100})
      return {options,plan,master:true,part:'full',midi:b64(midi.bytes),wav:b64(file.bytes)}
     }
-    return {options,plan,part:first.part,midi:b64(midi.bytes),wav:b64(first.bytes)}
-   },{options,rankedPart,master,part})
+    if(recipe?.pin&&(!plan.director.form||!plan.director.breaks||!plan.director.riff))throw Error('Missed study')
+    if(recipe?.edit&&!plan.directions?.moves?.length)throw Error('Missed direction')
+    if(recipe?.cut){
+     const slot=plan.directions?.moves?.find(m=>m.action==='chop'&&m.amount===recipe.cut)
+     if(!slot?.slices?.length||plan.beat_vocals)throw Error('Missed sample cut')
+    }
+    return {options,recipe,plan,part:first.part,midi:b64(midi.bytes),wav:b64(first.bytes)}
+   },{options,rankedPart,master,part,recipe})
    console.log(wk?'WebKit':'Chrome',name,await check(data))
   }
   assert.deepEqual(errors,[])

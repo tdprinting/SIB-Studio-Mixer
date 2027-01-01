@@ -100,7 +100,17 @@ def verify(request):
         if request["options"].get("vocal_fixture"):
             plan = vocal_fixture(request["options"].get("full_song",False))
         else:
-            plan, = workstation.compose(False, **request["options"])
+            options = dict(request["options"])
+            recipe = request.get("recipe") or {}
+            if "pin" in recipe:
+                from sib_studio.core.beatgen import brain, study_book
+                library = brain.BeatBrain(str(Path(tmp)/"brain.json"))
+                study_book.change(library, "save", recipe["pin"])
+                study_book.pin(options, library, 1)
+            plan, = workstation.compose(False, **options)
+            if "edit" in recipe:
+                from sib_studio.core.beatgen import director_moves
+                plan = director_moves.apply(plan, recipe["edit"])
         midi, y, rate = check_transfer(plan, request, Path(tmp)/"take.mid")
         if request["part"] == "full":
             # Exercise Windows rendering independently of the phone adapter.

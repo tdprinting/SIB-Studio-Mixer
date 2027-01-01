@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path')
 const read=f=>fs.readFileSync(path.resolve(__dirname,'../mobile',f),'utf8')
 const fields={},requests=[]
 function el(tag,text='',cls=''){
- return {tag,text,cls,children:[],style:{},classList:{add(){},remove(){}},prepend(...items){this.children.unshift(...items)},
+ return {tag,text,cls,value:'',children:[],style:{},classList:{add(){},remove(){}},prepend(...items){this.children.unshift(...items)},
   get lastChild(){return this.children.at(-1)},
   setAttribute(k,v){this[k]=String(v)},append(...items){this.children.push(...items)},
   replaceChildren(){this.children=[]},click(){return this.onclick()}}
@@ -26,8 +26,8 @@ const opened=[]
 $('#restart').onclick=()=>restarts++
 const C={styles:{},monitors:{stereo:'Stereo',mono:'Mono'},sounds:{},kits:{},bassSounds:{},melodic:{},
  ambience:{off:'Off',rain:'Rain'},vocals:{off:'Off',refrain:'Refrain'},fills:{},bass:{},qualities:{}}
-const ui={...mock,editor,player,C,keys:[],guard:f=>f,takeTitle:p=>p.take,
- all:()=>[],refreshMini(){},keepAwake(){},window:{scrollTo(){}},samplePlayer:{pause(){}},pauseInputs(){},progress(){},
+const ui={...mock,val:id=>$('#'+id).value,editor,player,C,keys:[],guard:f=>f,takeTitle:p=>p.take,
+ all:()=>[],refreshMini(){},keepAwake(){},window:{scrollTo(){},SIBWriter:{setBeatMap(){}}},clearStudy(){},samplePlayer:{dataset:{},pause(){}},pauseInputs(){},progress(){},
  values:()=>({options:{},edit:{}}),resetLayers(){},projectDir:()=>'',loadAudio:()=>stored,unpack:files=>Promise.all(files),
  resolveMedia:(files,path)=>files.find(f=>f.name===path),sources:p=>p.tracks.flatMap(t=>t.clips),
  attachWriting:name=>opened.push(name),openWriting:p=>opened.push(p.name),

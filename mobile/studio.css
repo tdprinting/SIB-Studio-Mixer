@@ -139,6 +139,13 @@ dialog::backdrop{background:#000a;backdrop-filter:blur(5px)}
 #sheet .icon{flex:none}
 #options>button{width:100%;margin-top:10px;justify-content:flex-start;text-align:start;overflow-wrap:anywhere}
 #options>label{margin-top:12px}
+.pickGroup{display:grid;gap:6px;margin:14px 0 0}
+.pickGroup button{white-space:normal;overflow-wrap:anywhere;padding:7px 3px;line-height:1.14}
+.pickGroup .row{margin:0;gap:6px}
+.pickGroup small{color:var(--muted);line-height:1.35}
+#options>#savePicks{justify-content:center;margin-top:15px}
+#learnTakes,#studyTake{width:100%;margin-top:12px}
+#learnTakes+small,#studyTake+small{display:block;margin-top:5px;color:var(--muted);line-height:1.4}
 #project pre{white-space:pre-wrap;font:inherit;line-height:1.5}
 @media(min-width:610px){.fields{gap:18px}#primary{grid-template-columns:2fr 1fr 1.4fr 1.5fr}header{height:83px}}
 @media(prefers-reduced-motion:no-preference){.tab:not([hidden]),dialog[open]{animation:appear .22s ease-out}@keyframes appear{from{opacity:0;transform:translateY(6px)}}}
@@ -175,6 +182,41 @@ nav button{padding-inline:1px}
 .paper:focus-within{border-color:var(--blue)}
 #assist{margin:15px 0}
 #assist button{padding-inline:3px}
+@media(max-width:355px){#assist button{font-size:13px}}
+#lyricDirector .fields{margin:10px 0 14px}
+#pairPreview{border:1px solid var(--line);border-radius:18px;padding:14px;background:linear-gradient(145deg,#19141b,#101927)}
+#pairMode{gap:3px;background:#151825;padding:4px;border-radius:16px;margin:8px 0}
+#pairMode button{min-height:42px;padding-inline:3px}
+#pairMode button:not([aria-pressed=true]){background:none;color:var(--muted)}
+#pairPreview[aria-busy=true] #pairLines{opacity:.7}
+#pairPreview p{margin:7px 0 0}
+#pairPreview #pairSource{color:var(--hot);font-size:13px;margin:0}
+#pairPreview .main{min-height:46px;margin:0}
+#pairLines .row{margin:14px 0 3px;align-items:baseline}
+#pairLines strong{font-size:17px;line-height:1.35;overflow-wrap:anywhere}
+#pairLines small{color:var(--muted);flex:none;font-variant-numeric:tabular-nums}
+.pairLane{display:grid;grid-template-columns:repeat(var(--steps),minmax(0,1fr));grid-template-rows:15px 16px;place-items:center;background:#0b101b;border-radius:7px;padding:1px 6px}
+.pairLane span{grid-row:1;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pairLane i{grid-row:2;border-radius:4px;background:var(--muted);height:3px;width:min(3px,90%)}
+.pairLane i.strong{width:min(8px,88%);height:8px;background:#74e2ee}
+.pairLane i.hit{height:13px}
+#pairPreview #pairCue{color:var(--ink);margin-top:13px}
+#pairNotes{border-top:1px solid var(--line)}
+#pairNotes p:last-child{font-size:13px}
+#lineActions{margin:7px 0;gap:6px}
+#lineActions button{min-height:44px;padding:6px 4px;background:#1d3150;white-space:normal}
+#options .sectionJump{display:flex;flex-direction:column;align-items:flex-start;gap:5px;line-height:1.4}
+.sectionJump small{color:#8cdede;font-variant-numeric:tabular-nums}
+.sectionJump strong{font-size:16px}
+.sectionJump span{font-size:14px;font-weight:400}
+.sectionJump.review small{color:#f6c481}
+.sectionJump.refrain{border:1px solid #4277a9;background:#12243d}
+.lineReading{background:#0c101a;padding:12px 14px;border-radius:14px;overflow-wrap:anywhere}
+.lineReading strong{display:block;line-height:1.42;white-space:pre-wrap}
+.lineReading p{margin:7px 0 0}
+.lineReading small{display:block;margin-bottom:6px;color:var(--hot)}
+.lineReading.preview{border:1px solid #446c9a;margin-top:12px}
+#options .lineAction{justify-content:center}
 #write h3{font-size:14px;margin:16px 0 5px}
 #toolsState:empty{display:none}
 #scheme{width:48%;flex:none}
@@ -237,6 +279,43 @@ header .icon,.transport .icon{border:1px solid #ffffff12}
 #previewPhrase{width:100%}
 #phraseInfo{font-variant-numeric:tabular-nums}
 #idea{min-height:72px;height:82px;padding:9px 12px;color:#e4e6ed;line-height:1.3}
+.directorField{position:relative;flex:1;max-width:156px;min-width:0;height:38px;color:var(--muted);font-size:12px;line-height:15px}
+#director{position:absolute;inset:-3px 0 0;appearance:none;-webkit-appearance:none;background:transparent;border:none;border-radius:5px;margin:0;min-height:0;height:calc(100% + 6px);padding:15px 14px 0 0;font-size:16px;line-height:1.15;font-weight:630;color:var(--hot);text-overflow:ellipsis}
+.directorField:after{content:"";position:absolute;right:4px;bottom:10px;width:6px;height:6px;border:solid var(--hot);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
+#cueLine{position:relative;display:flex;align-items:center;gap:12px;min-height:42px;margin:0 0 2px;color:var(--hot);font-size:14px;font-weight:650}
+#cueLine[hidden]{display:none}
+#cueLine small{font-weight:450;color:var(--muted)}
+#cueLine:focus-within{outline:2px solid var(--hot);border-radius:6px}
+#addCue{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;font-size:16px}
+#directorText{white-space:pre-line;line-height:1.6;margin:0 0 6px}
+#directionDesk{overflow-wrap:anywhere;min-width:0}
+#directionDesk label{display:grid;gap:7px;font-size:14px;color:var(--ink)}
+#directionEdit{width:100%;font-size:16px}
+.directionMix:not(:empty){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-bottom:14px}
+.directionMix select{grid-column:1/-1}
+.phraseMap{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;padding:10px;border:1px solid #ffffff12;background:#070c17;border-radius:14px}
+.phraseMap span{display:block;font-size:12px;font-weight:600;line-height:20px;color:#c7d5ed}
+#phraseChart{position:relative;overflow:hidden;cursor:pointer;touch-action:manipulation;border-radius:3px}
+#phraseChart canvas{height:100%;width:100%;position:absolute;inset:0;pointer-events:none}
+#phraseChart i,#phraseChart b{position:absolute;top:0;height:100%;pointer-events:none;box-sizing:border-box}
+#phraseChart i{border:2px solid #46d8c9;background:#8edfff21;min-width:4px;border-radius:4px}
+#phraseChart b{width:2px;background:white}
+@media(prefers-reduced-motion:no-preference){#phraseChart i{transition:left 130ms ease-out}}
+.directionMix select{min-width:0;width:100%;font-size:16px}
+#directionDesk .readout{color:var(--hot);font-variant-numeric:tabular-nums}
+.directionIdeas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,168px),1fr));gap:7px;margin:12px 0 18px}
+.directionIdeas button{display:grid;align-content:start;justify-content:start;text-align:left;line-height:1.36;gap:4px;border:1px solid #80b5ff25;background:linear-gradient(130deg,#80b5ff16,transparent),var(--panel)}
+.directionIdeas small,.directionCheck small{display:block;color:var(--muted);font-weight:480;font-size:13px}
+.directionCheck:not(:empty){border-left:3px solid var(--hot);padding:8px 12px;margin:12px 0;line-height:1.45}
+.directionActs{flex-wrap:wrap;margin-top:10px}
+.directionActs button{flex:auto}
+@media(prefers-reduced-motion:no-preference){
+ .directionCheck:not(:empty),#directorReport[open] .directionIdeas button{animation:phraseIn .22s both}
+ #directorReport[open] .directionIdeas button:nth-child(even){animation-delay:.06s}
+ @keyframes phraseIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+}
+@media(max-width:360px){.ideaHeading,.ideaHeading .row{gap:5px}#director{font-size:14px}}
+@media(max-height:599px) and (max-width:480px){.directorField{height:34px}#director{top:-5px;height:44px;padding-top:13px}}
 #primary{margin:13px 0 8px;gap:10px}
 #primary label{font-size:12px}
 #primary :is(select,input){margin-top:4px;min-height:44px;padding-block:8px}
@@ -321,7 +400,7 @@ nav button{position:relative;z-index:1}
  nav button[aria-current] svg{transform:translateY(-1px) scale(1.07)}
  #capture .recording{box-shadow:0 0 0 1px #fa5d7180;animation:record 1.2s infinite}
  #cues .current{animation:cue .25s ease-out}
- #status:not([hidden]),dialog[open],#mini:not([hidden]),#write>div:not([hidden]):is(#rhymes,#ideas,#check),details[open]>:not(summary){animation:arrive .24s ease-out}
+ #status:not([hidden]),dialog[open],#mini:not([hidden]),#write>div:not([hidden]):is(#rhymes,#ideas,#check,#lyricDirector),details[open]>:not(summary){animation:arrive .24s ease-out}
  progress::-webkit-progress-value{transition:width .3s}
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}

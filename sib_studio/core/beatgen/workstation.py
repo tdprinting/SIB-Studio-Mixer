@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import compare, engine as E, instrument, producer, sketching, songbook
+from . import compare, director_chops, engine as E, instrument, producer, sketching, songbook
 
 
 def _creation_preset(source):
@@ -25,6 +25,32 @@ def _creation_preset(source):
 
 
 PRESETS = [_creation_preset(p) for p in E.BEAT_PRESETS]
+
+
+# Short, editable phrases supported by the shared offline request reader.
+# Selecting a cue changes only the text. Hand-set controls still win.
+CUES = {
+    "Hook": ["Three note falling one-bar riff", "Four note rising hook", "Two note repeated hook",
+             "Hold the first note", "Let the notes ring", "Clipped melody",
+             "High register melody", "Low register melody"],
+    "Players": ["Grand piano lead and nylon guitar answers", "Chimes lead and soft glass replies",
+                "Swinging jazz piano lead, Stage 73 chords, tenor sax replies",
+                "Short brass stabs, open trumpet lead", "Clavinet lead and plucked string answers",
+                "Clean electric guitar lead and felt piano chords"],
+    "Drums": ["Clap on 2 and 4", "Snare on 3", "Sparse kicks", "Offbeat kicks",
+              "Driving kicks", "Hats only in the chorus"],
+    "Bass and chords": ["Long 808", "Tight 808", "Bass only in the hook",
+                        "One chord vamp", "Two alternating chords", "Changing chords"],
+    "Resample": list(director_chops.CUES),
+    "Breaks": ["Drop bass on beat four", "Cut the band on beat four", "DJ scratch answers"],
+    "Into the hook": ["Hold the last chord into the hook", "Echo the lead before the hook",
+                      "Rising pickup into the hook", "Falling pickup into the hook",
+                      "No transition effects", "Riser before the hook"],
+    "Replies": ["Short piano runs", "Syncopated answers", "Echoed replies", "Long answers",
+                "Chopped answers", "No melodic fills"],
+    "Song": ["Interlocking intro", "Bring back the intro", "Sparse intro", "Filtered intro", "Sparse verses",
+             "Filtered verses", "Two-stage hook", "Staggered return", "Stop before the final hook", "Big final hook"],
+}
 
 
 IDEAS = [
@@ -186,7 +212,27 @@ def stem_metadata(local, original, written):
                 notes.write(f"{key}: {sound} → {heard[key]}\n")
 
 
-def compose(auto, **options):
+def _preset_comp(text, rhythm):
+    """The cue pickers append sentences to the original preset request."""
+    for spec in PRESETS:
+        if spec.get("chord_rhythm") != rhythm:
+            continue
+        for key in ("idea", "vocalIdea"):
+            base = spec.get(key)
+            if not base or not text.startswith(base):
+                continue
+            tail = text[len(base):]
+            if not tail:
+                return True
+            # Keep hand-written additions distinct from the shared controls.
+            if tail.startswith(" " if base.endswith((".", "!", "?", ",")) else ". "):
+                extra = tail.strip(". ").split(". ")
+                if extra and all(any(s in group for group in CUES.values()) for s in extra):
+                    return True
+    return False
+
+
+def compose(auto, *, director="classic", **options):
     """Both applications use the same twelve-draft search, or one unranked take."""
     # No remembered cast, idea, or preset constitutes an opt-in.
     options["beat_vocals"] = options.get("beat_vocals") is True
@@ -199,10 +245,14 @@ def compose(auto, **options):
         # A preset describes the family of accompaniment. An explicit
         # choice on a custom idea is a written pattern and stays intact.
         text = (options.get("idea") or "").strip()
-        options.setdefault("preset_comp", any(
-            p.get("chord_rhythm") == rhythm and text in (p["idea"], p.get("vocalIdea"))
-            for p in PRESETS))
-    return producer.shortlist(**options) if auto else [E.make_plan(**options)]
+        options.setdefault("preset_comp", _preset_comp(text, rhythm))
+    if director in (None, "", "classic"):
+        return producer.shortlist(**options) if auto else [E.make_plan(**options)]
+    from .director import Session
+    session = Session(director, options)
+    options["director_session"] = session
+    choices = producer.shortlist(director=session, **options) if auto else [session.draft(E.make_plan(**options))]
+    return [session.commit(p) for p in choices]
 
 
 def catalog():
@@ -212,8 +262,9 @@ def catalog():
     melodic = {k:v for rows in groups.values() for k,v in rows.items()}
     bass = {k:v for k,v in E.S.catalog("bass") if E.S.portable_sound(k, "bass") == k}
     kits = {k:v for k,v in E.S.catalog("drums") if k != "kit:ref" and E.S.portable_sound(k, "drums") == k}
+    from . import director_taste
     return dict(
-        presets=PRESETS, defaults=PRESET_DEFAULTS, ideas=IDEAS,
+        ratingFocus=director_taste.FOCUS, presets=PRESETS, defaults=PRESET_DEFAULTS, ideas=IDEAS, cues=CUES,
         songbook=songbook.catalog(), themeModes=songbook.MODES,
         styles={k:v["name"] for k,v in E.D.STYLES.items()},
         sounds={**melodic, **bass}, melodic=melodic, bassSounds=bass, kits=kits,

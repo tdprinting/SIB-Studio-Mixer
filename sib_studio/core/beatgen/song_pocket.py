@@ -413,7 +413,7 @@ def _answers(plan, lows, chart, swing):
     for i, row in enumerate(lows[:-1]):
         bar, chord, parts = chart[i]
         if (bar.role not in _ROLES or bar.size < 4 or bar.last or bar.cut < 16 or not {"drums", "bass"} <= parts
-                or len(row) != 2 or not lows[i+1] or not bar.has_chords):
+                or len(row) != 2 or not lows[i+1] or not bar.has_chords or not sub_bass.pickup_bar(plan, bar)):
             continue
         start, _, root, _, bend = row[0]
         t, d, m, v, g = row[1]

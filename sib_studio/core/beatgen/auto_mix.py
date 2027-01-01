@@ -175,7 +175,23 @@ def _apply(audio, db, step, *, inplace):
 ORDER = ("drums", "bass", "melody", "chords", "counter")
 
 
+def has_rides(plan):
+    """Direct stems and the automatic mix share the same performance edits."""
+    d = plan.get("director") or {}
+    return bool(plan.get("directions") or d.get("breaks") or d.get("releases") or d.get("handoffs"))
+
+
 def refine(plan, sr, units, *, moves=None, consume=False, meters=None):
+    measured = _refine(plan, sr, units, moves=moves, consume=consume, meters=meters)
+    if not has_rides(plan):
+        yield from measured
+        return
+    from . import director_moves
+    for part, audio in measured:
+        yield part, director_moves.ride(plan, sr, part, audio, consume=consume)
+
+
+def _refine(plan, sr, units, *, moves=None, consume=False, meters=None):
     """Read drums, bass, lead, accompaniment, reply in canonical order.
 
     Disabled or muted players are excluded by the caller. The comparisons
@@ -199,14 +215,18 @@ def refine(plan, sr, units, *, moves=None, consume=False, meters=None):
     def apply(part, audio, curve, meter):
         if part in plan.get("edited_parts", ()):
             return audio
+        width = stage.trim(part, audio, meter, curve) if stage else 0.
         if moves is not None and len(curve):
             extreme = float(curve[np.argmax(np.abs(curve))])
             if abs(extreme) >= .1:
                 label = {"bass": "Bass", "chords": "Chords", "melody": "Lead", "counter": "Reply"}[part]
                 moves.append(f"{label} {extreme:+.1f} dB")
-        return _apply(audio, curve, meter.step, inplace=consume)
+        out = _apply(audio, curve, meter.step, inplace=consume)
+        if width and np.max(np.abs(curve)) >= .025:
+            stage.spread(out, width)
+        return out
 
-    drum = lead = None
+    drum = lead = stage = None
     for part, audio in units:
         if part == "drums":
             drum = read(part, audio)
@@ -214,7 +234,14 @@ def refine(plan, sr, units, *, moves=None, consume=False, meters=None):
             bass = read(part, audio)
             if len(drum.spectrum) == len(bass.spectrum):
                 curve = _bass(drum, bass, plan.get("style") == "country")
+                if plan.get("director") and (plan.get("design") or {}).get("session_mix") == 1:
+                    from . import director_weight
+                    director_weight.release(plan, sr, drum, bass, curve)
                 audio = apply(part, audio, curve, bass)
+                if (plan.get("design") or {}).get("session_mix") == 1:
+                    from . import session_mix
+                    move = 0. if part in plan.get("edited_parts", ()) else curve
+                    stage = session_mix.listen(plan, sr, drum, bass, move)
         elif part == "melody":
             lead = read(part, audio)
             if drum is not None and len(drum.spectrum) == len(lead.spectrum):
@@ -223,10 +250,11 @@ def refine(plan, sr, units, *, moves=None, consume=False, meters=None):
                 if part not in plan.get("edited_parts", ()) and len(curve):
                     lead = Meter(lead.step, lead.spectrum*np.power(10., curve[:, None]/10.))
             drum = None
-        elif lead is not None and (part == "chords" or part == "counter" and not voices.active(plan)):
+        elif (lead is not None or stage) and (part == "chords" or part == "counter" and not voices.active(plan)):
             backing = read(part, audio)
-            if len(backing.spectrum) == len(lead.spectrum):
-                curve = _foreground(backing, lead, reply=part == "counter")
+            if lead is None or len(backing.spectrum) == len(lead.spectrum):
+                curve = (np.zeros(len(backing.spectrum)) if lead is None else
+                         _foreground(backing, lead, reply=part == "counter"))
                 audio = apply(part, audio, curve, backing)
         yield part, audio
         del audio

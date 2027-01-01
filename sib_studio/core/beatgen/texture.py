@@ -12,9 +12,17 @@ def active(plan):
     return config if config and config.get("enabled") else None
 
 
-def _filter(x, sr, hz, kind):
-    sos = signal.butter(2, min(.94, 2*hz/sr), btype=kind, output="sos")
-    return signal.sosfilt(sos.astype(np.float32), x, axis=0)
+def _filter(x, sr, hz, kind, cache=None):
+    # Reuse coefficients across strikes in one kit. Every strike still
+    # starts with an empty filter state and retains its own waveform.
+    corner = min(.94, 2*hz/sr)
+    key = ("filter", kind, corner)
+    sos = cache.get(key) if cache is not None else None
+    if sos is None:
+        sos = signal.butter(2, corner, btype=kind, output="sos").astype(np.float32)
+        if cache is not None:
+            cache[key] = sos
+    return signal.sosfilt(sos, x, axis=0)
 
 
 def hat_touch(strike, sr, velocity, position, depth, cache):
@@ -33,7 +41,7 @@ def hat_touch(strike, sr, velocity, position, depth, cache):
         # Blend a little of the smoother body into a lighter stroke. Match
         # at DC and fade earlier instead of making another hard choke.
         weight = layer/4.
-        body = _filter(strike, sr, min(5700., sr*.34), "lowpass")
+        body = _filter(strike, sr, min(5700., sr*.34), "lowpass", cache)
         touched = strike + (body-strike)*(.345*weight)
         t = np.arange(len(strike), dtype=np.float32)/sr
         touched *= np.exp(-np.maximum(t-.012, 0.)*(9.5*weight))
@@ -57,7 +65,7 @@ def cymbal(strike, room, sr, pressure, cache, *, group=None, original=None):
             # open up further only on isolated shoulder accents.
             decay *= 1.55
             level *= 1.23
-        tail = _filter(room[:round(duration*sr)], sr, 2750, "highpass")
+        tail = _filter(room[:round(duration*sr)], sr, 2750, "highpass", cache)
         t = np.arange(len(tail), dtype=np.float32)/sr
         # Suppress the other stick strike. Fade before the next closure.
         tail *= np.clip((t-.006)/.012, 0., 1.)*np.exp(-t/decay)
@@ -72,7 +80,7 @@ def cymbal(strike, room, sr, pressure, cache, *, group=None, original=None):
         # The harder the stroke, the more of the bright stick comes through.
         body_key = ("tip", id(original))
         if body_key not in cache:
-            tip = _filter(original[:len(strike)], sr, 1550., "highpass")
+            tip = _filter(original[:len(strike)], sr, 1550., "highpass", cache)
             tip *= np.exp(-np.arange(len(tip), dtype=np.float32) / (.054*sr))
             cache[body_key] = tip/max(.001, np.linalg.norm(tip))
         tip = cache[body_key]
@@ -119,8 +127,8 @@ def hit(x, voice, sr, config, rr, cache, acoustic):
         if acoustic:
             y *= np.exp(-t*9)
         else:
-            body = _filter(y,sr,43,"highpass") if color else None
-            y = _filter(y,sr,132,"highpass") * np.exp(-t*24)
+            body = _filter(y,sr,43,"highpass", cache) if color else None
+            y = _filter(y,sr,132,"highpass", cache) * np.exp(-t*24)
             base = (58,62,53,66)[tone] + (3 if hard else -3)
             phase = 2*np.pi*(base*t + (2.3 if hard else 1.6)*(1-np.exp(-t*85)))
             core = (np.sin(phase)+.19*np.sin(2*phase)*np.exp(-t*28))
@@ -134,14 +142,14 @@ def hit(x, voice, sr, config, rr, cache, acoustic):
             else:
                 y = np.tanh(core*(1.55 if hard else 1.29)+y*(.6 if soft else 1.05))
     elif voice in ("clap","snare","rim"):
-        y = _filter(y,sr,320 if voice!="snare" else 240 if route=="pressure" else 185,"highpass")
+        y = _filter(y,sr,320 if voice!="snare" else 240 if route=="pressure" else 185,"highpass", cache)
         decay = (21 if voice=="rim" else 10) if color else (32 if voice=="rim" else 16)
         y *= np.exp(-t*decay)
         if not acoustic:
             # Overlapping palm strikes give the clap a close, asymmetric front.
             noise = rng.standard_normal(len(t)).astype(np.float32)
-            snap = _filter(_filter(noise,sr,(900,1200,750,1500)[tone],"highpass"),
-                           sr,6900 if hard else 4700,"lowpass")
+            snap = _filter(_filter(noise,sr,(900,1200,750,1500)[tone],"highpass", cache),
+                           sr,6900 if hard else 4700,"lowpass", cache)
             if color:
                 snap *= .34 if color in ("float", "swing") else .48
             spread = (.004,.006,.009,.005)[tone] * (.5 if route=="pressure" else 1.15)
@@ -176,14 +184,14 @@ def hit(x, voice, sr, config, rr, cache, acoustic):
             # Let the recorded stick speak through a very short first spike.
             # The room mic already has the natural decay of a closed cymbal.
             corner, rate = _HAT_MICS.get(hand_kit, (3050, 21) if hard else (3650, 34))
-            y = _filter(y,sr,corner,"highpass")
+            y = _filter(y,sr,corner,"highpass", cache)
             y *= np.exp(-t*rate)
             y = .24*np.tanh(y/.24)
         else:
-            y = _filter(y,sr,4100 if short else 440,"highpass")
+            y = _filter(y,sr,4100 if short else 440,"highpass", cache)
             y *= np.exp(-t*(51 if short else 14 if voice!="openhat" else 11))
         if short and not acoustic and not color:
-            grit = _filter(rng.standard_normal(len(t)).astype(np.float32),sr,7200,"highpass")
+            grit = _filter(rng.standard_normal(len(t)).astype(np.float32),sr,7200,"highpass", cache)
             y += grit*np.exp(-t*(99+rr*7))*(.18 if hard else .105)
     y[-max(2,sr//300):] *= np.linspace(1,0,max(2,sr//300))
     cache[key] = np.ascontiguousarray(y,dtype=np.float32)
@@ -348,7 +356,15 @@ def print_part(a, sr, plan, part, *, lead_clock=None):
         tail = _bloom(source, sr, decay, c["seed"]+offset, partitioned=bus.duck)
         if bus.duck:
             sends.duck_return(tail, direct, sr, plan["bpm"], .38 if keys else .5)
-        return direct + tail*(amount*c["air"]*bus.level)
+        level = amount*c["air"]*bus.level
+        # The diffuse return belongs to this call. Fold it into the dry
+        # signal one block at a time, keeping the caller's take untouched.
+        if len(tail) > 65536 and np.result_type(direct, tail, level) == tail.dtype:
+            for i in range(0, len(tail), 65536):
+                block = tail[i:i+65536]
+                block[:] = direct[i:i+len(block)] + block*level
+            return tail
+        return direct + tail*level
     dark = route in ("night","haze","story")
     # Preserve dry/raw stem ownership, including after a partial edit.
     freq = {"night":1380,"story":3050,"coast":1720,"switch":1980,

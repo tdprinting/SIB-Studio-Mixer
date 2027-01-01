@@ -1,6 +1,8 @@
 """Studio Coach panel: holistic song-wide writing, production, recording, vocal/ad-lib mixing & mastering coach."""
 from __future__ import annotations
 
+from html import escape
+
 from PySide6.QtCore import Qt, QEasingCurve, QRectF, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -101,7 +103,7 @@ class CoachCard(QFrame):
         top = QHBoxLayout()
         top.setSpacing(6)
         dot = QLabel(f"<span style='color:{col}; font-size:12pt'>●</span>")
-        title = QLabel(f"<b>{item.title}</b>")
+        title = QLabel(f"<b>{escape(item.title)}</b>")
         title.setWordWrap(True)
         meta_parts = [item.pillar, tag]
         if item.metric:
@@ -115,6 +117,7 @@ class CoachCard(QFrame):
 
         if item.detail:
             detail = QLabel(item.detail)
+            detail.setTextFormat(Qt.PlainText)
             detail.setWordWrap(True)
             detail.setObjectName("muted")
             lay.addWidget(detail)
@@ -123,6 +126,7 @@ class CoachCard(QFrame):
             row = QHBoxLayout()
             row.setSpacing(6)
             self.done_lbl = QLabel("")
+            self.done_lbl.setTextFormat(Qt.PlainText)
             self.done_lbl.setObjectName("muted")
             row.addWidget(self.done_lbl, 1)
             if item.action:
@@ -175,7 +179,7 @@ class StudioCoachPanel(QWidget):
 
         intro = QLabel(
             "Your studio producer & mix engineer. Audits lyrics, flow, beat pocket, recordings, "
-            "lead/double/ad-lib blend and mastering — then fixes issues in one click."
+            "vocal balance and mastering. Review the suggestions, then choose which edits to apply."
         )
         intro.setWordWrap(True)
         intro.setObjectName("muted")
@@ -190,7 +194,7 @@ class StudioCoachPanel(QWidget):
         self.fix_all_btn = QPushButton("Fix all")
         self.fix_all_btn.setEnabled(False)
         self.fix_all_btn.setCursor(Qt.PointingHandCursor)
-        self.fix_all_btn.setToolTip("Apply every automatic studio fix from this audit (undoable with Ctrl+Z)")
+        self.fix_all_btn.setToolTip("Apply the visible fixes once, excluding actions that open a tool. Ctrl+Z undoes the batch.")
         self.fix_all_btn.clicked.connect(self._fix_all)
         btn_row.addWidget(self.audit_btn, 1)
         btn_row.addWidget(self.fix_all_btn)
@@ -292,7 +296,7 @@ class StudioCoachPanel(QWidget):
 
         qrow = QHBoxLayout()
         self.q_input = QLineEdit()
-        self.q_input.setPlaceholderText("Ask anything: muddy vocals, ad-libs, buried vocal, hook, master…")
+        self.q_input.setPlaceholderText("Improve my lead · lower my doubles 2 dB · write a bar about home")
         self.q_input.returnPressed.connect(self._ask_now)
         ask_btn = QPushButton("Ask")
         ask_btn.setObjectName("primary")
@@ -327,6 +331,8 @@ class StudioCoachPanel(QWidget):
         self.ans_body = QLabel(
             "Studio Coach reads your project's key, BPM, beat pocket and tracks to give tailored advice."
         )
+        self.ans_body.setTextFormat(Qt.PlainText)
+        self.ans_body.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         self.ans_body.setWordWrap(True)
         self.ans_body.setObjectName("muted")
         self.ans_steps = QLabel("")
@@ -417,8 +423,8 @@ class StudioCoachPanel(QWidget):
         self.sb_apply_btn.setToolTip("Send the blueprint to Lyrics and timeline markers")
         self.sb_apply_btn.setEnabled(False)
         self.sb_apply_btn.clicked.connect(self._apply_blueprint)
-        self.sb_chain_btn = QPushButton("Apply lead FX")
-        self.sb_chain_btn.setToolTip("Apply the vocal chain for this vibe to the lead")
+        self.sb_chain_btn = QPushButton("Replace lead FX")
+        self.sb_chain_btn.setToolTip("Replace the lead chain with the selected style. Creates a lead if needed. Ctrl+Z undoes.")
         self.sb_chain_btn.clicked.connect(self._apply_vibe_chain)
         sact.addWidget(self.sb_apply_btn, 1)
         sact.addWidget(self.sb_chain_btn)
@@ -434,10 +440,50 @@ class StudioCoachPanel(QWidget):
         self._blueprint = None
         self.tabs.addTab(build_tab, "Song Builder")
 
+        self._audit_token = None
+        self._applied = []
         state.project_replaced.connect(self._reset_view)
+        self._answer_report_current = False
+        self.q_input.textChanged.connect(self._clear_answer)
+        for signal in (state.undo_changed, state.track_params, state.track_modified, state.tracks_changed, state.fx_live):
+            signal.connect(self._cancel_pending)
 
     # ------------------------------------------------------------------ audit
+    def _clear_answer(self):
+        self._ans_fix = None
+        self._ans_action = ""
+        self.ans_fix_btn.hide()
+        self.ans_go_btn.hide()
+        self.ans_title.setText("<b>Ask for a fresh suggestion</b>")
+        self.ans_body.clear()
+        self.ans_steps.clear()
+
+    def _cancel_pending(self):
+        self._answer_report_current = False
+        if self._ans_fix or self._ans_action or (self.q_input.text() and self.ans_body.text()):
+            self._clear_answer()
+        if self._audit_token is not None:
+            self._audit_token = None
+            self.audit_btn.setEnabled(True)
+            self.prog.hide()
+            self.status.setText("The project changed. Audit again for current suggestions.")
+
     def _reset_view(self):
+        self._cancel_pending()
+        self._ans_fix = self._blueprint = None
+        self._ans_action = ""
+        self.ans_fix_btn.hide()
+        self.ans_go_btn.hide()
+        self.ans_title.setText("<b>Pick a topic or ask a question</b>")
+        self.ans_body.clear()
+        self.ans_steps.clear()
+        self.q_input.clear()
+        self.sb_apply_btn.setEnabled(False)
+        self.sb_preview.clear()
+        self.sb_cues.clear()
+        self.sb_concept.clear()
+        self.sb_tip.clear()
+        self.good_toggle.hide()
         self.report = None
         self._prev_score = None
         self._clear_cards()
@@ -451,7 +497,7 @@ class StudioCoachPanel(QWidget):
             c.deleteLater()
         self._cards = []
 
-    def run_audit(self):
+    def run_audit(self, _checked=False, *, answer=""):
         p = self.state.project
         if p is None:
             return
@@ -460,20 +506,33 @@ class StudioCoachPanel(QWidget):
         self.prog.show()
         self.prog.setValue(0)
 
+        self._audit_token = token = object()
+
         def job(task):
             return SC.audit_song(p, progress=lambda txt, frac: task.report(txt, frac))
 
         def prog(txt, frac):
+            if token is not self._audit_token:
+                return
             self.status.setText(txt)
             self.prog.setValue(int(frac * 100))
 
         def done(rep: SC.SongCoachReport):
+            if token is not self._audit_token:
+                return
+            self._audit_token = None
             self.audit_btn.setEnabled(True)
             self.prog.hide()
             self.status.setText("")
             self.show_report(rep)
+            if answer and answer == self.q_input.text() and self.tabs.currentIndex() == 0:
+                self.tabs.setCurrentIndex(1)
+                self._ask_now()
 
         def err(tb):
+            if token is not self._audit_token:
+                return
+            self._audit_token = None
             self.audit_btn.setEnabled(True)
             self.prog.hide()
             self.status.setText("Coach audit hit an error: " + tb.strip().splitlines()[-1][:160])
@@ -483,6 +542,8 @@ class StudioCoachPanel(QWidget):
     def show_report(self, rep: SC.SongCoachReport):
         prev = self._prev_score
         self.report = rep
+        self._answer_report_current = True
+        self._clear_answer()
         self._prev_score = rep.overall_score
 
         def score_txt(v):
@@ -498,7 +559,7 @@ class StudioCoachPanel(QWidget):
             delta_txt = f"  <span style='color:{dcol}; font-weight:700'>({diff:+d})</span>"
         self.stage_lbl.setText(
             f"<b>{rep.stage_label}</b>{delta_txt}<br>"
-            f"<span style='color:{theme.MUTED}'>Top priority: {rep.next_priority}</span>"
+            f"<span style='color:{theme.MUTED}'>Top priority: {escape(rep.next_priority)}</span>"
         )
         for key, btn in self.pillar_btns.items():
             if key is None:
@@ -507,9 +568,7 @@ class StudioCoachPanel(QWidget):
                 pr = rep.pillars.get(key)
                 btn.setText(f"{key} · {pr.score}" if pr else key)
 
-        n_fix = len(rep.fixable_items())
-        self.fix_all_btn.setText(f"Fix all ({n_fix})" if n_fix else "Fix all")
-        self.fix_all_btn.setEnabled(n_fix > 0)
+        self._applied.clear()
         self.score_card.show()
         self._render_cards()
 
@@ -544,6 +603,7 @@ class StudioCoachPanel(QWidget):
             self.good_box.addWidget(card)
             self._cards.append(card)
 
+        self._refresh_fixes()
         self.good_toggle.setVisible(bool(good))
         self._toggle_good(self.good_toggle.isChecked())
 
@@ -564,11 +624,19 @@ class StudioCoachPanel(QWidget):
             inner_type = fix["inner"]["type"]
             self._trigger_action(inner_type)
             return "Started — re-run Audit full song when finished"
+        if fix.get("type") == "coach_faders" and not SC.current_faders(p, fix):
+            self._clear_answer()
+            self.ans_body.setText("Targets changed. Ask again with the current mix.")
+            return ""
         if not batch:
             self.state.push_undo(undo_label)
         msg, ids, special = SC.apply_coach_fix(p, fix)
         if not msg:
             return ""
+        if fix.get("type") == "coach_faders":
+            for tid in ids:
+                self.state.track_params.emit(tid)
+            return msg
         if special == "__master__":
             p.dirty = True
             self.state.track_modified.emit("__master__")
@@ -589,17 +657,29 @@ class StudioCoachPanel(QWidget):
             return
         msg = self._commit_fix(card.item.fix, card.item.fix_label or card.item.title, batch=batch)
         if msg:
-            card.mark_done(msg)
+            self._applied.append((card.item.fix, msg))
+            self._refresh_fixes()
             if not batch:
                 self.state.status.emit(f"Studio Coach: {msg}")
 
+    def _refresh_fixes(self):
+        cards, seen = [], []
+        for c in self._cards:
+            fix = c.item.fix
+            if not fix or c.item.severity < 1:
+                continue
+            done = next((msg for applied, msg in self._applied if applied == fix), None)
+            if done:
+                c.mark_done(done)
+            elif fix not in seen and fix.get("inner", {}).get("type") not in ("analyse", "automatch"):
+                seen.append(fix)
+                cards.append(c)
+        self.fix_all_btn.setText(f"Fix all ({len(cards)})" if cards else "Fix all")
+        self.fix_all_btn.setEnabled(bool(cards))
+        return cards
+
     def _fix_all(self):
-        cards = [
-            c for c in self._cards
-            if c.item.fix and c.item.severity >= 1 and hasattr(c, "fix_btn") and c.fix_btn.isEnabled()
-            and not (c.item.fix.get("type") == "vocal_fix"
-                     and c.item.fix.get("inner", {}).get("type") in ("analyse", "automatch"))
-        ]
+        cards = self._refresh_fixes()
         if not cards:
             return
         self.state.push_undo("Studio Coach: fix all")
@@ -607,9 +687,9 @@ class StudioCoachPanel(QWidget):
         for c in cards:
             msg = self._commit_fix(c.item.fix, c.item.fix_label or c.item.title, batch=True)
             if msg:
-                c.mark_done(msg)
+                self._applied.append((c.item.fix, msg))
                 applied += 1
-        self.fix_all_btn.setEnabled(False)
+        self._refresh_fixes()
         self.state.status.emit(
             f"Studio Coach applied {applied} fix{'es' if applied != 1 else ''}. Audit again to see the new score."
         )
@@ -623,6 +703,10 @@ class StudioCoachPanel(QWidget):
     def _trigger_action(self, action: str):
         if not action:
             return
+        if action == "audit":
+            if self._audit_token is None:
+                self.run_audit(answer=self.q_input.text())
+            return
         self.action_requested.emit(action)
 
     # ------------------------------------------------------------------ Ask the Coach
@@ -634,11 +718,12 @@ class StudioCoachPanel(QWidget):
         p = self.state.project
         if p is None:
             return
-        ans = SC.ask_coach(p, self.q_input.text(), self.report)
-        self.ans_title.setText(f"<b>{ans['title']}</b>")
+        report = self.report if self._answer_report_current else None
+        ans = SC.ask_coach(p, self.q_input.text(), report)
+        self.ans_title.setText(f"<b>{escape(ans['title'])}</b>")
         self.ans_body.setText(ans["answer"])
         steps_html = "<ol style='margin:4px 0 0 16px; padding:0;'>" + "".join(
-            f"<li style='margin-bottom:4px'>{s}</li>" for s in ans.get("steps", [])
+            f"<li style='margin-bottom:4px'>{escape(s)}</li>" for s in ans.get("steps", [])
         ) + "</ol>"
         self.ans_steps.setText(steps_html)
         self._ans_fix = ans.get("fix")
@@ -658,10 +743,14 @@ class StudioCoachPanel(QWidget):
     def _apply_answer_fix(self):
         if not self._ans_fix:
             return
-        msg = self._commit_fix(self._ans_fix, self.ans_fix_btn.text())
+        fix = self._ans_fix
+        msg = self._commit_fix(fix, self.ans_fix_btn.text())
         if msg:
-            self.ans_fix_btn.setEnabled(False)
-            self.ans_fix_btn.setText("Done ✓")
+            self._applied.append((fix, msg))
+            self._refresh_fixes()
+            self._clear_answer()
+            self.ans_title.setText("<b>Applied · Ctrl+Z to undo</b>")
+            self.ans_body.setText(msg)
             self.status.setText(msg)
             self.state.status.emit(f"Studio Coach: {msg}")
 
@@ -727,10 +816,11 @@ class StudioCoachPanel(QWidget):
         from ..core import presets
         vibe = SC.SONG_VIBES.get(self.sb_vibe.currentText(), SC.SONG_VIBES["Modern Trap"])
         lead = next((t for t in p.vocal_tracks() if t.role == "Lead"), None)
+        chain = presets.style_chain(vibe["style"])
+        self.state.push_undo(f"Load {vibe['style']} chain")
         if lead is None:
             lead = p.add_track("Lead Vocal", "vocal", "Lead")
-        self.state.push_undo(f"Load {vibe['style']} chain")
-        lead.fx = presets.style_chain(vibe["style"])
+        lead.fx = chain
         p.invalidate(lead)
         self.state.modified([lead.id])
         self.state.tracks_changed.emit()

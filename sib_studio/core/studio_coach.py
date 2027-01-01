@@ -112,7 +112,7 @@ def _track_hpf_hz(track) -> float:
         params = e["params"]
         if params.get("bands") is not None:
             for b in eq_bands_from_params(params):
-                if b.get("type") == "highpass":
+                if b.get("type") == "highpass" and b.get("enabled", True):
                     hpf = max(hpf, float(b.get("freq", 0.0)))
         elif params.get("hpf_on", True):
             hpf = max(hpf, float(params.get("hpf_freq", 0.0)))
@@ -122,11 +122,7 @@ def _track_hpf_hz(track) -> float:
 def _active_lufs(audio_mono: np.ndarray, sr: int) -> float:
     if len(audio_mono) < sr // 4:
         return -90.0
-    mask = np.abs(audio_mono) > 1e-4
-    seg = audio_mono[mask] if mask.sum() > sr // 2 else audio_mono
-    if len(seg) < sr // 4:
-        return -90.0
-    val = float(analysis.integrated_lufs(seg, sr))
+    val = float(analysis.integrated_lufs(audio_mono, sr))
     return val if np.isfinite(val) else -90.0
 
 
@@ -134,17 +130,6 @@ def _score_from_items(items: list[CoachItem], floor: int = 0) -> int:
     penalties = {0: 0, 1: 4, 2: 11, 3: 20}
     total_pen = sum(penalties.get(it.severity, 0) for it in items)
     return int(max(floor, min(100, 100 - total_pen)))
-
-
-def _beat_mono(project) -> tuple[np.ndarray, object | None]:
-    beats = [t for t in project.beat_tracks() if t.clips and not t.mute]
-    if not beats:
-        return np.zeros(0, np.float32), None
-    bt = beats[0]
-    _, a = project.track_audio(bt)
-    if not len(a):
-        return np.zeros(0, np.float32), bt
-    return to_mono(a) * float(dsp.db_to_lin(bt.volume_db)), bt
 
 
 def _active_overlap_ratio(lead_off: int, lead_mono: np.ndarray, layer_off: int, layer_mono: np.ndarray, sr: int) -> float:
@@ -288,18 +273,20 @@ def _audit_writing(project) -> PillarReport:
 def _audit_production(project) -> PillarReport:
     items: list[CoachItem] = []
     metrics: dict = {}
-    beat_mono, bt = _beat_mono(project)
-    has_beat = len(beat_mono) > project.sr // 2
-
-    if not has_beat:
+    beats = V.audible_lanes(project, "beat")
+    clips = [c for t in beats for c in t.clips if c.length > 0 and not c.muted]
+    start = min((c.start for c in clips), default=0)
+    span = max((c.end for c in clips), default=0) - start
+    if span <= project.sr // 2:
         items.append(CoachItem(
-            "Production", 3, "No beat loaded yet",
+            "Production", 3, "No audible beat yet",
             "Import a beat (Ctrl+B) or generate one in the Beat Maker so SIB can lock key, tempo, tuning and EQ pockets.",
             action="beatmaker", action_label="Open Beat Maker",
         ))
         return PillarReport("Production", 15, "Load or generate a beat to start producing.", items, metrics)
 
-    beat_dur = len(beat_mono) / project.sr
+    beat_dur = span / project.sr
+    beat_mono = V._beat_window(project, start, min(span, project.sr * 180))
     metrics["beat_duration_s"] = round(beat_dur, 1)
     metrics["bpm"] = float(project.bpm)
     metrics["key"] = analysis.key_name(project.key_root, project.key_scale)
@@ -374,7 +361,7 @@ def _audit_production(project) -> PillarReport:
             fix_label="Build studio vocal stack", fix=dict(type="setup_vocal_stack"),
         ))
 
-    voc_with_audio = [t for t in project.vocal_tracks() if t.clips and not t.mute]
+    voc_with_audio = V.audible_lanes(project, "vocal")
     has_doubles = any(t.role in ("Double", "Harmony") and t.clips for t in voc_with_audio)
     has_adlibs = any(t.role == "Ad-lib" and t.clips for t in voc_with_audio)
     if voc_with_audio and not has_adlibs:
@@ -398,11 +385,11 @@ def _audit_production(project) -> PillarReport:
 def _audit_recording(project, vocal_reports: dict[str, V.VocalReport]) -> PillarReport:
     items: list[CoachItem] = []
     metrics: dict = {}
-    vocs = [t for t in project.vocal_tracks() if t.clips and not t.mute]
+    vocs = V.audible_lanes(project, "vocal")
     if not vocs:
         items.append(CoachItem(
-            "Recording", 3, "No vocals recorded yet",
-            "Arm the Lead Vocal track (●), check your input meter hits -12 to -6 dB, and press R to record with a 1-bar count-in.",
+            "Recording", 3, "No audible vocals yet",
+            "Check clip mute and track solos first. To record, arm the Lead Vocal track and press R.",
             action="record", action_label="Arm Lead & Record",
         ))
         return PillarReport("Recording", 10, "Record or import your lead vocal first.", items, metrics)
@@ -451,10 +438,7 @@ def _audit_recording(project, vocal_reports: dict[str, V.VocalReport]) -> Pillar
 def _audit_mixing(project, vocal_reports: dict[str, V.VocalReport]) -> PillarReport:
     items: list[CoachItem] = []
     metrics: dict = {}
-    vocs = [t for t in project.vocal_tracks() if t.clips and not t.mute]
-    beat_mono, bt = _beat_mono(project)
-    has_beat = len(beat_mono) > project.sr // 2
-
+    vocs = V.audible_lanes(project, "vocal")
     if not vocs:
         items.append(CoachItem(
             "Mixing", 3, "Nothing to mix yet",
@@ -485,6 +469,10 @@ def _audit_mixing(project, vocal_reports: dict[str, V.VocalReport]) -> PillarRep
     layers = [t for t in vocs if t.role in ("Double", "Ad-lib", "Harmony")]
     lead_track = next((t for t in leads if t.role == "Lead"), leads[0] if leads else None)
 
+    if lead_track is not None and lead_track.id in vocal_reports:
+        measured = vocal_reports[lead_track.id].metrics
+        metrics.update({k: measured[k] for k in ("vocal_vs_beat_lu", "presence_gap", "overlap_s") if k in measured})
+
     if lead_track is not None and layers:
         l_off, l_arr = project.track_audio(lead_track)
         l_mono = to_mono(l_arr) * float(dsp.db_to_lin(lead_track.volume_db)) if len(l_arr) else np.zeros(0, np.float32)
@@ -499,12 +487,15 @@ def _audit_mixing(project, vocal_reports: dict[str, V.VocalReport]) -> PillarRep
             o_off, o_arr = project.track_audio(lt)
             o_mono = to_mono(o_arr) * float(dsp.db_to_lin(lt.volume_db)) if len(o_arr) else np.zeros(0, np.float32)
             o_lufs = _active_lufs(o_mono, project.sr)
-            rel_lu = o_lufs - lead_lufs if (lead_lufs > -70 and o_lufs > -70) else None
+            ov = _active_overlap_ratio(l_off, l_mono, o_off, o_mono, project.sr)
+            rel_lu = o_lufs - lead_lufs if ov > 0.1 and lead_lufs > -70 and o_lufs > -70 else None
             layer_metrics[lt.name] = dict(role=lt.role, pan=lt.pan, rel_lu=(round(rel_lu, 1) if rel_lu is not None else None))
 
             # Relative level vs Lead
             if rel_lu is not None:
                 lo_tgt, hi_tgt = (-12.5, -6.5) if lt.role == "Ad-lib" else (-10.5, -4.5)
+                if rel_lu > hi_tgt or rel_lu < lo_tgt - 4.0:
+                    metrics.setdefault("layer_steps", {})[lt.id] = -1.5 if rel_lu > hi_tgt else 1.5
                 if rel_lu > hi_tgt:
                     need_blend = True
                     items.append(CoachItem(
@@ -525,7 +516,6 @@ def _audit_mixing(project, vocal_reports: dict[str, V.VocalReport]) -> PillarRep
 
             # Call-and-response overlap check for Ad-libs
             if lt.role == "Ad-lib" and len(l_mono) > project.sr // 2 and len(o_mono) > project.sr // 2:
-                ov = _active_overlap_ratio(l_off, l_mono, o_off, o_mono, project.sr)
                 layer_metrics[lt.name]["overlap"] = round(ov, 2)
                 if ov > 0.78:
                     adlib_overlap_high.append((lt.name, ov))
@@ -544,7 +534,7 @@ def _audit_mixing(project, vocal_reports: dict[str, V.VocalReport]) -> PillarRep
                 items.append(CoachItem(
                     "Mixing", 2, f"All backing layers lean {side}",
                     "Spread doubles and ad-libs across both left and right so the stereo image feels balanced and wide.",
-                    fix_label="Spread layers L/R", fix=dict(type="blend_layers"),
+                    fix_label="Blend layers and spread L/R", fix=dict(type="blend_layers"),
                     metric=f"all {side}",
                 ))
 
@@ -563,8 +553,9 @@ def _audit_mixing(project, vocal_reports: dict[str, V.VocalReport]) -> PillarRep
             ))
 
     # Shared send buses check
-    any_send = any(any(v > -59.5 for v in (t.sends or {}).values()) for t in vocs)
-    if not any_send and len(vocs) >= 2:
+    any_send = any(t.send_active(bus) and not project.sends[bus].get("mute", False)
+                   for t in vocs for bus in ("delay", "reverb"))
+    if not any_send and len(vocs) >= 2 and not any(t.send_automation for t in vocs):
         items.append(CoachItem(
             "Mixing", 1, "Shared Reverb & Delay buses aren't used yet",
             "Sending Lead, Doubles and Ad-libs into the same Reverb/Delay buses glues every vocal into one cohesive studio space.",
@@ -572,15 +563,8 @@ def _audit_mixing(project, vocal_reports: dict[str, V.VocalReport]) -> PillarRep
         ))
     elif any_send:
         items.append(CoachItem(
-            "Mixing", 0, "Shared Reverb/Delay glue is active",
-            "Vocals share the same studio room and tempo-synced delay space.",
-        ))
-
-    if has_beat and not any(it.severity >= 2 for it in items):
-        items.append(CoachItem(
-            "Mixing", 0, "Vocal & beat balance looks solid",
-            "Use REF (Reference A/B) to double-check tonal sheen and vocal loudness against a released track.",
-            action="reference", action_label="Load Reference",
+            "Mixing", 0, "At least one vocal send is active",
+            "Check each return in the full mix for tails that blur the next line.",
         ))
 
     score = _score_from_items(items)
@@ -591,8 +575,8 @@ def _audit_mixing(project, vocal_reports: dict[str, V.VocalReport]) -> PillarRep
 def _audit_mastering(project) -> PillarReport:
     items: list[CoachItem] = []
     metrics: dict = {}
-    has_audio = any(t.clips and not t.mute for t in project.mix_tracks())
-    if not has_audio:
+    active = [c for t in project.audible_tracks() for c in t.clips if not c.muted and c.length > 0]
+    if not active:
         items.append(CoachItem(
             "Mastering", 3, "No audio to master yet",
             "Once your beat and vocals are arranged and mixed, check loudness, true peak and phase here before exporting.",
@@ -600,17 +584,17 @@ def _audit_mastering(project) -> PillarReport:
         ))
         return PillarReport("Mastering", 10, "Mix the song first, then run mastering checks.", items, metrics)
 
-    # Render a representative window (up to 45 s from the densest active part) for fast feedback
+    # Audition the first vocal entry or, on instrumentals, the first playing clip.
     sr = project.sr
-    vocs = [t for t in project.vocal_tracks() if t.clips and not t.mute]
+    vocs = V.audible_lanes(project, "vocal")
     if vocs:
         v0 = min(c.start for t in vocs for c in t.clips if not c.muted)
         v1 = max(c.end for t in vocs for c in t.clips if not c.muted)
         win_start = max(0, v0)
         win_end = min(project.length, max(win_start + sr * 4, min(v1, win_start + sr * 45)))
     else:
-        win_start = 0
-        win_end = min(project.length, sr * 30)
+        win_start = min(c.start for c in active)
+        win_end = min(project.length, win_start + sr * 30)
 
     mix = project.mixdown(win_start, win_end, master=True)
     if len(mix) < sr // 2 or float(np.max(np.abs(mix))) <= 1e-5:
@@ -628,50 +612,39 @@ def _audit_mastering(project) -> PillarReport:
     metrics.update(lufs=round(lufs, 1), true_peak_db=round(tp, 2), correlation=round(corr, 2), bands=bands)
 
     master_fx = next((e for e in project.master_fx if e["id"] == "mastering" and e.get("enabled", True)), None)
-    if master_fx is None:
+    limiter = any(e["id"] == "limiter" and e.get("enabled", True) for e in project.master_fx)
+    if master_fx is None and not limiter:
         items.append(CoachItem(
-            "Mastering", 2, "Master bus limiter / mastering chain is off",
-            "Turning on the Master bus chain adds glue, gentle polish and true-peak protection at -1.0 dBTP.",
+            "Mastering", 1, "No final limiter enabled",
+            "If this is the release master, try the Streaming preset and check the full export.",
             fix_label="Enable Streaming Master (-14 LUFS)", fix=dict(type="master_preset", mode="streaming"),
         ))
 
-    if tp > -0.3:
+    if tp > -0.99:
+        can_set = master_fx is not None and master_fx["params"].get("ceiling_db", 0) > -1.0
         items.append(CoachItem(
-            "Mastering", 3, f"True peak is too hot ({tp:+.1f} dBTP)",
-            "Peaks above -1.0 dBTP can distort when Spotify, Apple Music or YouTube convert to AAC/MP3. "
-            "Set the mastering ceiling to -1.0 dBTP.",
-            fix_label="Set -1.0 dBTP ceiling", fix=dict(type="master_preset", mode="streaming"),
+            "Mastering", 3 if tp >= 0 else 1, f"Check true-peak headroom ({tp:+.1f} dBTP)",
+            "Leave about 1 dB for encoding. Check the last processor and remeasure after export.",
+            fix_label="Set -1.0 dBTP ceiling" if can_set else "",
+            fix=dict(type="master_ceiling") if can_set else None,
             metric=f"{tp:+.1f} dBTP",
         ))
     else:
         items.append(CoachItem(
-            "Mastering", 0, f"Clean true-peak headroom ({tp:+.1f} dBTP)",
-            "Safe for MP3/AAC streaming encoders with zero inter-sample clipping.",
+            "Mastering", 0, f"True-peak headroom ({tp:+.1f} dBTP)",
+            "This excerpt has headroom. Check the full export for peaks in other sections.",
             metric=f"{tp:+.1f} dBTP",
         ))
 
     if np.isfinite(lufs):
-        if lufs < -17.5:
-            items.append(CoachItem(
-                "Mastering", 2, f"Master is quiet ({lufs:.1f} LUFS)",
-                "Streaming platforms target around -14 LUFS and loud hip-hop masters hit -11 to -9 LUFS. "
-                "Enable a mastering target so your track stands up next to commercial releases.",
-                fix_label="Loud Rap Master (-10 LUFS)", fix=dict(type="master_preset", mode="loud"),
-                metric=f"{lufs:.1f} LUFS",
-            ))
-        elif lufs > -6.5:
-            items.append(CoachItem(
-                "Mastering", 2, f"Master is pushed very hard ({lufs:.1f} LUFS)",
-                "Pushing past -7 LUFS crushes drum punch and vocal transients; streaming services will also turn it down.",
-                fix_label="Streaming Master (-14 LUFS)", fix=dict(type="master_preset", mode="streaming"),
-                metric=f"{lufs:.1f} LUFS",
-            ))
-        else:
-            items.append(CoachItem(
-                "Mastering", 0, f"Competitive loudness ({lufs:.1f} LUFS)",
-                "Sits right in the modern rap / streaming sweet spot (-14 to -8 LUFS).",
-                metric=f"{lufs:.1f} LUFS",
-            ))
+        quiet, hot = lufs < -17.5, lufs > -6.5
+        items.append(CoachItem(
+            "Mastering", 2 if hot else int(quiet), f"Auditioned {len(mix)/sr:.0f} s at {lufs:.1f} LUFS",
+            ("Check for flattened drums and clipped consonants. Try less limiting." if hot else
+             "Compare the full song at matched volume before raising the target." if quiet else
+             "Check transitions and compare drum punch with a level-matched reference."),
+            metric=f"{lufs:.1f} LUFS",
+        ))
 
     if corr < 0.25:
         items.append(CoachItem(
@@ -683,7 +656,7 @@ def _audit_mastering(project) -> PillarReport:
     else:
         items.append(CoachItem(
             "Mastering", 0, f"Solid mono compatibility (correlation {corr:+.2f})",
-            "Mix will translate cleanly to phone speakers, Bluetooth speakers and car stereos.",
+            "Listen in mono for any layers that drop back in other sections.",
             metric=f"{corr:+.2f}",
         ))
 
@@ -717,7 +690,7 @@ def audit_song(project, progress=None) -> SongCoachReport:
     say("Analysing beat & arrangement…", 0.25)
     p_prod = _audit_production(project)
 
-    vocs = [t for t in project.vocal_tracks() if t.clips and not t.mute]
+    vocs = V.audible_lanes(project, "vocal")
     vocal_reports: dict[str, V.VocalReport] = {}
     for i, t in enumerate(vocs):
         frac = 0.35 + 0.35 * (i / max(len(vocs), 1))
@@ -909,9 +882,11 @@ def blend_layers_around_lead(project) -> str:
             # Ensure HPF + mud cut so backing layers never cloud the lead's chest tone
             if not t.fx:
                 t.fx = presets.style_chain(presets.ROLE_STYLE.get(role, "Doubles / Stacks"))
-            eq = next((e for e in t.fx if e["id"] == "eq" and e["params"].get("bands") is None), None)
+            eq = next((e for e in t.fx if e["id"] == "eq" and e.get("enabled", True)
+                       and e["params"].get("bands") is None), None)
             if eq is None:
-                eq = new_instance("eq", hpf_on=True, hpf_freq=hpf_target[role], mud_freq=300.0, mud_gain=-3.5)
+                eq = new_instance("eq", hpf_on=True, hpf_freq=hpf_target[role], mud_freq=300.0, mud_gain=-3.5,
+                                  nasal_gain=0.0, presence_gain=0.0, air_gain=0.0)
                 t.fx.insert(0, eq)
             else:
                 eq["enabled"] = True
@@ -952,13 +927,13 @@ def blend_layers_around_lead(project) -> str:
 def apply_master_preset(project, mode: str = "streaming") -> str:
     """Configure the Master bus mastering effect for streaming (-14 LUFS) or loud rap (-10 LUFS)."""
     target = -10.0 if mode == "loud" else -14.0
-    glue = 0.45 if mode == "loud" else 0.3
-    inst = next((e for e in project.master_fx if e["id"] == "mastering"), None)
+    masters = [e for e in project.master_fx if e["id"] == "mastering"]
+    inst = next((e for e in masters if e.get("enabled", True)), masters[0] if masters else None)
     if inst is None:
         inst = new_instance("mastering")
         project.master_fx.append(inst)
     inst["enabled"] = True
-    inst["params"].update(target_lufs=target, ceiling_db=-1.0, glue=glue, width=1.05, air_db=0.8)
+    inst["params"].update(target_lufs=target, ceiling_db=-1.0)
     project.dirty = True
     label = "Loud Rap (-10 LUFS, -1 dBTP)" if mode == "loud" else "Streaming (-14 LUFS, -1 dBTP)"
     return f"Master bus set to {label}"
@@ -1006,6 +981,14 @@ def apply_coach_fix(project, fix: dict) -> tuple[str, list[str], str]:
     """Execute a Studio Coach fix on the project model.
     Returns (message, modified_track_ids, special_signal) where special_signal is '', '__send__', or '__master__'."""
     kind = fix.get("type", "")
+    if kind == "coach_faders":
+        tracks = current_faders(project, fix)
+        if not tracks:
+            return "", [], ""
+        for t in tracks:
+            t.volume_db += fix["delta"]
+        project.dirty = True
+        return f"Moved {len(tracks)} fader(s) by {fix['delta']:+g} dB", [t.id for t in tracks], ""
     if kind == "vocal_fix":
         t = project.track(fix["track_id"])
         if t is None:
@@ -1023,6 +1006,13 @@ def apply_coach_fix(project, fix: dict) -> tuple[str, list[str], str]:
         return blend_layers_around_lead(project), [t.id for t in project.vocal_tracks()], "__send__"
     if kind == "shared_sends":
         return setup_shared_sends(project), [t.id for t in project.vocal_tracks()], "__send__"
+    if kind == "master_ceiling":
+        master = next((e for e in project.master_fx if e["id"] == "mastering" and e.get("enabled", True)), None)
+        if master is None or master["params"].get("ceiling_db", 0) <= -1.0:
+            return "", [], ""
+        master["params"]["ceiling_db"] = -1.0
+        project.dirty = True
+        return "Master ceiling set to -1 dBTP", [], "__master__"
     if kind == "master_preset":
         return apply_master_preset(project, fix.get("mode", "streaming")), [], "__master__"
     if kind == "section_markers":
@@ -1054,7 +1044,7 @@ def studio_polish(project) -> str:
         create_song_markers(project)
         done.append("added section markers")
 
-    if not any(e["id"] == "mastering" and e.get("enabled", True) for e in project.master_fx):
+    if not any(e["id"] in ("mastering", "limiter") and e.get("enabled", True) for e in project.master_fx):
         apply_master_preset(project, "loud")
         done.append("enabled -10 LUFS master")
 
@@ -1063,23 +1053,62 @@ def studio_polish(project) -> str:
 
 
 # ------------------------------------------------------------------ interactive offline Q&A coach
+# A fader request must describe one complete, relative move. Never turn
+# an incidental word in a longer request into a project edit.
+_FADER_ROLE = {
+    "lead": "Lead", "lead vocal": "Lead", "lead vocals": "Lead", "hook": "Hook", "hook vocal": "Hook",
+    "double": "Double", "doubles": "Double", "ad lib": "Ad-lib", "ad libs": "Ad-lib",
+    "harmony": "Harmony", "harmonies": "Harmony", "beat": "Beat", "instrumental": "Beat",
+    "vocal": "vocal", "vocals": "vocal", "voice": "vocal",
+}
+
+
+def _level_request(q):
+    m = re.fullmatch(
+        r"(?:(?:can|could|would) you |i want (?:to )?)?(?:please )?"
+        r"(?:(raise|lower|turn|bring|pull|make|take|bump) )?(?:(up|down) )?"
+        rf"(?:both |all )?(?:the |my |our )?({'|'.join(_FADER_ROLE)})(?: volume| fader| level)?"
+        r"(?:(?: is| are| sounds?| feels?)? (up|down|louder|softer|quieter|too loud|too quiet))?"
+        r"(?: (?:by )?(\d+(?:\.\d+)?) ?db)?(?: please)?[?.!]*", q)
+    if not m:
+        return
+    verb, before, noun, after, db = m.groups()
+    role = _FADER_ROLE.get(noun)
+    moves = [v for v in (before, after, verb if verb in ("raise", "lower") else None) if v]
+    if role and len(moves) == 1:
+        amount = float(db or 1.5)
+        return role, (amount if moves[0] in ("up", "louder", "raise", "too quiet") else -amount)
+
+
+def _fader_targets(project, role):
+    return [t for t in V.audible_lanes(project, "beat" if role == "Beat" else "vocal")
+            if not t.mute and (role in ("Beat", "vocal") or t.role == role)]
+
+
+def current_faders(project, fix):
+    """Recheck all members and their gains before undo capture and again at commit."""
+    tracks = _fader_targets(project, fix["role"])
+    delta = fix["delta"]
+    if (0.1 <= abs(delta) <= 3 and {t.id: t.volume_db for t in tracks} == fix["before"]
+            and all(-60 <= t.volume_db + delta <= 12 for t in tracks)):
+        return tracks
+    return []
+
+
 def ask_coach(project, question: str, report: SongCoachReport | None = None) -> dict:
     """Answer a creator's writing, recording, mixing or mastering question using their live project context.
     Returns dict(title, answer, steps, fix_label, fix, action, action_label)."""
-    q = (question or "").strip().lower()
+    q = " ".join((question or "").strip().lower().replace("’", "'").split())
+    q = re.sub(r"\bad[-‑ ]?lib(s?)\b", r"ad lib\1", q)
     key = analysis.key_name(project.key_root, project.key_scale)
     bpm = float(project.bpm or 90.0)
     beat_ms = 60000.0 / max(bpm, 40.0)
-    vocs = [t for t in project.vocal_tracks() if t.clips and not t.mute]
+    vocs = V.audible_lanes(project, "vocal")
     leads = [t for t in vocs if t.role in ("Lead", "Hook")]
     layers = [t for t in vocs if t.role in ("Double", "Ad-lib", "Harmony")]
 
-    pocket_hz = 3200.0
-    mud_hz = 300.0
-    if report and report.pillars.get("Production"):
-        pk = report.pillars["Production"].metrics.get("pocket") or {}
-        pocket_hz = float(pk.get("pocket_hz", pocket_hz))
-        mud_hz = float(pk.get("mud_hz", mud_hz))
+    pk = report.pillars["Production"].metrics.get("pocket") if report and report.pillars.get("Production") else {}
+    mix = report.pillars["Mixing"].metrics if report and report.pillars.get("Mixing") else {}
 
     def resp(title, answer, steps, fix_label="", fix=None, action="", action_label=""):
         return dict(title=title, answer=answer, steps=steps, fix_label=fix_label, fix=fix,
@@ -1088,49 +1117,142 @@ def ask_coach(project, question: str, report: SongCoachReport | None = None) -> 
     def _has(*terms):
         return any(re.search(rf"\b{re.escape(w)}", q) for w in terms)
 
-    if _has("adlib", "ad-lib", "ad lib", "double", "stack", "layer", "wide", "pan"):
+    # Only a full, unambiguous command can change the faders. Keep the
+    # review, choice of tool and the actual Apply step separate.
+    request = _level_request(q)
+    if request:
+        role, delta = request
+        tracks = _fader_targets(project, role)
+        names = ", ".join(t.name for t in tracks)
+        faders = dict(type="coach_faders", role=role, delta=delta,
+                      before={t.id: t.volume_db for t in tracks})
+        if not tracks:
+            problem = f"No audible {role} clips. Check track roles, mute, solo and clip mute."
+        elif len(tracks) > 1 and not (len(tracks) <= 6 and re.search(r"\b(?:doubles|harmonies|ad libs)\b", q)):
+            problem = f"More than one {role} track is playing. Choose a specific fader in Mixer."
+        elif not current_faders(project, faders):
+            problem = "Try one relative move from 0.1 to 3 dB within the fader range."
+        else:
+            change = (f"{tracks[0].volume_db:+g} to {tracks[0].volume_db + delta:+g} dB"
+                      if len(tracks) == 1 else f"{delta:+g} dB on each of {len(tracks)} tracks")
+            return resp(f"Adjust {role} level", f"{names} · {change}.",
+                        ["Only the listed faders move. Automation, inserts and send settings stay in place.",
+                         "Loop a busy line and compare with Ctrl+Z."],
+                        f"Apply {delta:+g} dB", faders, "mixer", "Open Mixer")
+        return resp("Check the faders", problem, ["Try “lower my doubles by 2 dB” or “lead up 1 dB”."],
+                    action="mixer", action_label="Open Mixer")
+
+    # Reuse the same offline writer as Lyrics. Preview only, with no edits
+    # or assumptions that imported audio has a usable beat map.
+    new_beat = re.search(r"\b(?:make|create|produce|build|generate|write|compose) (?:me )?(?:a |an )?"
+                         r"(?:(?!(?:bars?|lines?|verse|hook|lyrics?|vocals?|voice|lead|over|on|to)\b)\w+ ){0,3}"
+                         r"(?:beat|instrumental)\b", q)
+    if not new_beat and (
+            _has("write", "writing", "lyric", "rhyme", "flow", "draft", "stuck", "give me a verse", "give me a hook")
+            or re.search(r"\b(?:a|one|another|next|two|some) (?:bars?|lines?)\b", q)
+            or q in ("hook", "verse", "bar", "bars", "lyric")):
+        from .beatgen import flow_coach
+        part = "Hook" if _has("hook", "chorus") else "Verse"
+        about = re.search(r"\babout (.+?)(?: over (?:this|the|my) beat)?[?.!]*$", question, re.I)
+        idea = about[1].strip() if about else str((project.lyrics or {}).get("concept") or "").strip()
+        chart = flow_coach.project_map(project)
+        pair = flow_coach.suggest(chart, concept=idea, material="idea" if idea else "", section=part,
+                                  bpm=None if chart else bpm, bars_per_line=1)
+        if pair["blocked"]:
+            return resp(f"{part} idea", pair["blocked"], ["In Lyrics, open Director and choose My idea."],
+                        action="lyrics", action_label="Open Lyrics")
         return resp(
-            "Making Ad-libs & Doubles Pop Around Your Lead",
-            f"You currently have {len(leads)} lead/hook track(s) and {len(layers)} backing layer(s) with clips. "
-            "The secret to commercial rap ad-libs is giving them a completely different space, tone and pocket than the lead.",
-            [
-                "Keep Lead & Hook anchored dead centre (pan 0%) so the main lyrics hit hard.",
-                "Pan Doubles ±30–40% L/R and Ad-libs wider (±55–65% L/R), or turn on Alternate L/R pan in the Ad-libs tab.",
-                "High-pass Ad-libs at 200 Hz and cut -3 to -4 dB at 300 Hz so they never muddy the lead's chest.",
-                f"Send Ad-libs to the 1/4-note Delay bus ({beat_ms:.0f} ms at {bpm:.0f} BPM) at -8 dB and Reverb at -10 dB.",
-                "Place ad-libs in the lead's breathing pauses (Ad-libs tab > 'In lead vocal gaps') for tight call-and-response.",
-            ],
-            fix_label="Blend doubles & ad-libs now",
-            fix=dict(type="blend_layers") if layers else dict(type="setup_vocal_stack"),
-            action="adlibs", action_label="Open Ad-libs",
+            f"{part} starter · {pair['bpm']:g} BPM", "\n".join(pair["lines"]),
+            [pair["cue"], pair["note"],
+             "In Lyrics, open Director. Try My idea with a phrase or My line for a reply to your current line."],
+            action="lyrics", action_label="Open Lyrics",
         )
 
-    if _has("mud", "boxy", "boomy", "muffled", "unclear", "bass", "808"):
+    mentions_voice = _has("lead", "voice", "vocal", "ad lib", "double", "harmon", "sing", "rap over")
+    beat = _has("beat", "instrumental", "kick", "snare", "808", "drums", "hi-hat", "hihat")
+    master = _has("master", "lufs", "export", "streaming", "spotify", "true peak", "finish the song")
+    if beat and not (mentions_voice or master) and _has(
+            "mix", "balance", "improve", "fix", "check", "mask", "mud", "punch", "bass",
+            "louder", "quieter", "too loud"):
+        return resp(
+            "Check the instrumental mix",
+            "With an editable take, open Beat Maker and expand Beat Director. Select the passage and use Check mix.",
+            ["Use Hear A/B to compare the proposed move. Apply only if the groove or melody is clearer.",
+             "For a stereo backing in Mixer, try “beat down 1 dB”. Its kick and bass share that fader."],
+            action="beatmaker", action_label="Open Beat Maker",
+        )
+
+    protected = re.search(r"\b(?:no|never|not|without|avoid|don'?t)\b", q)
+    if master:
+        return resp(
+            "Check the master",
+            "Replay the loudest hook against a quieter verse. Watch the peak meter and compare at matched level.",
+            ["Choose a LUFS target in Master and listen for lost kick attack or distortion on the loudest line.",
+             "Use the REF button for a level-matched comparison. Check the exported WAV in mono too."],
+            action="export", action_label="Export Mixdown",
+        )
+    if new_beat or _has("beat director", "beat maker"):
+        return resp(
+            "Plan a beat around your vocal",
+            "In Beat Maker, choose Leave room in Beat Director to keep the verses open.",
+            [
+                "Try “dark trap at 140 BPM, sparse verses and a big piano hook”.",
+                "Audition the result under a verse before changing the vocal chain.",
+            ],
+            action="beatmaker", action_label="Open Beat Maker",
+        )
+
+    # Prioritize advice by track ID. Two lanes can share a name. Only
+    # recommend the existing audit's local fixes, never a stack-wide recipe.
+    layer_roles = [role for role, hint in (("Double", "double"), ("Ad-lib", "ad lib"), ("Harmony", "harmon"))
+                   if _has(hint)]
+    backing = bool(layer_roles) or _has("stack", "layer", "backing vocal")
+    if backing:
+        focus = [t for t in layers if not layer_roles or t.role in layer_roles]
+    elif _has("hook") and not _has("lead"):
+        focus = [t for t in leads if t.role == "Hook"]
+    else:
+        focus = [t for t in leads if t.role == "Lead"] or ([] if _has("lead") else leads)
+    focus_ids = {t.id for t in focus}
+    issues = sorted([i for i in report.all_items() if i.track_id in focus_ids and i.severity > 0],
+                    key=lambda i: (-i.severity, i.track_id not in mix.get("layer_steps", {}) or
+                                   (i.fix or {}).get("type") != "blend_layers")) if report else []
+    if _has("compress", "dynamics", "uneven"):
+        spread = next((i.metric for i in issues if (i.fix or {}).get("inner", {}).get("type") == "compress"), "")
+        return resp(
+            "Control the loudest words",
+            (f"The audit found a {spread} spread. " if spread else "") +
+            "Compare a loud and soft word on the same track before adding compression.",
+            ["Select that track in FX. Start at 2:1 and aim for 2–3 dB of reduction on the strongest words.",
+             "Match the bypass level. If consonants disappear, slow the attack. Ride one stray word by hand."],
+            action="fx", action_label="Open FX Rack",
+        )
+
+    if _has("record", "mic", "clip", "noise", "breath", "take", "pop filter", "plosive") or re.search(
+            r"\bcomp(?:ing)?\b", q):
+        return resp(
+            "Getting Clean Studio Recordings at the Mic",
+            "Great mixes start with a clean recording: no clipping, low room noise and confident delivery.",
+            [
+                "Set your interface preamp so your loudest shout peaks between -10 and -6 dBFS (never red / 0 dB).",
+                "Stand 4–6 inches from the mic with a pop filter, angled slightly off-axis to cut P/B pops and sharp esses.",
+                "Record 3–4 full loop passes of each section, then open Take Coach to level-match A/B and comp the best lines.",
+                "Use the Breaths tab to pull breaths down 8–12 dB (keeping natural rhythm) before heavy compression.",
+            ],
+            action="take_coach", action_label="Open Take Coach",
+        )
+
+    if _has("mud", "boxy", "boomy", "muffled", "unclear"):
         return resp(
             "Cleaning Up Muddy / Boxy Vocals",
-            f"At {bpm:.0f} BPM in {key}, vocal mud almost always builds up between 200–450 Hz (especially around "
-            f"{mud_hz:.0f} Hz where your beat is busiest) and from mic proximity boom under 110 Hz.",
+            (f"The audited beat has a low-mid peak near {pk['mud_hz']:.0f} Hz. Check that area against the voice."
+             if pk and pk.get("mud_hz") else "Start by checking the 200–450 Hz region during a crowded phrase."),
             [
-                "Set a clean High-Pass Filter on the Lead at 90–115 Hz (and 180–200 Hz on Doubles/Ad-libs) to leave room for the 808.",
-                f"Cut -2.5 to -4 dB with a medium Q around {mud_hz:.0f} Hz on the vocal EQ.",
-                f"Boost presence +2 to +3 dB at {pocket_hz:.0f} Hz (your beat's open pocket) instead of just raising the fader.",
-                "Always EQ with the beat playing — never judge mud in solo.",
+                "Compare a line alone and with the beat. If the issue starts with the beat, check the backing first.",
+                "Try a broad 1–2 dB cut in the crowded range and bypass the EQ at matched volume.",
+                "Back off if the voice loses body. High-pass only as far as needed to remove rumble.",
             ],
-            action="automatch", action_label="Run Auto-Match",
-        )
-
-    if _has("buried", "beat", "cut through", "sit", "blend", "mask", "loud enough"):
-        return resp(
-            "Getting Your Vocal to Sit Clearly on Top of the Beat",
-            f"A finished rap lead usually sits +1 to +2 LU louder than the beat, with its presence boosted into the beat's "
-            f"quietest mid-high spot (around {pocket_hz:.0f} Hz on your current beat).",
-            [
-                "Press Auto-Match (Ctrl+M) to match key, level and vocal EQ to the beat's open pocket without touching the beat.",
-                "Use two light compressors in series (4:1 fast peak catcher + 2.5:1 smoother) + Vocal Rider so quiet syllables don't vanish.",
-                "If the beat's synth or melody still fights the words in 2–5 kHz, enable gentle Beat Carve on the Beat track.",
-                "Add subtle tape/tube saturation (15–25% mix) so the voice feels louder and denser without clipping.",
-            ],
-            action="automatch", action_label="Open Auto-Match",
+            action="fx", action_label="Open FX Rack",
         )
 
     if _has("harsh", "sibilan", "sharp", "esses", "de-ess", "deess", "bright", "thin", "pierc"):
@@ -1149,14 +1271,14 @@ def ask_coach(project, question: str, report: SongCoachReport | None = None) -> 
         return resp(
             f"Dialing In Studio Space at {bpm:.0f} BPM",
             f"Locking time-based FX to {bpm:.0f} BPM keeps the groove tight: 1/4 note = {beat_ms:.0f} ms, "
-            f"1/8 note = {beat_ms / 2:.0f} ms, 1/16 pre-delay = {beat_ms / 4:.0f} ms.",
+            f"1/8 note = {beat_ms / 2:.0f} ms, 1/16 note = {beat_ms / 4:.0f} ms.",
             [
                 "Keep the Lead mostly dry and upfront: send around -16 dB to the shared Reverb bus with 25–40 ms pre-delay.",
                 f"For width without wash, use a subtle mono slap delay (90–110 ms) or quiet 1/4-note delay ({beat_ms:.0f} ms) on the Lead.",
                 "Send Doubles (-12 dB) and Ad-libs (-10 dB rev / -8 dB delay) wetter so they sit physically behind the Lead.",
                 "Select the last word of a bar and use Vocal > Delay throw on selection for radio-style echoes.",
             ],
-            fix_label="Wire studio Reverb & Delay sends", fix=dict(type="shared_sends"),
+            action="mixer", action_label="Open Mixer",
         )
 
     if _has("tune", "pitch", "auto-tune", "autotune", "key", "melod", "off key"):
@@ -1174,46 +1296,92 @@ def ask_coach(project, question: str, report: SongCoachReport | None = None) -> 
             action="pitch", action_label="Open Pitch / Key",
         )
 
-    if _has("write", "writing", "lyric", "flow", "hook", "rhyme", "bar", "stuck", "verse"):
+    if _has("pan", "wide", "stereo"):
+        return resp("Check width in mono", "Start with the lead in the centre.",
+                    ["Try two different double takes 30% left and right. Compare with the lead in mono.",
+                     "A second copy of the same recording usually just makes it louder."],
+                    action="mixer", action_label="Open Mixer")
+
+    if re.search(r"\b(?:louder|quieter|raise|lower|softer|turn up|down|too loud|too quiet)\b|\d\s*db\b", q):
+        return resp("Choose one level move", "I can propose a small relative move on one vocal role or the beat.",
+                    ["Try “lower doubles by 1 dB”, “beat down 2 dB” or “lead up 1 dB”.",
+                     "For a single named track or a change in one section, use Mixer or automation."],
+                    action="mixer", action_label="Open Mixer")
+
+    if not backing and (beat or _has("buried", "cut through", "sit", "blend", "mask", "loud enough", "vocal level")):
+        gap, presence = mix.get("vocal_vs_beat_lu"), mix.get("presence_gap")
+        if gap is None:
+            return resp(
+                "Check the lead against the beat",
+                "Run Audit full song with the lead and instrumental playing together.",
+                ["Check clip placement, mute and solo. The comparison needs at least a second of vocal audio.",
+                 "Loop one busy line. Start with its fader and listen for the ends of words before adding EQ."],
+                action="mixer" if report else "audit", action_label="Open Mixer" if report else "Audit full song",
+            )
+        detail = f"Last audit across {mix.get('overlap_s', 0):.1f} s of shared phrases in mono. Lead or hook vs beat {gap:+.1f} LU."
+        if presence is not None:
+            detail += f" In 2–5 kHz the difference was {presence:+.1f} dB."
+        move = "Keep the fader steady and compare a consonant-heavy line with the backing muted."
+        if abs(gap) > 3:
+            move = ("Raise" if gap < 0 else "Lower") + " the lead by 1–3 dB and listen again before touching EQ."
+        elif presence is not None and presence < -3 and presence < gap - 2:
+            move = "Check the instrument competing with consonants. Try a slight 2–5 kHz dip there while the words play."
+        fader = next((i for i in issues if (i.fix or {}).get("inner", {}).get("type") == "volume"), None)
+        if fader and not protected and abs(gap) > 3 and len(leads) == 1:
+            return resp("Lead and beat balance", detail, [move, "Loop the same phrase and compare with Ctrl+Z."],
+                        fader.fix_label, fader.fix, "mixer", "Open Mixer")
         return resp(
-            "Writing Tighter Bars, Hooks & Flows",
-            f"At {bpm:.0f} BPM, a steady rap pocket is roughly 10–13 syllables per bar (laid-back 7–9, busy 14–16).",
-            [
-                "Type a 1-line Concept in the Lyrics tab first — it powers themed rhymes, word banks and line starters in Ideas.",
-                "Write the [Hook] first (2–4 short, punchy lines that repeat). Then make each verse build toward the hook.",
-                "Watch the Flow tab: fix red/orange crowded bars by contracting words or splitting across {2} bars.",
-                "Leave breathing gaps at the end of every 2nd or 4th bar — that's where your best ad-libs will live!",
-                "Tap-sync (T) while playing the beat, then rehearse with the Teleprompter until you know the words cold.",
-            ],
-            action="lyrics", action_label="Open Lyrics",
+            "Lead and beat balance", detail,
+            [move, "Compare the same phrase in stereo and mono, then audit the result."],
+            action="mixer", action_label="Open Mixer",
         )
 
-    if _has("record", "mic", "clip", "noise", "breath", "gain", "take", "comp", "pop"):
-        return resp(
-            "Getting Clean Studio Recordings at the Mic",
-            "Great mixes start with a clean recording: no clipping, low room noise and confident delivery.",
-            [
-                "Set your interface preamp so your loudest shout peaks between -10 and -6 dBFS (never red / 0 dB).",
-                "Stand 4–6 inches from the mic with a pop filter, angled slightly off-axis to cut P/B pops and sharp esses.",
-                "Record 3–4 full loop passes of each section, then open Take Coach to level-match A/B and comp the best lines.",
-                "Use the Breaths tab to pull breaths down 8–12 dB (keeping natural rhythm) before heavy compression.",
-            ],
-            action="take_coach", action_label="Open Take Coach",
-        )
-
-    if _has("master", "loud", "lufs", "export", "stream", "spotify", "peak", "finish"):
-        return resp(
-            "Mastering & Exporting a Release-Ready Track",
-            "Mastering glues the beat and vocals together and sets commercial loudness without squashing dynamics.",
-            [
-                "Before mastering, A/B against a commercial track using the REF button (loudness-matched) to check brightness and bass.",
-                "For Spotify / Apple Music / YouTube, target -14 LUFS with a -1.0 dBTP true-peak ceiling.",
-                "For a louder club / SoundCloud rap master, target -10 to -9 LUFS with -1.0 dBTP ceiling.",
-                "Export a WAV mixdown, then test it on phone speakers, earbuds and a car stereo before releasing.",
-            ],
-            fix_label="Enable Loud Rap Master (-10 LUFS)", fix=dict(type="master_preset", mode="loud"),
-            action="export", action_label="Export Mixdown",
-        )
+    if backing or mentions_voice or _has("hook", "mix", "pan", "wide"):
+        title = "Ad-libs & doubles" if backing else ("Hook vocal" if _has("hook") else "Lead vocal")
+        if len(layer_roles) == 1:
+            title = {"Double": "Doubles", "Ad-lib": "Ad-libs", "Harmony": "Harmonies"}[layer_roles[0]]
+        elif len(focus) == 1 and not backing:
+            title = focus[0].role
+        if not focus:
+            return resp(
+                f"{title} · find the vocal first",
+                "I found no matching active vocal clips. Check track roles, solo and mute in Mixer.",
+                ["Add a vocal or enable a take before asking for a measured change."],
+                action="mixer", action_label="Open Mixer",
+            )
+        if not report:
+            return resp(
+                f"{title} · listen first",
+                f"{len(focus)} matching vocal track(s). Audit the mix for a suggestion tied to your recordings.",
+                [("Listen for doubles covering the lead. Try ad-libs at the ends of lines." if backing else
+                  "Loop a line with the beat playing. Listen to where the last syllables disappear."),
+                 "For a direct move try “lead up 1 dB” or “ad libs down 2 dB”."],
+                action="audit", action_label="Audit full song",
+            )
+        if issues:
+            issue = issues[0]
+            track = project.track(issue.track_id)
+            fix = issue.fix or {}
+            label = issue.fix_label
+            delta = mix.get("layer_steps", {}).get(track.id)
+            if delta and fix.get("type") == "blend_layers" and -60 <= track.volume_db + delta <= 12:
+                fix = dict(type="vocal_fix", track_id=track.id, inner=dict(type="volume", db=track.volume_db + delta))
+                label = f"Try {delta:+g} dB on this track"
+            inner = fix.get("inner", {})
+            suitable = (inner.get("type") in ("pan", "volume") or
+                        (not track.fx_bypass and (inner.get("type") == "eq" or inner.get("fx") == "deesser")))
+            if protected or fix.get("type") != "vocal_fix" or fix.get("track_id") != track.id or not suitable:
+                fix = None
+            return resp(
+                f"{title} · {issue.title}", issue.detail,
+                [f"Check {track.name} on a busy phrase with all the other parts playing.",
+                 "Compare one change at a time with Ctrl+Z. Audit again after changing the mix."],
+                label if fix else "", fix, "mixer", "Open Mixer",
+            )
+        return resp(f"{title} · check the phrasing", "No track-specific issue came up for these lanes.",
+                    ["Listen to the strongest line in mono and stereo.",
+                     "Keep the lead clear, with backing parts emphasizing only the words that need it."],
+                    action="mixer", action_label="Open Mixer")
 
     # Default holistic roadmap answer
     next_msg = report.next_priority if report else "Run a full song audit to see your highest-impact next step."
@@ -1227,7 +1395,7 @@ def ask_coach(project, question: str, report: SongCoachReport | None = None) -> 
             "4. Mix: Run Auto-Match (Ctrl+M), blend Doubles & Ad-libs L/R around Lead, and wire shared Reverb/Delay sends.",
             "5. Finish: Compare against a Reference track (REF), set Master target (-14 or -10 LUFS), and export (Ctrl+E).",
         ],
-        action="automatch", action_label="Open Auto-Match",
+        action="audit", action_label="Audit full song",
     )
 
 

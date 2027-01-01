@@ -189,10 +189,13 @@ def excerpt_plan(plan, region):
             leads_to_hook = (start+section[1]*16 == end and i+1 < len(sections)
                              and sections[i+1][0] == "Hook")
             clock = dict(start=start, local=(start-cursor)//16, section=i, next_hook=leads_to_hook)
-            # The temporary four-bar form below is not an arrangement edit.
+            # The temporary excerpt below is not an arrangement edit.
             # Keep the same automatic player and mix decisions in previews.
             if not plan.get("custom_sections"):
                 clock["generated_form"] = True
+                if "handoffs" in (plan.get("director") or {}):
+                    from . import director_score
+                    clock["handoff_form"] = bool(director_score.cues(plan, sections))
             fx = plan.get("effect") or {}
             if fx.get("placement", "all") != "all":
                 clock["effect_spans"] = engine.motion.spans(fx, sections)
@@ -206,35 +209,75 @@ def excerpt_plan(plan, region):
             # the handover. Carry that decision from the full arrangement.
             if section[0] == "Bridge" and engine.production_mix.bridge_lead(plan):
                 clock["bridge_lead"] = True
+            if plan.get("directions"):
+                from . import director_moves
+                if not director_moves.active(plan, sections):
+                    plan = dict(plan, _skip_directions=True)
             return dict(plan, length="loop", custom_sections=[section], _audition=clock)
         cursor = end
     raise ValueError("Choose a passage inside one section.")
 
 
+def runs(sections):
+    """Up to four bars per phrase, including short stops and pickups.
+
+    When a section ends with a partial phrase, the last window ends on
+    that boundary. Never audition it with the following part's players.
+    """
+    first = 0
+    result = {}
+    for role, size, energy, parts in sections:
+        if size > 0 and parts:
+            count = min(4, size)
+            for at in range(0, size, 4):
+                i = first + min(at, size-count)
+                label = f"{role} · {i+1}" + (f"–{i+count}" if count > 1 else "")
+                result[label] = 16*i, (role, count, energy, parts)
+        first += size
+    return result
+
+
+def _region_at(plan, bar):
+    """Four bars around an edit without borrowing the next section's players."""
+    offset = 0
+    for role, size, level, parts in engine.sections(plan):
+        if offset <= bar < offset+size:
+            count = min(4, size)
+            start = offset+min(size-count, ((bar-offset)//4)*4)
+            return start*16, (role, count, level, parts)
+        offset += size
+    raise ValueError("Choose a bar inside the current arrangement.")
+
+
 def render(plans, passage, sr, *, samples=None, mutes=None, progress=None, cancel=None, moves=None):
-    """Play the same four bars from each take, without changing the saved faders.
+    """Play the same phrase from each take, without changing the saved faders.
 
     Use the full performance's sample choices, section timing and filter
     movement. The room starts fresh and the loop omits neighboring sections'
     risers. A reference kit uses its import rate.
     """
-    if len(plans) < 2 or len({p["bpm"] for p in plans}) != 1 or passage not in shared(plans):
+    directed = type(passage) is int
+    if (len(plans) < (1 if directed else 2) or len({p["bpm"] for p in plans}) != 1
+            or not directed and passage not in shared(plans)):
         raise ValueError("Choose takes with the same tempo and a shared four-bar section.")
     if all(set(engine.PARTS) <= engine.mix_mutes(p, mutes) for p in plans):
         raise ValueError("Unmute an instrument before comparing takes.")
     rate = 44100 if samples is not None else 24000
     sps = 15./plans[0]["bpm"]
-    frames = round(64*sps*sr)
+    count = _region_at(plans[0], passage)[1][1] if directed else 4
+    frames = round(16*count*sps*sr)
     clips = []
     for i, plan in enumerate(plans):
         def update(text, fraction):
             if cancel and cancel():
                 raise InterruptedError
             if progress:
-                progress(f"{plan['take']} · {text}", (i+fraction)/len(plans))
+                progress(f"{plan.get('take') or 'Take '+str(i+1)} · {text}", (i+fraction)/len(plans))
 
         update("Preparing the score…", 0.)
-        region = passages(plan)[passage]
+        region = _region_at(plan, passage) if directed else passages(plan)[passage]
+        if region[1][1] != count:
+            raise ValueError("Choose passages of equal length.")
         raw, events = engine.render_raw(plan, rate, update, samples, region=region)
         excerpt = excerpt_plan(plan, region)
         unit = engine.process_stems(excerpt, raw, events, rate, sps, False, progress=update)
@@ -244,7 +287,7 @@ def render(plans, passage, sr, *, samples=None, mutes=None, progress=None, cance
         fx = mixing.transition_track(excerpt, [region[1]], sps, n, rate)
         # Use the workstation's loop master so release tails wrap to the
         # next downbeat and all three buffers share an exact sample count.
-        loop = dict(excerpt, loop_bars=4, custom_sections=None,
+        loop = dict(excerpt, loop_bars=count, custom_sections=None,
                     _audition=dict(excerpt["_audition"], role=region[1][0]))
         rides = [] if moves is not None else None
         y = engine.master_from_processed(loop, unit, fx, rate, sps, mutes=mutes, moves=rides)
@@ -258,4 +301,5 @@ def render(plans, passage, sr, *, samples=None, mutes=None, progress=None, cance
         update("Matching playback levels…", .98)
     if not any(np.max(np.abs(clip)) > .001 for clip in clips):
         raise ValueError("These parts are silent here. Try a different section or unmute an instrument.")
-    return analysis.match_preview_levels(clips, sr)
+    # Preserve a requested dB difference when auditioning a mix change.
+    return clips if directed else analysis.match_preview_levels(clips, sr)

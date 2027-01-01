@@ -358,12 +358,23 @@ def multiband_compressor(x, sr, low_xover=200.0, high_xover=4000.0, bands=None):
     lp1 = sosfilt(signal.butter(4, low_xover, "lowpass", fs=sr, output="sos"), x)
     rest = x - lp1
     hp2 = sosfilt(signal.butter(4, min(high_xover, .49*sr), "highpass", fs=sr, output="sos"), rest)
-    mid = rest - hp2
+    # Both crossover filters have finished with the private remainder.
+    rest -= hp2
     out = np.zeros_like(x)
-    for part, b in zip((lp1, mid, hp2), bands):
-        out += compressor(part, sr, b["threshold_db"], b["ratio"], b.get("attack_ms", 10),
-                          b.get("release_ms", 100)) * db_to_lin(b.get("gain_db", 0.0))
-    return out.astype(np.float32)
+    for part, b in zip((lp1, rest, hp2), bands):
+        wet = compressor(part, sr, b["threshold_db"], b["ratio"], b.get("attack_ms", 10),
+                         b.get("release_ms", 100))
+        gain = db_to_lin(b.get("gain_db", 0.0))
+        if render_dsp.active.get() and len(x) > _PRINT_FRAMES and np.ndim(gain) == 0:
+            # Preserve the multiply/add precision and order without a
+            # full-length double precision temporary for each band.
+            for start in range(0, len(x), _PRINT_FRAMES):
+                block = slice(start, start+_PRINT_FRAMES)
+                out[block] += wet[block] * gain
+        else:
+            out += wet * gain
+        del wet
+    return out
 
 
 # --------------------------------------------------------------------------- repair

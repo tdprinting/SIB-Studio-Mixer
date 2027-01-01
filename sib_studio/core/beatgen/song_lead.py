@@ -474,6 +474,9 @@ def write(plan):
     if (not band and not lean and not sustained and plan["design"].get("period") == 1
             and plan["design"].get("voice_leading") == 1 and plan["style"] in (*RAP, *SOUL, "pop")):
         lead = melodic_period.lead_in(lead, notes, chords, plan["seed"], plan["bpm"])
+    if not band and plan["design"].get("session_phrasing") == 1:
+        from . import session_phrasing
+        lead = session_phrasing.phrase(plan, lead, notes, chords, lean=lean, short=short, sustained=sustained)
     if band:
         from . import drums
         return phrases.swing_releases(country_lines.place_hook(plan, lead), drums.swing_for(plan))

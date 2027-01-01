@@ -218,10 +218,13 @@ def test_undoing_a_beat_insert_leaves_the_editors_intact(studio, tmp_path):
     audio = np.full((512, 2), .1, "f")
     view._commit([("Bass", audio), ("Melody", -audio)], True)
     assert len(project.beat_tracks()) == 2 and project.markers
+    saved = project.beat_plan
+    assert saved and not view.project_beat_btn.isHidden()
     view.state.undo.do_undo()
+    assert project.beat_plan is None
     assert not project.tracks and not project.markers
     assert (project.bpm, project.key_root, project.key_scale) == initial
     assert view.plan["melody"] == notes and view.sequencer.current_grid_bars() == draft
     view.state.undo.do_redo()
     assert len(project.beat_tracks()) == 2 and project.markers
-    assert project.bpm == view.plan["bpm"]
+    assert project.bpm == view.plan["bpm"] and project.beat_plan == saved

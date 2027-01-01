@@ -731,7 +731,7 @@ def _audition_style(plan):
     return engine.song_flow.mode(plan)
 
 
-def shortlist(*, seed=None, cancel=None, **options):
+def shortlist(*, seed=None, cancel=None, director=None, **options):
     """Return three editable variations with shared tempo, style and tonality."""
     rng = random.Random(seed)
     options.setdefault("flow", "auto")
@@ -748,7 +748,7 @@ def shortlist(*, seed=None, cancel=None, **options):
             options.update({key: p[key] for key in ("style", "mood", "bpm", "root", "scale")})
             if p.get("direction"):
                 options["direction"] = p["direction"]
-        drafts.append(p)
+        drafts.append(director.draft(p) if director else p)
     brain = options.get("brain")
     # A requested atmosphere is a small preference for the opening take,
     # not a requirement to keep all three performances in the same flow.
@@ -773,6 +773,7 @@ def shortlist(*, seed=None, cancel=None, **options):
         def score(p):
             if cancel and cancel():
                 raise InterruptedError
+            preview = None
             if variation.remembers_comparison(p):
                 preview = _preview(p, ranking=True) if p["length"] == "auto_song" else _preview(p)
                 features = _features(p, preview=preview)
@@ -780,6 +781,7 @@ def shortlist(*, seed=None, cancel=None, **options):
             else:
                 features = _features(p)
                 signature = variation.signature(p)
+            bias = director.match(p, features, preview, chosen) if director else 0.
             signatures[id(p)] = signature
             lead = p["sounds"]["melody"]
             pair = (lead,p["sounds"]["chords"])
@@ -805,7 +807,7 @@ def shortlist(*, seed=None, cancel=None, **options):
             fit = .35 if label == "Hook" and preferred and engine.song_flow.mode(p) == preferred else 0.
             instruments = {k:s for k,s in signature.get("players", {}).items() if not pinned.get(k)}
             color = engine.ensemble.repetition(instruments, bands)
-            return (rank(*features) + fit - variation.familiarity(signature, recent) - color - .35*similar_lead
+            return (rank(*features) + fit + bias - variation.familiarity(signature, recent) - color - .35*similar_lead
                     - .77*same_pair - .47*same_lead - .58*bool(repeated) - .8*same_opening - .37*same_kit)
         candidates = [_take(draft, label) for draft in drafts]
         used_flows = {_audition_style(q) for q in chosen}
@@ -852,6 +854,8 @@ def restructure(plan, name):
             or plan.get("length")!="auto_song" or plan.get("custom_sections")
             or plan.get("reference")):
         raise ValueError("Choose a structure for an automatic song.")
+    if (plan.get("director") or {}).get("form"):
+        plan = dict(plan, director={k:v for k,v in plan["director"].items() if k != "form"})
     return dict(plan, design=dict(design,structure=name))
 
 

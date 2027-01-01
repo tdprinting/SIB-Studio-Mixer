@@ -13,6 +13,8 @@ import soundfile as sf
 from sib_studio.core.beatgen import (engine as E, session, producer, mixing, compare, gm_bank, portable_synths,
     instrument, sketching, tapping, humming, voices, refrain, workstation, brain, reference)
 
+from sib_studio.core.beatgen.project_beat import check, read_plan
+
 TMP = Path("/tmp")
 PRINT_RATES = (44100, 32000, 24000, 22050, 16000)
 # Include the release of the last note. A stem archive retains the individual
@@ -69,34 +71,6 @@ def export_rates(p):
             for kind,limit in (("mix",MIX_FRAMES), ("stems",STEM_FRAMES))}
 
 
-def check(plan):
-    if not (isinstance(plan,dict) and 40 <= plan["bpm"] <= 220 and 1 <= plan["loop_bars"] <= 16
-            and all(k in plan["sounds"] for k in E.PARTS)):
-        raise ValueError("Open a SIB beat plan with a tempo between 40 and 220 BPM.")
-    for k in ("melody","chords","bass","counter","drum_events","drum_events_verse"):
-        if len(plan.get(k) or ()) > 8192:
-            raise ValueError("This beat has too many notes to open on a phone.")
-    if len(plan.get("custom_sections") or ()) > 80:
-        raise ValueError("Too many sections for this device.")
-    sections=E.sections(plan)
-    if not sections or any(n < 1 or n > 128 for _,n,*_ in sections) or sum(s[1] for s in sections)>256:
-        raise ValueError("Choose a song up to 256 bars.")
-    for sound in plan["sounds"].values():
-        if not isinstance(sound,str):
-            raise ValueError("Missing sound selection.")
-    return plan
-
-
-def read_plan(data):
-    """The Files picker can also hand us JSON unrelated to Beat Maker."""
-    if not isinstance(data, dict):
-        raise ValueError("Choose an editable SIB beat (.sibbeat.json).")
-    try:
-        return check(E.deserialize_plan(data))
-    except (KeyError, IndexError, TypeError, AttributeError) as exc:
-        raise ValueError("This beat plan is incomplete. Open an editable SIB beat (.sibbeat.json).") from exc
-
-
 def portable(plan):
     """Audition a computer-only plugin with a local player, preserving the saved choice."""
     return workstation.playback_plan(plan)
@@ -104,18 +78,24 @@ def portable(plan):
 
 def follow_groove(req):
     """Use the Windows analyzer. Keep audio only when the user chose to sample the kit."""
-    rate=req["rate"]
+    rate=req.get("rate")
     path=TMP/"phrase"
     try:
-        if rate not in (22050,24000,32000,44100,48000):
+        if type(rate) is not int or rate not in (22050,24000,32000,44100,48000):
             raise ValueError("Choose a standard audio sample rate.")
-        x=np.fromfile(path,dtype="<f4",count=rate*60)
+        if path.stat().st_size%4:
+            raise ValueError("Choose a complete audio file.")
+        x=np.fromfile(path,dtype="<f4",count=rate*reference.MAX_SECONDS+1)
     finally:
         path.unlink(missing_ok=True)
-    if len(x)<rate*4 or not np.isfinite(x).all() or np.max(np.abs(x))<.001:
+    if len(x)<rate*4 or not np.isfinite(x).all() or max(x.max(),-x.min())<.001:
         raise ValueError("Record at least four seconds with a clear pulse.")
-    features,hits=reference.analyse(x,rate,progress)
-    if not req.get("useRefKit"):
+    keep=req.get("useRefKit") is True
+    features,hits=reference.analyse(x,rate,progress,kit=keep)
+    if req.get("truncated") or len(x)>rate*reference.MAX_SECONDS:
+        features.pop("shape",None)
+        features["truncated"]=True
+    if not keep:
         features.pop("kit",None)
         hits={}
     elif not hits:
@@ -165,14 +145,20 @@ def compose(req, memory=None):
         "idea","style","mood","bpm","root","scale","length","seed","swing","humanize",
         "glide","energy","bass_drive","chord_rhythm","palette","direction","density","environment","emotion","arc",
         "flow","country_feel","progression","sounds","vocal_pocket","beat_vocals",
-        "theme_id","theme_mode") and v is not None}
+        "theme_id","theme_mode","director") and v is not None}
     options["beat_vocals"] = options.get("beat_vocals") is True
     options.setdefault("environment","off")
     options.setdefault("flow","auto")
     # A requested seed should be repeatable on a different device, even after ratings.
     options["brain"] = memory if "seed" not in options else None
     hits={}
-    if req.get("source")=="reference":
+    if req.get("study") is not None:
+        from sib_studio.core.beatgen import study_book
+        if req.get("source") or req.get("pads") or req.get("drumSource"):
+            raise ValueError("Choose either a saved study or a recording.")
+        study_book.pin(options, memory, req["study"], expected=req.get("studyExpected"),
+                       players=req.get("studyPlayers", True) is True)
+    elif req.get("source")=="reference":
         options["reference"],hits=follow_groove(req)
         options["use_ref_tempo"]=req.get("useRefTempo",True)
         if hits:
@@ -202,6 +188,9 @@ def compose(req, memory=None):
 
 
 def edit(p,ops,memory=None):
+    if "directionEdit" in ops:
+        from sib_studio.core.beatgen import director_moves
+        p=director_moves.apply(p,ops["directionEdit"])
     if ops.get("reroll") in E.PARTS:
         if workstation.has_written_part(p,ops["reroll"]) and ops.get("replaceWritten") is not True:
             raise ValueError("Confirm before replacing your own performance.")
@@ -262,13 +251,17 @@ def edit(p,ops,memory=None):
 
 
 def data_for(p):
+    from sib_studio.core.beatgen import director_moves, flow_coach
     pattern=E.pattern_for_editing(p)
+    arranged=E.arrange(p)
     local=portable(p)
     # A singer can alternate with the original Counter instrument. Include
     # that player's substitution even when both plans show the same singer.
     saved,heard=workstation._players(p),workstation._players(local)
     passages=compare.passages(p)
-    return dict(plan=E.serializable_plan(p), vocalParts=sorted(voices.vocal_parts(p)), passages=list(passages),
+    return dict(plan=E.serializable_plan(p), flow=flow_coach.snapshot(p,arranged=arranged),
+                suggestions=director_moves.inspect(p,arranged=arranged),
+                vocalParts=sorted(voices.vocal_parts(p)), passages=list(passages),
                 passageBars={key:start//16 for key,(start,_) in passages.items()},
                 exportRates=export_rates(p), credits=E.credits.for_plan(local),
                 markers=E.section_markers(p), parts=E.serialize_sections(p),
@@ -276,7 +269,8 @@ def data_for(p):
                 studio=E.production_mix.supported(p) and E.balance.active(p), solo=bool(E.solo_part(p)),
                 controls=workstation.settings(p,include_inactive=True), canFollow=E.can_follow_melody(p),
                 written=[part for part in E.PARTS if workstation.has_written_part(p,part)],
-                canHook=E.can_edit_hooks(p), chords=E.song_chords(p), effect=E.motion.effective(p),
+                canHook=E.can_edit_hooks(p), chords=E.song_chords(p,bass_starts=pattern.get("_bass_starts")),
+                effect=E.motion.effective(p),
                 substitutions={k:v for k,v in heard.items() if v!=saved[k]},
                 notes={k:pattern[k] for k in ("melody","chords","counter","bass")},
                 grid=pattern.get("drum_grid_bars",[]))
@@ -380,7 +374,10 @@ def handle(req):
         stems=E.S.render_drums("ref" if hits else "sib",events,step,16*step,sr,ref["swing"],samples=hits)
         audio=sum(stems.values())
         write_audio("output.wav",audio/max(1.,np.max(np.abs(audio))/.9),sr,None)
+        from sib_studio.core.beatgen import study_book
         return dict(reference=True,bpm=ref["bpm"],key=ref["key_name"],
+                    study=study_book.one(ref) if ref.get("shape") else None,
+                    truncated=bool(ref.get("truncated")),
                     style=E.D.STYLES.get(ref["style"],{}).get("name",ref["style"]),
                     kit=ref.get("kit",[]))
     if action=="guide":
@@ -391,6 +388,33 @@ def handle(req):
                     bars=sketch.phrase_bars,rhythmBars=sketch.rhythm_bars,
                     player=sketch.player,start=sketch.start,sourceBpm=sketch.source_bpm,
                     starts=workstation.clip_starts(sung) if isinstance(sung,instrument.Take) else [])
+    if action=="inspect" and "checkLyrics" in req:
+        from sib_studio.core.beatgen import word_room
+        p=read_plan(req.get("plan"))
+        local=portable(p)
+        if workstation._players(p)!=workstation._players(local) or voices.vocal_parts(p)!=voices.vocal_parts(local):
+            return dict(proposal=dict(detail="Choose the same instruments on this device before checking lyrics."))
+        return dict(proposal=word_room.review(p,req["checkLyrics"],req.get("lyricTaps")))
+    if action=="inspect" and "checkMix" in req:
+        from sib_studio.core.beatgen import director_engineer
+        p=portable(read_plan(req.get("plan")))
+        return dict(proposal=director_engineer.review(p,req["checkMix"],progress=progress))
+    if action=="inspect" and "checkDirection" in req:
+        from sib_studio.core.beatgen import director_moves
+        _,result=director_moves.propose(read_plan(req.get("plan")),req["checkDirection"])
+        return dict(proposal=result)
+    if action=="audition" and "listenMix" in req:
+        from sib_studio.core.beatgen import director_engineer
+        p=portable(read_plan(req.get("plan")))
+        audio=director_engineer.listen(p,req["listenMix"],progress=progress)
+        write_audio("output.wav",audio,24000,p)
+        return {}
+    if action=="audition" and "checkDirection" in req:
+        from sib_studio.core.beatgen import director_moves
+        p=portable(read_plan(req.get("plan")))
+        audio=director_moves.audition(p,req["checkDirection"],progress=progress)
+        write_audio("output.wav",audio,24000,p)
+        return {}
     if action=="audition":
         sid=req["sound"]
         if sid=="kit:ref" and req.get("plan",{}).get("embedded_kit"):
@@ -402,9 +426,38 @@ def handle(req):
             raise ValueError("Choose an instrument or kit to audition.")
         write_audio("output.wav",E.S.audition_sound(sid,24000,req.get("root",0)),24000,None)
         return {}
-    memory=brain.BeatBrain(str(TMP/"brain.json"))
-    # The caller owns persistence. The worker's temporary store can outlive a reset.
+    # The browser owns the single durable copy, including the undo receipt.
+    memory=brain.BeatBrain(persist=False)
     memory.load_data(req.get("memory"))
+    if action=="lesson":
+        from sib_studio.core.beatgen import director_lessons
+        takes = req.get("plans")
+        if not isinstance(takes, list) or len(takes) != 3:
+            raise ValueError("Compare the three Auto Producer takes.")
+        plans = [read_plan(item) for item in takes]
+        if req.get("op") == "preview":
+            return dict(form=director_lessons.review(plans, memory))
+        if req.get("op") not in ("learn", "undo"):
+            raise ValueError("Choose a comparison action.")
+        form = director_lessons.teach(plans, memory, req.get("picks"), req.get("expected"),
+                                      undo=req["op"] == "undo")
+        return dict(form=form, memory=memory.data, hints=memory.leanings(form["style"]))
+    if action=="study":
+        from sib_studio.core.beatgen import study_book
+        op=req.get("op")
+        if op=="export":
+            return dict(text=study_book.export_text(memory))
+        if op not in ("save","take","import","forget","remove","reset","preview"):
+            raise ValueError("Choose a study action.")
+        value=read_plan(req.get("value")) if op=="take" else req.get("value")
+        count=0 if op=="preview" else study_book.change(memory,op,value)
+        cards=[study_book.preview(row) for row in memory.data.get("guides",[])]
+        if op=="preview":
+            supplied=req.get("memory")
+            if not isinstance(supplied,dict) or supplied.get("guides")!=memory.data.get("guides"):
+                raise ValueError("The study list changed. Choose the study again.")
+            return dict(studyCards=cards)
+        return dict(memory=memory.data,added=count,studyCards=cards)
     if action=="compose":
         plans=compose(req,memory)
     elif action=="compare":
@@ -423,8 +476,8 @@ def handle(req):
             raise ValueError("This piano roll has no automatic chord chart.")
         return dict(chart=chart+"\n")
     if action=="rate":
-        memory.rate(p,req["liked"])
-        return dict(memory=memory.data)
+        hints=memory.rate(p,req.get("liked"),focus=req.get("focus","song"))
+        return dict(memory=memory.data,hints=hints)
     if action=="listen":
         local=portable(p)
         if "grid" in req:

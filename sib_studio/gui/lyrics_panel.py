@@ -19,6 +19,7 @@ from .text_offsets import column, qt_length
 from .workers import run_task
 from ..core import lyrics as L
 from ..core import writing as W
+from ..core.beatgen import flow_coach
 from ..core.audio_io import portable_basename
 
 def _num(v, default):
@@ -255,9 +256,14 @@ class LyricsPanel(QWidget):
         crow = QHBoxLayout()
         self.concept = QLineEdit()
         self.concept.setAccessibleName("Song concept")
-        self.concept.setPlaceholderText("Song idea for rhymes and writing prompts…")
-        self.concept.setToolTip("The Ideas tab uses this for themed rhymes, word suggestions and lines")
+        self.concept.setPlaceholderText("Subject or phrase for your song…")
+        self.concept.setToolTip("Type a phrase here, then open Director and choose My idea to keep your words")
         crow.addWidget(self.concept, 1)
+        self.director_btn = QPushButton("&Director")
+        self.director_btn.setCheckable(True)
+        self.director_btn.setAccessibleName("Lyric director")
+        self.director_btn.setToolTip("Switch between rhymes and the offline lyric director (Alt+D)")
+        crow.addWidget(self.director_btn)
         self.scheme = QComboBox()
         self.scheme.addItems(W.SCHEMES)
         self.scheme.setToolTip("Which earlier line the live rhymes answer:\n"
@@ -330,8 +336,14 @@ class LyricsPanel(QWidget):
         self.rtabs.currentChanged.connect(lambda *_: self._ideas_timer.start())
         self.rtabs.currentChanged.connect(lambda i: self.flow.refresh(force=True) if self.rtabs.widget(i) is self.flow else None)
         rl.addWidget(self.rtabs, 1)
+        from .lyric_director import LyricDirector
+        self.director = LyricDirector(self)
+        self.rhyme_finder = rf
+        self.director_btn.toggled.connect(self._toggle_director)
         split.addWidget(rf)
-        split.setSizes([480, 260])
+        split.addWidget(self.director)
+        self.director.hide()
+        split.setSizes([480, 260, 405])
         lay.addWidget(split, 1)
         self.stats = QLabel("")
         self.stats.setObjectName("muted")
@@ -375,7 +387,45 @@ class LyricsPanel(QWidget):
         self._new_command = False
         self._last_word = ""
         state.project_replaced.connect(self.load)
+        self._beat_key = None
+        state.tracks_changed.connect(self._check_beat)
+        state.view_changed.connect(self._check_beat)
+        state.track_params.connect(self._check_beat)
         self.load()
+
+    def _backing_key(self):
+        p = self.state.project
+        if not p:
+            return None
+        return (id(p), id(getattr(p, "beat_flow", None)), id(p.lyrics.get("flow")), p.bpm, p.beat_offset_s, p.time_sig,
+                tuple((t.id, t.mute, t.solo, c.file_id, c.start, c.src_in, c.length, c.muted)
+                      for t in p.beat_tracks() for c in t.clips))
+
+    def _check_beat(self, *_):
+        if self.isVisible() and self._backing_key() != self._beat_key:
+            self._load_beat()
+
+    def _load_beat(self):
+        p = self.state.project
+        self.set_beat_map(flow_coach.project_map(p), getattr(p, "name", ""))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._check_beat()
+
+    def set_beat_map(self, snapshot_or_none, title=''):
+        self._beat_key = self._backing_key()
+        self.director.set_beat_map(flow_coach.clean_snapshot(snapshot_or_none), title)
+
+    def open_director(self):
+        self.director_btn.setChecked(True)
+        self.director.section.setFocus(Qt.ShortcutFocusReason)
+
+    def _toggle_director(self, enabled):
+        self.rhyme_finder.setVisible(not enabled)
+        self.director.setVisible(enabled)
+        target = self.director.section if enabled else self.edit
+        target.setFocus(Qt.ShortcutFocusReason)
 
     # ------------------------------------------------------------ data
     def data(self):
@@ -412,6 +462,7 @@ class LyricsPanel(QWidget):
         sch = d.get("rhyme_scheme", W.SCHEMES[0])
         self.scheme.setCurrentText(sch if sch in W.SCHEMES else W.SCHEMES[0])
         self._loading = False
+        self._load_beat()
         self._remember_timing(reset=True)
         self._reanalyze()
         self._live_timer.start()
@@ -805,6 +856,8 @@ class LyricsPanel(QWidget):
 
     def _set_cue(self, line, position):
         timings = self.data().setdefault("timings", {})
+        if not timings:
+            self.data().pop("timings_need_sync", None)
         timings.pop(line.index, None)
         if position is None:
             timings.pop(str(line.index), None)
@@ -856,6 +909,7 @@ class LyricsPanel(QWidget):
                                                          "Return every lyric cue to the bar grid?") != QMessageBox.Yes:
             return
         d["timings"] = {}
+        d.pop("timings_need_sync", None)
         self.sync_btn.setChecked(False)
         self.state.project.dirty = True
         self._remember_timing(reset=True)
@@ -889,6 +943,9 @@ class LyricsPanel(QWidget):
             return
         if not self._allow_replacement():
             return
+        p.lyrics.pop("flow", None)
+        if any(t.clips for t in p.beat_tracks()):
+            sheet.pop("flow", None)
         p.lyrics.update(sheet)
         p.dirty = True
         self.load()
@@ -940,6 +997,7 @@ class LyricsPanel(QWidget):
             return
         if not self._allow_replacement():
             return
+        self.data().pop("flow", None)
         self.data().update(text=txt, timings={str(k): v for k, v in timings.items()}, section_bars={})
         self.state.project.dirty = True
         self.load()

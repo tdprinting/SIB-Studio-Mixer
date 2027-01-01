@@ -26,11 +26,22 @@ _MODIFIER = r"(?:"+"|".join(_TONE)+r"|sliding|gliding|low|heavy|melodic|moving)"
 _REQUEST = re.compile(rf"\b({_MODIFIER}(?:[ ,\-]+(?:and[ ]+)?{_MODIFIER}){{0,4}})[ ,\-]+{_BASS}\b")
 
 
+# In "keep the drums moving, deep 808" the comma ends the first
+# instruction. A comma inside a list such as "deep, moving 808" does not.
+_OTHER_PLAYER = re.compile(
+    rf"\b((?:drums?|hats?|keys|guitar|piano|melody|groove|beat|strings?|vocals?)"
+    rf"(?: (?:sound|feel|are|is))?) {_MODIFIER}(?=\s*,)")
+
+
+def _bass_words(text):
+    return _OTHER_PLAYER.sub(r"\1", (text or "").lower())
+
+
 def style_text(text):
     """Keep a bass patch name or slide from choosing the genre or the form."""
     # In isolation, "classic" and "sliding" are also Boom Bap and Drill
     # cues. "Hard" can call for a beat switch. Here they describe the bass.
-    text = _REQUEST.sub(" ", text)
+    text = _REQUEST.sub(" ", _bass_words(text))
     return re.sub(rf"\b{_BASS}\s+(?:with\s+)?(?:sliding|gliding)\b", " ", text)
 
 
@@ -48,7 +59,7 @@ def supported(plan):
 
 def request(text):
     """Keep adjectives about the drums or a guitar away from the bass patch."""
-    text = (text or "").lower()
+    text = _bass_words(text)
     fallback = None
     for match in _REQUEST.finditer(text):
         words = re.findall(r"\w+", match[1])
@@ -63,7 +74,7 @@ def request(text):
 
 def glide_amount(text):
     """Only direct a bass slide when the 808 slider is set to Auto."""
-    text = (text or "").lower()
+    text = _bass_words(text)
     motion = r"(?:slides?|glides?|sliding|gliding|portamento)"
     if re.search(rf"\b(?:no|without|avoid|skip) (?:any )?(?:{_BASS} )?{motion}\b(?! guitar)", text):
         return 0.
@@ -75,7 +86,7 @@ def glide_amount(text):
 
 def pickup_request(text):
     """Distinguish movement in the sub from a melodic lead or guitar pickup."""
-    text = (text or "").lower()
+    text = _bass_words(text)
     if re.search(rf"\b(?:(?:no|skip|avoid|without) (?:any )?(?:melodic |moving )?{_BASS} "
                  rf"(?:pickups?|runs?|fills?|movement)|(?:simple|static|root[ -]only) {_BASS}|"
                  rf"(?:no|without) (?:a )?(?:moving|melodic) {_BASS}|root notes only)\b", text):
@@ -450,6 +461,19 @@ def phrase(plan, notes, chart):
         _verse_doubles(plan, notes, chart)
 
 
+def pickup_bar(plan, bar):
+    """Make the early, drum-aware and final passes share one answer window."""
+    gesture = (plan.get("director") or {}).get("bottom")
+    if not gesture or not gesture[0]:
+        # Old scores and an editor enabling pickups on a static part keep
+        # the ordinary two-bar player.
+        return True
+    from .director_bottom import _rate
+    rhythm = plan["rhythm"]
+    seed = rhythm.get("bass_seed", rhythm.get("seed", plan["seed"]))
+    return bool(_rate(gesture[0], gesture[2], bar, seed))
+
+
 def _pickups(plan, notes, chart):
     """Answer repeated roots with a chord tone or a short step into the next bass note.
 
@@ -470,7 +494,7 @@ def _pickups(plan, notes, chart):
                 or t % 16 < 5 or prev//16 != t//16 or t-prev < 3):
             continue
         bar, chord, _ = chart[int(t//16)]
-        if bar.role not in ("Loop", "Loop A", "Loop B", "Hook", "Verse"):
+        if bar.role not in ("Loop", "Loop A", "Loop B", "Hook", "Verse") or not pickup_bar(plan, bar):
             continue
         u, _, target, *_ = notes[(j+1) % len(notes)]
         if j+1 == len(notes):
@@ -627,6 +651,12 @@ def render(midi, duration, velocity, sr, glide, drive, config):
         # the pitch cue up after the kick, easing it out above the low octave.
         extra = np.clip((85.-freq)/44., 0., 1.)
         extra *= _PRESENCE[voice]*(.95+.15*accent)*(.76+.45*bite)*(.98-.48*strike)
+    # Let the octave come forward through the body of a low 808,
+    # once the kick has released. Follow slides on the same phase clock.
+    weight = None
+    if extra is not None and config.get("director_weight"):
+        weight = np.clip((77.-freq)/28., 0., 1.)*(.97-.54*strike)
+        weight *= (.82+.28*accent)*(.76+.61*bite)
     for i, level in enumerate(_PARTIALS[voice], 1):
         if i*low_hz >= ceiling:
             break
@@ -637,8 +667,12 @@ def render(midi, duration, velocity, sr, glide, drive, config):
             # Keep the same apparent edge on high notes and short octave slides.
             partial *= bright*level
             partial *= high_note
+        elif weight is not None and i in (2, 3):
+            partial *= bright*level + weight*(.33 if i == 2 else .053)
         elif i > 1:
             partial *= bright*level
+        elif weight is not None:
+            partial *= 1.-.23*weight
         if i*high_hz > .38*sr:
             partial *= np.clip((ceiling-i*freq)/(.09*sr), 0., 1.)
         bass += partial
@@ -649,5 +683,7 @@ def render(midi, duration, velocity, sr, glide, drive, config):
     env = .25*(1.-np.cos(np.pi*rise))*(1.-np.cos(np.pi*release))
     env *= np.exp(-t*decay)
     env *= (.89+.11*strike)*(velocity/127.)**1.19
+    if weight is not None:
+        env *= .61+.39*np.exp(-t*4.2)
     y = (bass*env).astype(np.float32)
     return np.broadcast_to(y[:, None], (len(y), 2))

@@ -68,20 +68,67 @@ def _active_audio(project, track):
     return np.concatenate(parts) if parts else np.zeros(0, np.float32)
 
 
+def audible_lanes(project, kind):
+    return [t for t in project.audible_tracks() if t.kind == kind
+            and any(c.length > 0 and not c.muted for c in t.clips)]
+
+
+def _centre(track, audio):
+    """Fold down the direct signal with the same pan law and fader as mixdown."""
+    gl, gr = dsp.pan_gains(track.pan)
+    return (audio[:, 0] * gl + audio[:, 1] * gr) * float(0.5 * dsp.db_to_lin(track.volume_db))
+
+
 def _beat_window(project, start, n):
     """Beat tracks (processed, with their faders) over the vocal's span -> mono."""
     out = np.zeros(n, np.float32)
-    for t in project.beat_tracks():
-        if t.mute or not t.clips:
-            continue
+    for t in audible_lanes(project, "beat"):
         off, a = project.track_audio(t)
-        if not len(a):
-            continue
-        m = to_mono(a) * dsp.db_to_lin(t.volume_db)
-        s0, s1 = max(start, off), min(start + n, off + len(m))
+        s0, s1 = max(start, off), min(start + n, off + len(a))
         if s1 > s0:
-            out[s0 - start:s1 - start] += m[s0 - off:s1 - off]
+            out[s0 - start:s1 - start] += _centre(t, a[s0 - off:s1 - off])
     return out
+
+
+def _compare_phrases(voice, beat, sr):
+    """Use the same active 100 ms blocks for both sides. No splicing through words."""
+    from scipy.fft import rfft, rfftfreq
+
+    hop = round(sr * .1)
+    if len(voice) < 4 * hop:
+        return {}
+
+    def levels(x):
+        return analysis._window_energy(x[:, None], sr, hop, hop)[:, 0]
+
+    def active(z):
+        live = z[z > 1e-6]  # -60 dB floor
+        return z > max(1e-6, np.percentile(live, 95) * .02 if len(live) else 0)
+
+    v, b = levels(voice), levels(beat)
+    indices = np.flatnonzero(active(v))
+    # A loud instrumental break must not close the beat gate under the verse.
+    indices = indices[active(b[indices])]
+    if len(indices) < 4:
+        return {}
+    gap = float(10 * np.log10(v[indices].mean() / b[indices].mean()))
+    result = dict(vocal_vs_beat_lu=gap, overlap_s=round(len(indices) * hop / sr, 1))
+    # Sample throughout the performance with bounded FFT memory.
+    if len(indices) > 160:
+        indices = indices[np.linspace(0, len(indices) - 1, 160, dtype=int)]
+    window = np.hanning(hop).astype(np.float32)
+    hz = rfftfreq(hop, 1 / sr)
+    band = (hz >= 2000) & (hz < 5000)
+
+    def presence(x):
+        frames = x[:len(v) * hop].reshape(-1, hop)[indices]
+        spectrum = rfft(frames * window, axis=1)
+        return 2 * np.mean(np.sum(np.abs(spectrum[:, band]) ** 2, axis=1)) / (hop * (window @ window))
+
+    vp, bp = presence(voice), presence(beat)
+    if min(vp, bp) > 1e-7:  # avoid reporting a ratio of two noise floors
+        result["presence_gap"] = float(10 * np.log10(vp / bp))
+    return result
 
 
 def _clip_runs(x, thr=0.99, run=3):
@@ -146,7 +193,7 @@ def check_vocal(project, track, progress=None):
     tips = rep.tips
     say = progress or (lambda *_: None)
     raw = _active_audio(project, track)
-    if len(raw) < sr:
+    if len(raw) < sr or not np.any(np.abs(raw) > 1e-5):
         tips.append(Tip("Recording", 3, "Nothing to listen to yet", "Record (or import) at least a few seconds "
                         "of vocal on this track first."))
         return rep
@@ -177,7 +224,7 @@ def check_vocal(project, track, progress=None):
                         f"Raise clips +{gain:.0f} dB", dict(type="clip_gain", db=round(gain, 1)),
                         metric=f"{speech:.0f} dB"))
     snr = speech - floor
-    if floor > -56 and snr < 38:
+    if -56 < floor < -32 and 8 < snr < 38:
         sev = 3 if floor > -42 else 2
         has_nr = _fx(track, "noise_reduction")
         tips.append(Tip("Recording", sev, "Background noise between words" + (" (noise reduction is on)" if has_nr else ""),
@@ -194,7 +241,10 @@ def check_vocal(project, track, progress=None):
     # ---------------- processed vocal (what you actually hear)
     say("Rendering the vocal with its effects…", 0.3)
     off, proc = project.track_audio(track)
-    pm = to_mono(proc) * dsp.db_to_lin(track.volume_db) if len(proc) else np.zeros(1, np.float32)
+    pm = _centre(track, proc) if len(proc) else np.zeros(1, np.float32)
+    if not np.any(np.abs(pm) > 1e-5):
+        tips.append(Tip("Mix", 2, "No vocal in the centre", "Check the fader, inserts and mono playback before adjusting EQ."))
+        return rep
     beat = _beat_window(project, off, len(pm))
     has_beat = float(np.max(np.abs(beat))) > 1e-4 if len(beat) else False
     # ---------------- timing
@@ -280,41 +330,39 @@ def check_vocal(project, track, progress=None):
         tips.append(Tip("Tone", 1, "Missing air on top",
                         "A gentle shelf above 10 kHz gives the expensive, polished sheen.", "Add air +3 dB",
                         dict(type="eq", air=3.0), metric=f"{diff['air (10k-20k)']:.1f} dB"))
-    if has_beat:
-        bb = analysis.band_energies(beat, sr)
-        lv_v = analysis.rms_db(pm)
-        lv_b = analysis.rms_db(beat)
-        vp, bp = lv_v + bands["presence (2k-5k)"], lv_b + bb["presence (2k-5k)"]
-        rep.metrics["presence_gap"] = vp - bp
-        beat_t = next((t for t in project.beat_tracks() if t.clips), None)
-        if bp > vp + 2 and beat_t is not None and not _fx(beat_t, "beat_carve"):
-            tips.append(Tip("Tone", 2, "The beat is covering your words",
-                            f"The beat is {bp - vp:.0f} dB louder than you in 2–5 kHz, the range that makes lyrics "
-                            "understandable. Beat Carve dips that range in the beat only while you're rapping.",
-                            "Carve space in the beat", dict(type="beat_carve", track=beat_t.id),
-                            metric=f"{bp - vp:+.0f} dB"))
-    # ---------------- mix: level, dynamics, sibilance, space
     say("Checking level, dynamics and space…", 0.88)
-    if has_beat:
-        act_mask = np.abs(pm) > 1e-4
-        v_l = analysis.integrated_lufs(pm[act_mask] if act_mask.sum() > sr else pm, sr)
-        b_l = analysis.integrated_lufs(beat[act_mask] if act_mask.sum() > sr else beat, sr)
-        lead = track.role == "Lead"
-        target = 1.5 if lead else -5.0
-        gap = v_l - b_l
-        rep.metrics["vocal_vs_beat_lu"] = gap
-        if np.isfinite(gap) and abs(gap - target) > 2.5:
-            new = float(np.clip(track.volume_db + (target - gap), -24, 12))
-            buried = gap < target
-            tips.append(Tip("Mix", 2 if abs(gap - target) > 4 else 1,
-                            ("Vocal is buried under the beat" if buried else "Vocal sits too far on top") if lead else
-                            (f"{track.role} is too quiet" if buried else f"{track.role} is too loud"),
-                            (f"The {'lead' if lead else track.role.lower()} is {gap:+.1f} LU against the beat; "
-                             f"{'a rap lead usually sits about 1–2 LU above it' if lead else 'layers sit a few dB under the beat and lead'}."),
-                            f"Set fader to {new:+.1f} dB", dict(type="volume", db=round(new, 1)),
-                            metric=f"{gap:+.1f} LU"))
+    shared = _compare_phrases(pm, beat, sr) if has_beat else {}
+    rep.metrics.update(shared)
+    if shared:
+        gap = shared["vocal_vs_beat_lu"]
+        presence = shared.get("presence_gap")
+        lead = track.role in ("Lead", "Hook")
+        target = 0.0 if lead else -6.0
+        delta = target - gap
+        if abs(delta) > (3 if lead else 4):
+            # Suggest one small, audible move. An extreme mismatch needs a gain-stage check.
+            new = round(float(np.clip(track.volume_db + np.clip(delta, -3, 3), -60, 12)), 1)
+            change = 0 < abs(new - track.volume_db) <= 3.05
+            tips.append(Tip("Mix", 2 if abs(delta) > 6 else 1,
+                            f"{track.role} may be too {'quiet' if delta > 0 else 'loud'} against the beat",
+                            f"During {shared['overlap_s']:.1f} s of shared phrases the centre mix reads {gap:+.1f} LU. "
+                            "Try a small fader move and replay the same line. Check the words and drum punch together.",
+                            f"Set fader to {new:+.1f} dB" if change else "",
+                            dict(type="volume", db=new) if change else None, metric=f"{gap:+.1f} LU"))
+        elif lead and presence is not None and presence < -3 and presence < gap - 2:
+            # A level mismatch alone is not evidence for a spectral cut.
+            beats = audible_lanes(project, "beat")
+            bt = beats[0] if len(beats) == 1 else None
+            carve = bt is not None and not bt.fx_bypass and not _fx(bt, "beat_carve")
+            tips.append(Tip("Tone", 1, "Check whether the beat masks consonants",
+                            f"The beat leads by {-presence:.1f} dB in 2–5 kHz while the words play. "
+                            "Loop a busy line and compare it in mono. " +
+                            ("Try a vocal-triggered dip on the beat." if carve else
+                             "Check the backing inserts and lower the competing sound first."),
+                            "Enable Beat Carve" if carve else "",
+                            dict(type="beat_carve", track=bt.id) if carve else None, metric=f"{presence:+.1f} dB"))
         else:
-            tips.append(Tip("Mix", 0, "Level against the beat is right", f"{gap:+.1f} LU vs the beat.",
+            tips.append(Tip("Mix", 0, "Level during shared phrases", "Direct vocal against the beat in mono.",
                             metric=f"{gap:+.1f} LU"))
     spread = _level_spread(pm, sr)
     rep.metrics["level_spread_db"] = spread
@@ -338,7 +386,7 @@ def check_vocal(project, track, progress=None):
                         metric=f"{sib:+.0f} dB"))
     sends = track.sends or {}
     wet = max(sends.values()) if sends else -60
-    if wet <= -40 and not _fx(track, "reverb") and not _fx(track, "delay"):
+    if wet <= -40 and not track.send_automation and not _fx(track, "reverb") and not _fx(track, "delay"):
         tips.append(Tip("Mix", 1, "Completely dry",
                         "A little shared reverb glues the vocal to the beat. Keep the lead subtle (around -16 dB send).",
                         "Add reverb send", dict(type="send", bus="reverb", db=-16.0 if track.role == "Lead" else -10.0)))
@@ -364,7 +412,7 @@ def check_vocal(project, track, progress=None):
         for params in equalizers:
             if params.get("bands") is not None:
                 for b in eq_bands_from_params(params):
-                    if b.get("type") == "highpass":
+                    if b.get("type") == "highpass" and b.get("enabled", True):
                         hpf_hz = max(hpf_hz, float(b.get("freq", 0.0)))
             elif params.get("hpf_on", True):
                 hpf_hz = max(hpf_hz, float(params.get("hpf_freq", 0.0)))
@@ -375,7 +423,8 @@ def check_vocal(project, track, progress=None):
                             "vocal's warmth and keeps the low-mids crisp.",
                             f"High-pass at {want_hpf:.0f} Hz", dict(type="eq", hpf=want_hpf),
                             metric=f"HPF {hpf_hz:.0f} Hz" if hpf_hz else "no HPF"))
-        if track.role == "Ad-lib" and float(sends.get("delay", -60.0)) <= -40 and not _fx(track, "delay"):
+        if (track.role == "Ad-lib" and float(sends.get("delay", -60.0)) <= -40
+                and not track.send_automation.get("delay") and not _fx(track, "delay")):
             tips.append(Tip("Mix", 1, "Ad-libs have no delay bounce",
                             "A tempo-synced delay send lets ad-libs echo into the gaps between bars and sit deeper "
                             "behind the lead.",
@@ -384,6 +433,12 @@ def check_vocal(project, track, progress=None):
         tips.insert(0, Tip("Mix", 2, "No vocal chain yet",
                            "There's no EQ or compressor on this track. Auto-Match builds a full chain matched to the beat; "
                            "check again afterwards for finer tips.", "Run Auto-Match", dict(type="automatch")))
+    if track.fx_bypass:
+        for tip in tips:
+            if tip.fix and tip.fix["type"] in ("eq", "compress", "noise", "tune", "add_fx", "automatch"):
+                tip.fix = None
+                tip.fix_label = ""
+        tips.append(Tip("Mix", 1, "Vocal inserts are bypassed", "Switch the rack on and listen before editing the chain."))
     say("Done", 1.0)
     order = {a: i for i, a in enumerate(AREAS)}
     tips.sort(key=lambda t: (t.severity == 0, order.get(t.area, 9), -t.severity))
@@ -398,10 +453,11 @@ def apply_fix(project, track, fix):
     chain = track.fx
 
     def ensure(eid, after=None, **params):
-        e = next((x for x in chain if x["id"] == eid and (eid != "eq" or x["params"].get("bands") is None)), None)
+        e = next((x for x in chain if x["id"] == eid and x.get("enabled", True)
+                  and (eid != "eq" or x["params"].get("bands") is None)), None)
         if e is None:
             e = new_instance(eid)
-            if eid == "eq" and any(x["id"] == "eq" for x in chain):
+            if eid == "eq":
                 # Apply coaching corrections in their own initially flat insert.
                 e["params"].update(hpf_on=False, mud_gain=0.0, nasal_gain=0.0, presence_gain=0.0, air_gain=0.0)
             idx = len(chain)
@@ -460,18 +516,19 @@ def apply_fix(project, track, fix):
         e = ensure("eq", after=("gate", "noise_reduction", "deplosive", "hum_remover", "sib_tune", "eq"))
         p = e["params"]
         if "mud" in fix:
-            p["mud_gain"] = float(np.clip(min(p.get("mud_gain", 0), 0) + fix["mud"], -9, 0))
+            p["mud_gain"] = float(np.clip(p.get("mud_gain", 0) + fix["mud"], -12, 12))
             p["mud_freq"] = 300.0
         if "hpf" in fix:
             p["hpf_on"], p["hpf_freq"] = True, max(float(p.get("hpf_freq", 90)), fix["hpf"])
         if "presence" in fix:
-            p["presence_gain"] = float(np.clip(max(p.get("presence_gain", 0), 0) + fix["presence"], 0, 8))
+            p["presence_gain"] = float(np.clip(p.get("presence_gain", 0) + fix["presence"], -12, 12))
         if "air" in fix:
-            p["air_gain"] = float(np.clip(max(p.get("air_gain", 0), 0) + fix["air"], 0, 7))
+            p["air_gain"] = float(np.clip(p.get("air_gain", 0) + fix["air"], -12, 12))
         return "EQ adjusted"
     if t == "beat_carve":
         bt = project.track(fix["track"])
-        if bt is None:
+        if (bt is None or bt.fx_bypass or _fx(bt, "beat_carve")
+                or [x.id for x in audible_lanes(project, "beat")] != [bt.id]):
             return ""
         e = next((x for x in bt.fx if x["id"] == "beat_carve"), None)
         if e is None:
@@ -495,6 +552,8 @@ def apply_fix(project, track, fix):
             return "Panned to centre"
         return f"Panned {abs(track.pan):.0%} {'R' if track.pan > 0 else 'L'}"
     if t == "send":
+        if track.send_automation.get(fix["bus"]):
+            return ""
         track.sends = dict(track.sends or {})
         track.sends[fix["bus"]] = fix["db"]
         return f"{fix['bus'].title()} send at {fix['db']:+.0f} dB"

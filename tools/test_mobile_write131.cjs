@@ -8,6 +8,7 @@ const items=new Map(),elements={}
 const localStorage={getItem:k=>items.get(k)??null,setItem:(k,v)=>items.set(k,v)}
 function $(key){
  return elements[key]??={hidden:true,value:'',selectedIndex:0,options:[{value:'previous'}],dataset:{},children:[],
+  setAttribute(name,value){this[name]=String(value)},
   setSelectionRange(a,b){this.selectionStart=a;this.selectionEnd=b},
   setRangeText(text,a,b){
    this.value=this.value.slice(0,a)+text+this.value.slice(b)
@@ -16,7 +17,7 @@ function $(key){
   replaceChildren(){this.children=[]},focus(){}}
 }
 let menu
-const mock={$,all:()=>[],filename:s=>s,localStorage,crypto:require('node:crypto').webcrypto,
+const mock={window:{},$,all:()=>[],filename:s=>s,localStorage,crypto:require('node:crypto').webcrypto,
  btn:(name,onclick)=>({name,onclick}),sheet:(_, ...items)=>menu=items,close(){}}
 const api=new Function(...Object.keys(mock),source+
  '\nreturn {openWriting,windowsProject,draftSnapshot,attachWriting,canRecoverWriting,recoverWriting,cues,stamp,replace}')(...Object.values(mock))

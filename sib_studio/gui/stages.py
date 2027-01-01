@@ -167,7 +167,7 @@ class StageBar(QFrame):
             return
         target = b.geometry()
         if target.width() <= 0:
-            QTimer.singleShot(0, lambda: self._move_hl(False))
+            QTimer.singleShot(0, self, lambda: self._move_hl(False))
             return
         self.hl.show()
         self.hl.lower()
@@ -193,8 +193,8 @@ class StageBar(QFrame):
     def resizeEvent(self, e):
         self._fit_labels()
         super().resizeEvent(e)
-        QTimer.singleShot(0, lambda: self._move_hl(False))
+        QTimer.singleShot(0, self, lambda: self._move_hl(False))
 
     def showEvent(self, e):
         super().showEvent(e)
-        QTimer.singleShot(0, lambda: self._move_hl(False))
+        QTimer.singleShot(0, self, lambda: self._move_hl(False))

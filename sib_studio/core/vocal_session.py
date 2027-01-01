@@ -139,6 +139,9 @@ def stage(guide, backing, audition, folder):
         track.clips.append(clip)
     p.markers = [Marker(round(t*p.sr), name, kind="section") for t,name in E.section_markers(plan)]
     lock_beat(p, "Beat Maker")
+    from .beatgen import flow_coach, project_beat
+    p.beat_flow = flow_coach.bind(flow_coach.snapshot(plan), [beat_id])
+    p.beat_plan = project_beat.capture(plan)
     return p
 
 
@@ -160,6 +163,8 @@ def install(project, staged, *, mute_source=None):
     project.dirty = True
     project.invalidate()
     lock_beat(project, "Beat Maker")
+    project.beat_flow = staged.beat_flow
+    project.beat_plan = staged.beat_plan
 
 
 def _publish_song(work, folder):

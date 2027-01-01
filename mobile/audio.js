@@ -306,12 +306,15 @@ export async function preview(p,files,folder,progress){
   return wav([left,right],rate)
 }
 export async function mono(file,rate=22050,seconds=120){
-  if(file.size>80e6)throw Error('Choose an audio clip under 80 MB.')
-  const data=await decoder(1,rate)(file,seconds)
+  const fullSong=seconds===480,limit=fullSong?128:80
+  if(file.size>limit*1e6)throw Error('Choose an audio file under '+limit+' MB.')
+  // One extra second distinguishes an exact eight-minute take from
+  // a clipped WAV, including the offline PCM decoder.
+  const data=await decoder(1,rate)(file,fullSong?seconds+1:seconds)
   const y=new Float32Array(Math.min(data.length,rate*seconds))
   for(let ch=0;ch<data.numberOfChannels;ch++){
     const a=data.getChannelData(ch)
     for(let i=0;i<y.length;i++)y[i]+=a[i]/data.numberOfChannels
   }
-  return {audio:y.buffer,rate}
+  return {audio:y.buffer,rate,...(fullSong?{truncated:data.length>y.length}:{})}
 }

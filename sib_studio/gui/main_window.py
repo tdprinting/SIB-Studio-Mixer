@@ -285,7 +285,7 @@ class MainWindow(FeatureMixin, QMainWindow):
                 av = scr.availableGeometry()
                 self.resize(min(1500, av.width() - 40), min(900, av.height() - 50))
         want = st.value("ui/inspector_width", 458, int)
-        QTimer.singleShot(0, lambda: self.resizeDocks([self.right], [min(600, max(want, self._inspector_min))],
+        QTimer.singleShot(0, self, lambda: self.resizeDocks([self.right], [min(600, max(want, self._inspector_min))],
                                                        Qt.Horizontal))
         self.state.tracks_changed.connect(self._update_welcome)
         self._new_default()
@@ -902,7 +902,7 @@ class MainWindow(FeatureMixin, QMainWindow):
             self._update_audio_chip()
             self._update_welcome()
         if hasattr(self, "stagebar"):
-            QTimer.singleShot(0, lambda: self._suggest_stage(jump=True))
+            QTimer.singleShot(0, self, lambda: self._suggest_stage(jump=True))
 
     # ------------------------------------------------------------------ guided stages
     # what each stage shows in the toolbar (play, record, the clock and the meters are always there);

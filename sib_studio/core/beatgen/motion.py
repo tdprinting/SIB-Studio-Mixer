@@ -8,7 +8,7 @@ import re
 import numpy as np
 import soundfile as sf
 from scipy import signal
-from . import echo_pocket, granular, rap, resampled_chords, sends, shimmer, tape_chops, texture
+from . import echo_pocket, granular, keyboard_fx, rap, resampled_chords, sends, shimmer, tape_chops, texture
 
 NAMES = {"off":"No extra effect", "tape":"Tape drift", "dub":"Dub echo",
          "rotate":"Rotary speaker", "reverse":"Reverse pickup",
@@ -17,7 +17,7 @@ NAMES = {"off":"No extra effect", "tape":"Tape drift", "dub":"Dub echo",
          "dusk":"Dark ducked echo", "twin":"Warm amp double", "cab":"Room amp",
          "slices":"Tape chops", "shimmer":"Shimmer reverb",
          "halfspeed":"Half-speed chords", "backwards":"Reverse chords",
-         "granular":"Granular chords"}
+         "granular":"Granular chords", **keyboard_fx.MODES}
 
 # Lead effects leave the accompaniment dry. Chord effects leave the lead dry.
 PART = {"tape":"chords", "dub":"melody", "rotate":"chords",
@@ -25,7 +25,7 @@ PART = {"tape":"chords", "dub":"melody", "rotate":"chords",
         "slap":"melody", "tremolo":"chords",
          "dusk":"melody", "twin":"chords", "cab":"melody",
          "slices":"chords", "shimmer":"chords", "halfspeed":"chords", "backwards":"chords",
-         "granular":"chords"}
+         "granular":"chords", **dict.fromkeys(keyboard_fx.MODES, "chords")}
 CHORD_WINDOWS = ("slices", "shimmer", "granular", *resampled_chords.MODES)
 AMOUNTS = {100: "As produced", 75: "75%", 50: "50%", 25: "25%"}
 PLACEMENTS = {"all": "Whole song", "hooks": "Hooks only", "outside": "Leave verses dry",
@@ -35,10 +35,10 @@ _SECTIONS = {"hooks": ("Hook",), "verses": ("Verse",), "bridge": ("Bridge",),
 _TARGET = re.compile(
     r"\b(?P<source>instrument effects?|effects?|granular(?: freeze| texture| wash)?"
     rf"(?: {resampled_chords.SOURCE})?(?: chords?)?|shimmer(?: reverb)?|tape chops?|"
-    r"(?:reverse|half[ -]speed) chords?) (?:only )?(?P<place>(?:on|in|during|for) (?:the )?"
+    rf"{keyboard_fx.PATTERN}|(?:reverse|half[ -]speed) chords?) (?:only )?(?P<place>(?:on|in|during|for) (?:the )?"
     r"(?P<section>hooks?|chorus(?:es)?|verses?|bridge|intro and (?:the )?outro))\b(?: only)?", re.I)
 # Keep the original fallback order for styles without a dedicated pool.
-_DEFAULT_POOL = tuple(name for name in PART if name not in ("dusk", "twin", "cab", *CHORD_WINDOWS))
+_DEFAULT_POOL = tuple(name for name in PART if name not in ("dusk", "twin", "cab", *CHORD_WINDOWS, *keyboard_fx.MODES))
 POOLS = {
     "country": ("slap","tremolo","tape"),
     "trap": ("octave","reverse","gate","dub"),
@@ -75,6 +75,8 @@ def allowed(plan, mode):
         return send.echo
     if mode in ("reverse", "backwards"):
         return send.reverse
+    if mode == "piano_room":
+        return bool(send.level)
     if mode == "shimmer":
         return bool(send.level) and send.octave
     if mode in ("halfspeed", "octave"):
@@ -176,6 +178,8 @@ def choose(plan, avoid=(), *, sketch=False):
         options = ("off",)
     elif re.search(r"\bdry (?:chords|keys|accompaniment)\b", text, re.I):
         options = tuple(name for name in options if PART.get(name) != "chords") or ("off",)
+    elif choice := keyboard_fx.request(text):
+        options = (choice,)
     elif asked:
         options = ("slices",)
     elif grains:
@@ -184,6 +188,9 @@ def choose(plan, avoid=(), *, sketch=False):
         options = ("shimmer",)
     elif layer:
         options = (layer,)
+    elif plan.get("director") and (choice := keyboard_fx.preferred(plan, text)):
+        if choice not in recent and allowed(plan, choice):
+            options = (choice,)
     omitted = () if plan.get("custom_sections") else (plan.get("design") or {}).get("omit_parts", ())
     if omitted:
         # Assign an automatic effect only where its source can be heard.
@@ -194,7 +201,7 @@ def choose(plan, avoid=(), *, sketch=False):
     pool = [name for name in options if name not in recent] or list(options)
     rng = random.Random(plan["seed"] ^ 0xF137)
     mode = rng.choice(pool)
-    depth = .42 if rap.steady(plan) and mode not in ("dusk","twin","cab",*CHORD_WINDOWS) else 1.
+    depth = .42 if rap.steady(plan) and mode not in ("dusk","twin","cab",*CHORD_WINDOWS,*keyboard_fx.MODES) else 1.
     if focused and mode in ("slap", "dusk", "rotate", "tape", "twin"):
         depth = {"slap": .58, "dusk": .72, "rotate": .45, "tape": .55, "twin": .75}[mode]
     fx = dict(mode=mode, phase=rng.randrange(8), depth=round(depth*rng.uniform(.77,1.18),3),
@@ -533,6 +540,8 @@ def _print(a, sr, plan, mode, fx, score):
     step=15*sr/plan["bpm"]
     offset = plan.get("_audition", {}).get("start", 0)
     origin = round(offset*step)
+    if mode in keyboard_fx.MODES:
+        return keyboard_fx.process(a, sr, mode, fx, plan["bpm"], origin)
     if mode=="cab":
         return _cabinet(a,sr,fx)
     if mode=="dusk":

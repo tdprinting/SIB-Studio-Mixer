@@ -143,7 +143,9 @@ def _kicks(plan, bar, hits, switch):
                 kicks.add(r["pickup"])
         if bar.role=="Verse":
             if bar.visit and i==0 and bar.size>=4:
-                return []
+                from . import director_rhythm
+                if not director_rhythm.measured_entry(plan, bar):
+                    return []
             if i<4 and i%2==0:
                 kicks = {0,a}
             if i%8==5 and len(kicks)>2:

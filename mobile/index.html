@@ -30,9 +30,21 @@
 </div>
 </div>
 <form id="compose" inert>
-<div class="row apart ideaHeading"><label for="idea" class="heading">Beat idea</label><div class="row"><button type="button" id="addAudio" class="text" data-icon="mic">Add audio</button><button type="button" id="blank" class="text">Clear</button></div></div>
-<textarea id="idea" rows="3" placeholder="Describe your sound…"></textarea>
+<div class="row apart ideaHeading"><label for="idea" class="srOnly">Beat idea</label>
+<label class="directorField">Beat Director<select id="director" aria-describedby="directorHint">
+<option value="auto">Automatic</option><option value="space">Leave room</option>
+<option value="lift">Big hook</option><option value="pulse">Driving drums</option>
+<option value="classic">Classic writer</option></select></label>
+<span class="srOnly" id="directorHint">Shape the next beat offline. Try dark trap at 140 BPM, sparse verses and a big piano hook.</span><div class="row"><button type="button" id="addAudio" class="text" data-icon="mic">Add audio</button><button type="button" id="blank" class="text">Clear</button></div></div>
+<textarea id="idea" rows="3" placeholder="Try dark trap at 140 BPM, sparse verses and a big piano hook"></textarea>
+<label id="cueLine" hidden><span>+ Add cue</span><small>Hook, players, drums &amp; more</small>
+<select id="addCue" aria-label="Add a musical direction to the beat idea"><option value="">Choose a cue</option></select></label>
 <div class="fields" id="primary"></div>
+<div class="fields" id="studyRow" hidden>
+<label class="wide">Director study<select id="studyChoice" aria-describedby="studyHint"></select></label>
+<small class="wide" id="studyHint" aria-live="polite">Choose a numbered study to guide a full song, even with a fixed seed.</small>
+<label class="wide vocalSwitch" id="studyPlayersRow" hidden><input type="checkbox" id="studyPlayers" role="switch" checked><span>Use study instruments</span></label>
+<button id="forgetStudy" class="wide text" type="button" hidden></button></div>
 <div class="row apart choices">
 <label class="vocalSwitch"><input id="beatVocals" type="checkbox" role="switch" autocomplete="off" aria-label="Add synthetic singing to this beat" aria-describedby="singerHint"><span>Synthetic singing</span></label>
 <label class="vocalSwitch"><input id="atmosphere" type="checkbox" role="switch" aria-label="Atmospheric FX"><span>Ambience</span></label>
@@ -52,9 +64,9 @@
 <details id="capture"><summary data-icon="mic">Record & sample</summary>
 <div class="fields"><label class="wide">Source<select id="source"><option value="replay">Replay my melody</option><option value="sample">Keep my recording</option><option value="hum">Hum a melody</option><option value="beatbox">Beatbox</option><option value="taps">Taps to kick</option><option value="reference">Follow my groove</option></select></label></div>
 <div id="referenceFields" hidden>
-<p>Play your own beat for 4–60 seconds. SIB listens for the pulse, swing and chords on this device.</p>
+<p>Choose 4 seconds to 8 minutes. Analyze a full song to save a study of up to 256 bars on this device.</p>
 <label class="switch"><input type="checkbox" id="refTempo" checked> Follow tempo and key</label>
-<label class="switch"><input type="checkbox" id="refKit"> Keep drum hits and 808</label>
+<label class="switch"><input type="checkbox" id="refKit" autocomplete="off"> Keep drum hits and 808</label>
 <small id="refNote">Only the groove analysis travels with your beat.</small>
 </div>
 <div class="row equal"><button id="record" data-icon="mic" type="button">Record</button><button id="clip" type="button" data-icon="folder">Audio file</button></div>
@@ -75,7 +87,8 @@
 <div class="row apart"><span id="padInfo">Tap a rhythm</span><button id="resetCapture" type="button" class="text">Reset</button></div>
 <div id="phraseGuide" hidden>
 <button type="button" id="previewPhrase">Preview phrase</button>
-<p id="phraseInfo" role="status"></p><audio controls id="phraseAudio" hidden></audio>
+<p id="phraseInfo" role="status"></p>
+<button id="saveStudy" type="button" hidden>Save as a Director study</button><audio controls id="phraseAudio" hidden></audio>
 </div></details>
 <details id="producer"><summary data-icon="sliders">Fine-tune</summary><div class="fields" id="advanced"></div>
 <label class="switch"><input type="checkbox" id="pocket" checked> Leave room for my recording</label>
@@ -97,6 +110,9 @@
 <div id="locations" class="chips"></div><div id="songActions"></div>
 <div class="row equal"><button id="save" data-icon="save">Save</button><button id="share" data-icon="share">Share</button></div>
 <button data-tab="write" id="songLyrics" data-icon="pen"><span>Lyrics<small id="excerpt">Start writing to this beat</small></span><span data-icon="right"></span></button>
+<details id="directorReport" hidden><summary data-icon="wave">Beat Director · Edit and listen</summary>
+<div id="directionDesk"></div>
+<details id="directionNotes"><summary>How it was written</summary><p id="directorText"></p></details></details>
 <div id="project"></div><div id="voiceControl"></div><div id="finisherHost"></div><div id="edits"></div>
 </div></section>
 <section id="write" class="tab" hidden>
@@ -109,18 +125,37 @@
 <textarea id="lyrics" rows="7" aria-label="Lyrics" placeholder="Write your first line…" spellcheck="true"></textarea>
 <div id="syllables" aria-hidden="true"></div><div class="row apart"><span id="lyricStats"></span><button id="undoLine" class="text" hidden>Undo rewrite</button></div>
 </div>
+<button id="reviewTaps" class="text" data-icon="wave" hidden>Check lyrics against beat</button>
 <details id="timing"><summary>Tempo &amp; line timing</summary><div class="fields">
 <label>Tempo · BPM<input id="lyricBpm" type="number" inputmode="decimal" min="30" max="300" value="100"></label>
 <label>First bar<input id="firstBar" type="number" inputmode="numeric" min="1" max="999" value="1"></label>
 <label>Bars per line<input id="lineBars" type="number" inputmode="decimal" min="0.25" max="8" step="0.25" value="1"></label></div>
-<p>In Rehearse, tap Sync at the start of each line.</p></details>
+<p>Mark a breath with a spaced slash ( / ). In Rehearse, tap Sync at the start of each line. On an editable beat, select a synced line and tap Check lyrics against beat to hear where it fits.</p></details>
 <div class="row equal exchange"><button id="getProject" data-icon="folder">Open lyrics</button><button id="toWindows" data-icon="share">To Windows</button></div>
-<div class="row equal" id="assist"><button data-pane="rhymes" aria-pressed="true">Rhymes</button><button data-pane="ideas" aria-pressed="false">Ideas</button><button data-pane="check" aria-pressed="false">Flow</button></div>
+<div class="row equal" id="assist"><button data-pane="rhymes" aria-pressed="true">Rhymes</button><button data-pane="ideas" aria-pressed="false">Ideas</button><button data-pane="check" aria-pressed="false">Flow</button><button id="writeDirector" data-pane="lyricDirector" aria-pressed="false" aria-controls="lyricDirector">Director</button></div>
 <p id="toolsState" role="status"></p>
 <div id="rhymes">
 <div class="row"><input type="search" id="rhymeWord" placeholder="Find a rhyme" aria-label="Rhyme for a word"><select id="scheme" aria-label="Rhyme scheme"><option>Previous line</option><option>ABAB</option><option>Section</option></select></div>
 <div id="matches"></div></div>
-<div id="ideas" hidden><label>What’s the song about?<input id="concept" placeholder="Late nights, loyalty, coming home…" maxlength="240"></label><div id="starters"></div></div>
+<label id="subject" hidden>Subject or phrase<input id="concept" placeholder="Your words for a verse or hook…" maxlength="240"></label>
+<div id="ideas" hidden><div id="starters"></div></div>
+<div id="lyricDirector" hidden>
+<div class="fields"><label>Section<select id="pairSection"><option value="">At cursor</option></select></label>
+<label>Theme<select id="pairTheme"><option value="">Auto</option></select></label></div>
+<div id="pairMode" class="row equal" role="group" aria-label="Write from">
+<button type="button" id="pairStarters" aria-pressed="true">Starters</button>
+<button type="button" id="pairIdea" aria-pressed="false">My idea</button>
+<button type="button" id="pairLine" aria-pressed="false">My line</button></div>
+<div id="pairPreview" aria-busy="true">
+<p id="pairSource"></p>
+<div class="row equal" id="lineActions">
+<button type="button" id="shapeLine" class="text" aria-haspopup="dialog" hidden>Shape line</button>
+<button type="button" id="checkSection" class="text" aria-haspopup="dialog" disabled>Check section</button></div>
+<div id="pairLines" aria-live="polite" aria-atomic="true"></div>
+<p id="pairCue"></p>
+<div class="row equal"><button id="nextPair" disabled>Next pair</button><button id="usePair" class="main" disabled>Use pair</button></div>
+<div id="pairNotes"></div>
+</div></div>
 <div id="check" hidden><label>Highlight rhymes<select id="rhymeMode"><option value="end">Line endings</option><option value="internal">Internal rhymes</option><option value="perfect">Perfect rhymes</option><option value="off">Off</option></select></label>
 <p>Tap a line to edit it. Start a line with {2} to stretch it over two bars.</p><div id="checklist"></div><div id="report"></div></div>
 </section>
@@ -137,7 +172,11 @@
 <p id="cacheState">Save the full instrument library over Wi-Fi.</p>
 <button id="offline" data-icon="download">Download all</button>
 <p>iPhone: Safari → Share → Add to Home Screen.</p></details>
-<details><summary data-icon="heart">Beat memory</summary><p id="memoryState"></p><button id="forget">Reset memory</button></details>
+<details><summary data-icon="heart">Beat memory</summary><p id="memoryState"></p><p id="studyState"></p><small>Studies save timing, arrangement and built-in instruments without recordings, titles or ratings.</small>
+<input type="file" id="studyFile" hidden accept=".json,application/json">
+<div class="row equal"><button id="importStudies">Import studies</button><button id="exportStudies">Export studies</button></div>
+<button id="forgetStudies" class="text">Forget all studies…</button>
+<button id="forget" class="text">Reset ratings and history</button></details>
 <details><summary data-icon="stack">Credits & licenses</summary><p id="voiceCredit"></p>
 <p>SIB FM uses original patches. SIB recipes performed with Surge XT by the Surge Synth Team.</p>
 <p><a href="Session-credits.txt">Instruments</a> · <a href="Studio-players-credits.txt">Studio players</a> · <a href="MuseScore-General-credits.txt">MuseScore General</a> · <a href="Cabinet-credits.txt">Cabinet IR</a> · <a href="notices.txt">Software</a> · <a href="CMUDICT_LICENSE.txt">Dictionary</a> · <a href="WORD_FREQ_LICENSE.txt">Word ranks</a></p></details>

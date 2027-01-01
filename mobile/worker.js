@@ -43,6 +43,8 @@ self.onmessage=async({data})=>{
     if(data.action==='stems')archive=[]
     py ??= await boot()
     if(data.audio) {
+      if(data.source==='reference' && data.audio.byteLength>4*480*48000)
+        throw Error('Choose up to eight minutes of music.')
       py.FS.writeFile('/tmp/phrase',new Uint8Array(data.audio))
       delete data.audio
     }
@@ -65,7 +67,7 @@ self.onmessage=async({data})=>{
     }else if(data.action==='stems'){
       if(!archive.length)throw Error('No stems were written.')
       result.bytes=new Blob(archive,{type:'application/zip'})
-    }else if(!['inspect','chart','rate'].includes(data.action)){
+    }else if(!['inspect','chart','rate','study','lesson'].includes(data.action)){
       result.bytes=read(data.action==='midi'?'song.mid':'output.wav')
     }
     postMessage({result},transfer)

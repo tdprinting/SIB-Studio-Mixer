@@ -110,6 +110,101 @@ def _join(a, b, before, after):
     return jump + 3*max(0, jump-7)**2 + 2*step + 5*max(0, step-7)**2
 
 
+def walking(plan):
+    """An automatic country rhythm section can use the third on the way past."""
+    return ((plan.get("design") or {}).get("country_walk") == 1 and active(plan)
+            and plan["style"] == "country" and plan["scale"] in ("major", "minor")
+            and (plan.get("playing") or {}).get("country") in ("brushes", "porch", "train", "radio",
+                                                         "highway", "shuffle")
+            and not plan.get("fixed_harmony") and not plan.get("custom_sections")
+            and not {"chords", "drums"}.intersection(plan.get("edited_parts", ()))
+            and not plan["design"].get("section_parts") and not plan["design"].get("omit_parts")
+            and (plan.get("rhythm") or {}).get("bass") == "auto"
+            and not plan["rhythm"].get("sub") and not plan.get("vocal_hook"))
+
+
+def downbeats(line):
+    """Read the actual lowest voice for the automatic chart, after octave choices."""
+    return {int(t//16): m % 12 for t, _, m, _, _ in line if t % 16 == 0}
+
+
+def _walk(bar, classes, before, middle, after):
+    # The three downbeats have to form a line on the played instrument.
+    # Matching pitch classes alone can put the last note an octave away.
+    start, end = before[0][2], after[0][2]
+    if abs(start-end) not in (3, 4) or len(middle) > 3:
+        return
+    if any(row[0][0] % 16 or row[0][4] is not None for row in (before, middle, after)):
+        return
+    root = bar.root_pc
+    old = middle[0][2]
+    if root is None or old % 12 != root or any(note[4] is not None for note in middle):
+        return
+    for third in range(min(start, end)+1, max(start, end)):
+        if (third % 12 not in classes or (third-root) % 12 not in (3, 4)
+                or max(abs(start-third), abs(third-end)) > 2
+                or not 28 <= third <= 44 or abs(before[-1][2]-third) > 5):
+            continue
+        # C–G/B–Am. The strong beats descend C–B–A. Answer the B with
+        # a low G on beat three so the alternating bass still swings.
+        home = third-((third-root) % 12)
+        if len(middle) > 1 and (home < 28 or abs(home-end) > 5):
+            return
+        out = []
+        for t, d, m, v, g in middle:
+            step = t % 16
+            if step not in (0, 8) and not (step == 14 and m == old):
+                return  # Keep a syncopation, octave or written walk intact.
+            out.append((t, d, home if step == 8 else third, v, g))
+        return out
+
+
+def _fits(turn, root, voices):
+    """A slash chord needs its root above the bass and a clear lower octave."""
+    start = turn[0][0]
+    if not any(t < start+8 and m % 12 == root for t, d, m, v in voices["chords"]):
+        return False
+    for t, dur, pitch, velocity in (n for lane in voices.values() for n in lane):
+        if velocity < 36:
+            continue
+        for b, span, low, *_ in turn:
+            overlap = min(b+span, t+dur)-max(b, t)
+            if overlap > .45 and (pitch-low < 7 or (pitch-low) % 12 in (1, 11)):
+                return False
+    return True
+
+
+def connect(plan, line, chart, output):
+    """Change pitch only, with one complete phrase in view in ranked previews."""
+    if not line or not walking(plan):
+        return line
+    # Check the actual fretted notes and performed piano registers, not the
+    # abstract chord. A C shape played over E can put G right next to it.
+    lanes = ("chords", "melody", "counter")
+    voices = [{key: [] for key in lanes} for _ in chart]
+    for key in lanes:
+        for note in output.get(key, ()):
+            t, d = note[:2]
+            for j in range(max(0, int(t//16)), min(len(chart), 1+int((t+d)//16))):
+                voices[j][key].append(note)
+    rows = [[] for _ in chart]
+    for n in line:
+        rows[int(n[0]//16)].append(n)
+    for i, (bar, classes, parts) in enumerate(chart):
+        if (bar.role not in ("Hook", "Verse", "Bridge") or bar.i % 4 not in (1, 2)
+                or bar.last or not {"chords", "bass"} <= parts or i == 0 or i+1 >= len(rows)
+                or not rows[i-1] or not rows[i] or not rows[i+1]):
+            continue
+        # A passing chord must not become the start of a second one.
+        if (rows[i-1][0][2] % 12 != chart[i-1][0].root_pc
+                or rows[i+1][0][2] % 12 != chart[i+1][0].root_pc):
+            continue
+        if turn := _walk(bar, classes, rows[i-1], rows[i], rows[i+1]):
+            if _fits(turn, bar.root_pc, voices[i]):
+                rows[i] = turn
+    return [n for row in rows for n in row]
+
+
 def place(plan, line, chart, destinations):
     """Use the same complete four-bar groups in a ranked prefix and a full song."""
     if not line or not active(plan):

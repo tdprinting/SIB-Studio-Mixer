@@ -14,7 +14,7 @@ const C={defaults:{seed:'',bpm:''},presets:[
  vocalSounds:['live:voxair','sf:0:85','sf:0:121','synth:choir']}
 for(const key of ['#lead','#harmony','#reply'])$(key).options=['live:grand',...C.vocalSounds].map(value=>({value}))
 const sent=[]
-const env={$,C,all:()=>[],metadata(){},clearTheme(){$('#themeId').value=''},val:id=>$('#'+id).value,
+const env={$,C,clearStudy(){},all:()=>[],metadata(){},clearTheme(){$('#themeId').value=''},val:id=>$('#'+id).value,
  audioSource(){},Option:class{},guard:f=>f,leaveEditor:()=>true,attachWriting(){},takeTitle(){},playResult(){},
  async request(data){sent.push(data);return {takes:[{plan:{bpm:100}}]}}}
 const api=new Function(...Object.keys(env),

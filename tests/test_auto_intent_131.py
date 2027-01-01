@@ -34,9 +34,16 @@ def test_blank_prompts_match_on_windows_and_phone(monkeypatch, idea, style, mood
     panel = SimpleNamespace(idea=field, ref=None, seed_box=SimpleNamespace(text=lambda: str(seed)),
                             style=SimpleNamespace(currentData=lambda: style),
                             mood=SimpleNamespace(currentData=lambda: mood),
+                            study_choice=SimpleNamespace(currentData=lambda: None),
                             theme_picker=SimpleNamespace(currentData=lambda: None))
     BeatMakerPanel._fill_blank_idea(panel)
     assert field.text() == expected
+    if not idea and not style and not mood:
+        # A pinned study supplies its own tempo and style, even with a seed.
+        field.setText("")
+        panel.study_choice.currentData = lambda: 1
+        BeatMakerPanel._fill_blank_idea(panel)
+        assert field.text() == ""
     captured = {}
 
     def capture(auto, **options):

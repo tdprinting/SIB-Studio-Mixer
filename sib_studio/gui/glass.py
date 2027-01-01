@@ -859,7 +859,12 @@ def polish_buttons(root: QWidget):
 def fade_in(widget: QWidget, ms: int = 180, slide: int = 0, done=None):
     d = dur(ms)
     widget.show()
-    if d == 0:
+    # A hidden parent cannot present this animation. In particular,
+    # creating a translucent welcome card during window construction
+    # must not leave a running target after that window is closed.
+    if d == 0 or not widget.isVisible():
+        if isinstance(widget.graphicsEffect(), QGraphicsOpacityEffect):
+            widget.setGraphicsEffect(None)
         if done:
             done()
         return None
@@ -937,7 +942,7 @@ def count_up(label: QLabel, end: float, fmt=lambda v: f"{v:.0f}", ms: int = 650,
         except RuntimeError:
             pass
     d = dur(ms)
-    if d == 0:
+    if d == 0 or not label.isVisible():
         label.setText(fmt(end))
         return None
     a = QVariantAnimation(label)
@@ -1002,12 +1007,12 @@ def stagger_in(widgets, step_ms: int = 55, ms: int = 220, slide: int = 0):
                         fade_in(w, ms, slide=slide)
                 except RuntimeError:
                     pass
-            QTimer.singleShot(i * step_ms, go)
+            QTimer.singleShot(i * step_ms, w, go)
 
 
 def flash(widget: QWidget, color: str | None = None, radius: float = 26.0, ms: int = 520):
     d = dur(ms)
-    if d == 0 or widget.graphicsEffect() is not None:
+    if d == 0 or not widget.isVisible() or widget.graphicsEffect() is not None:
         return None
     eff = QGraphicsDropShadowEffect(widget)
     eff.setOffset(0, 0)

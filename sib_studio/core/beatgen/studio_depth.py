@@ -281,6 +281,9 @@ def arrivals(plan, sections):
 
 def _swell(audio, sr, plan, sections, step):
     """Reverse the arriving chord into its own pickup. Honor explicit dropouts."""
+    from . import director_handoff
+    if director_handoff.active(plan, sections):
+        return
     key = songcraft.profile(plan)
     pos = 0
     previous = None

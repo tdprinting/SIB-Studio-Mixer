@@ -144,7 +144,9 @@ def main():
         engine_bundle()
     # The lyric notebook needs only standard Python and its own small word bank.
     with ZipFile(OUT/"writing.zip", "w", ZIP_DEFLATED) as z:
-        for mod in ("__init__", "lyrics", "writing", "flow"):
+        for mod in ("__init__", "lyrics", "writing", "flow",
+                    "beatgen/__init__", "beatgen/verse_book", "beatgen/flow_coach", "beatgen/line_edit",
+                    "beatgen/personal_phrase", "beatgen/section_coach"):
             src = ROOT/"sib_studio/core"/(mod+".py")
             z.write(src, src.relative_to(ROOT).as_posix())
         for name in ("cmudict.dict.gz", "word_freq.txt.gz"):

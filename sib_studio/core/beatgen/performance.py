@@ -294,6 +294,9 @@ def _releases(plan, part, score, notes, swing, *, form=None):
             if key % 12 not in pitches or key in clashes:
                 stop = min(stop, max(onset+50*ms, min((bar+1)*16, entry-6*ms)))
         voice = key if part == "chords" else 0
+        if part == "melody" and (plan.get("director") or {}).get("string_touch") == "finger":
+            # Each pitched bass string continues under the upper melody.
+            voice = getattr(rest[-1], "string", -1) if rest else -1
         if voice in following:
             # On extremely swung sixteenths shorten the rest before
             # shortening an already brief passing tone.

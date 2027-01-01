@@ -33,18 +33,31 @@ _NEGATIVE = re.compile(r"\b(?:no|without|skip|avoid|remove|leave out|(?:do not|d
 _MORE = re.compile(r"\s*(?:,\s*(?:(?:and|or|nor) )?|(?:and|or|nor) )(?:(?:major|minor) )?")
 
 
+def _plain_chart(text):
+    """Without a colon, require two consecutive capitalized chord symbols."""
+    for label in re.finditer(r"\b(?i:chords|(?:chord )?progression)[ \t]+(?=[A-G])", text):
+        first = _SYMBOL.match(text, label.end())
+        gap = first and _SEPARATOR.match(text, first.end())
+        second = gap and _SYMBOL.match(text, gap.end())
+        if second and second[0][0].isupper():
+            return label
+
+
 def split(text, *, validate=True):
     """Read a labelled chart. Preserve the surrounding directions and tempo."""
     match = _CHART.search(text or "")
-    if not match:
-        return text, ()
+    plain = not match
+    if plain:
+        match = _plain_chart(text or "")
+        if not match:
+            return text, ()
     pos = match.end()
     symbols = []
     while True:
         sep = _SEPARATOR.match(text, pos)
         start = sep.end() if sep else pos
         item = _SYMBOL.match(text, start)
-        if (item and item[0].lower() == "a" and sep and "," in sep[0]
+        if (item and item[0].lower() == "a" and sep and ("," in sep[0] or plain and item[0] == "a")
                 and re.match(r"\s+[a-z]{2,}", text[item.end():], re.I)
                 and not _SYMBOL.match(text, item.end()+1)):
             break  # "chords: G D Em C, a clean guitar"
@@ -63,7 +76,9 @@ def split(text, *, validate=True):
         return text, ()
     if validate and len(symbols) not in (1, 2, 4, 8):
         raise ValueError("Give 1, 2, 4 or 8 chords, one per bar. For example: chords: Am | F | C | G")
-    return text[:match.start()]+" "+text[pos:], tuple(symbols*2 if len(symbols) == 1 else symbols)
+    # In "felt piano chords Gm Eb Cm F" the word chords assigns a role.
+    keep = match.end() if plain else match.start()
+    return text[:keep]+" "+text[pos:], tuple(symbols*2 if len(symbols) == 1 else symbols)
 
 
 def _suffix(value):
@@ -289,7 +304,7 @@ def arrange(style, scale, progression, original, seed, wanted=None, blocked=(), 
     return result
 
 
-def available_color(style, scale, degree, quality):
+def available_color(style, scale, degree, quality, *, minor_resolution=0):
     """Avoid an automatic flat ninth ringing against this particular root.
 
     A diatonic second over V in natural minor is a half step, even if an
@@ -297,10 +312,16 @@ def available_color(style, scale, degree, quality):
     use its triad or seventh. Explicit colors are handled by the caller.
     """
     color = theory._quality(degree, style, 3, quality)
+    # The leading tone of harmonic minor creates two special cases.
+    # Over VI it gives a sharp ninth against the third. Over i it can
+    # keep a dark color, but don't leave most automatic tonics hanging.
+    if (minor_resolution == 1 and scale == "harmonic minor" and degree % 7 == 0
+            and color in ("7th", "9th")):
+        return "add9" if color == "9th" else "triad"
     fallback = {"9th": "7th", "6/9": "6th", "add9": "triad", "sus2": "triad"}
     if color in fallback:
         step = theory.degree_pitch(0, scale, degree+1) - theory.degree_pitch(0, scale, degree)
-        if step == 1:
+        if step == 1 or (minor_resolution and step != 2):
             return fallback[color]
     return quality
 
@@ -312,7 +333,8 @@ def substitution(plan, degree, original):
     blocked = design.get("omit_colors")
     if not (wanted or blocked):
         if design.get("voice_leading") == 1:
-            return available_color(plan["style"], plan["scale"], degree, original)
+            return available_color(plan["style"], plan["scale"], degree, original,
+                                   minor_resolution=design.get("minor_resolution", 0))
         return original
     return arrange(plan["style"], plan["scale"], [degree], [original],
                    plan["arrangement_seed"]+degree, wanted, blocked or (), automatic=False)[0]

@@ -3,9 +3,14 @@ import math
 
 
 def lyric_project(project):
+    from .beatgen.flow_coach import project_map
+    sheet = project.lyrics.copy()
+    sheet.pop("flow", None)
+    if chart := project_map(project):
+        sheet["flow"] = chart
     return dict(app="SIB Studio Mixer", version=1, name=project.name, sr=project.sr,
                 time_sig=project.time_sig, beat_offset_s=project.beat_offset_s,
-                bpm=project.bpm, lyrics=project.lyrics.copy(), tracks=[], files={})
+                bpm=project.bpm, lyrics=sheet, tracks=[], files={})
 
 
 def import_sheet(document, target_sr):
@@ -38,4 +43,7 @@ def import_sheet(document, target_sr):
             if 0 <= i < size:
                 sheet[field][str(i)] = (round(number(value, 0, sr*86400)*target_sr/sr)
                                         if field == "timings" else number(value, 1, 100000))
+    from .beatgen.flow_coach import clean_snapshot
+    if chart := clean_snapshot(document.get("beat_flow")) or clean_snapshot(source.get("flow")):
+        sheet["flow"] = chart
     return sheet

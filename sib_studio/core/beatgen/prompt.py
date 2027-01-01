@@ -6,7 +6,29 @@ import re
 from . import studio_players, synth_palette
 
 
-_PATCH = "|".join(re.escape(s) for s in sorted((*synth_palette.WORDS, *studio_players.WORDS),
+# A name in a brief and the same name in an exclusion must address the
+# same installed player. In particular a clavinet request uses the TX81Z.
+CAST_NAMES = {
+    "clav": "clavi", "clavinet": "clavi", "clavi": "clavi", "clavisynth": "clavi",
+    "tx81z clavisynth": "clavi", "studio grand": "piano", "studio grand piano": "piano",
+    "acoustic archtop": "guitar", "acoustic archtop guitar": "guitar",
+    "clean electric": "electric", "clean electric guitar": "electric",
+    "muted electric guitar": "electric", "picked nylon": "nylon", "picked nylon guitar": "nylon",
+    "tenor sax": "sax", "tenor saxophone": "sax", "alto sax": "sax", "alto saxophone": "sax",
+    "plucked string": "pizz", "plucked strings": "pizz", "pizzicato": "pizz",
+    "pizzicato string": "pizz", "pizzicato strings": "pizz",
+    "vibes": "vibes", "vibraphone": "vibes", "orchestral stabs": "strings",
+    "chime": "chimes", "chimes": "chimes", "church bells": "chimes",
+}
+
+
+def player_pattern(word):
+    if word == "clean electric":
+        return r"clean electric(?! (?:bass|piano|keys)\b)"
+    return re.escape(word)
+
+
+_PATCH = "|".join(player_pattern(s) for s in sorted((*synth_palette.WORDS, *studio_players.WORDS, *CAST_NAMES),
                                                key=len, reverse=True))
 _LEADS = ("synth:lead", "synth:silk", "synth:vapor", "synth:rage", "synth:whine", "surge:lead", "surge:whine",
           "sf:0:80", "sf:0:81")
@@ -70,9 +92,10 @@ def hook_breaks(text):
     return _HOOK_BREAK.sub(read, text or ""), settings
 
 
-_JOB = (r"(?P<counter>counter[ -]?melody|answering (?:line|part)|repl(?:y|ies)|answers?|response)|"
-        r"(?P<chords>chords?|chord part|accompaniment|comping|rhythm part)|"
-        r"(?P<melody>(?:main |lead )?melody|lead(?: line)?)")
+_JOB = (r"(?P<counter>counter(?:[ -]?(?:melody|line|part))?|answering(?: (?:line|part))?|"
+        r"repl(?:y|ies)|answers?|responses?|responding|fills?)|"
+        r"(?P<chords>chords?|chord part|accompaniment|comping|rhythm part|underneath)|"
+        r"(?P<melody>(?:main |lead )?melody|lead(?: line)?|(?:main )?(?:hook|riff|motif)|on top)")
 _AFTER = re.compile(r"\s+(?:(?:on|for|as|playing|plays) (?:the )?)?(?:" + _JOB + r")\b"
                     r"(?! (?:singer|vocals?|progression|chart)\b)", re.I)
 _BEFORE = re.compile(r"\b(?:" + _JOB + r")\s+(?:played |taken )?(?:on|by|with|from) (?:an? |the )?$", re.I)
@@ -122,6 +145,7 @@ def keyboard_parts(requests, sounds):
 def named_players(text, hits):
     """Read the job next to an instrument, separately from the order players are named."""
     jobs = {}
+    implied = {}
     descriptors = set()
     for start, end, role in hits:
         if role in ("bass_only", "choir") or text[start:end] == "lead":
@@ -136,10 +160,15 @@ def named_players(text, hits):
             # Leave a standalone "lead" available as a synthesizer request.
             if part == "melody" and job[part].startswith("lead"):
                 descriptors.add((end if after else 0) + job.start(part))
+        elif text[start:end] == "orchestral stabs":
+            implied.setdefault("chords", role)
+            continue
         else:
             continue
-        jobs.setdefault(part, role)
-    return jobs, descriptors
+        # An explicit lead or melody outranks a passing mention of a hook.
+        target = implied if job[part].endswith(("hook", "riff", "motif")) else jobs
+        target.setdefault(part, role)
+    return {**implied, **jobs}, descriptors
 
 
 _FELT = r"(?:(?:soft )?felt (?:piano|grand|keys)|muted grand)"
@@ -325,7 +354,8 @@ PLAYER = (rf"(?:{_PATCH}|{_FELT}|{PICKED_BASS.pattern}|(?:electric |acoustic |cl
           r"keys|rhodes|stage ?73|fiddles?|banjos?|harmonicas?|strings|flutes?|pads?|organs?|"
           r"harps?|cellos?|sax(?:ophones?)?|brass|trumpets?|bells?|chimes?|hand ?pans?)")
 LEAD_PLAYER = re.compile(rf"\blead (?={PLAYER}\b|synths?\b)", re.I)
-_JOB_WORD = r"(?:lead(?: melody| line)?|melody|counter[ -]?melody|repl(?:y|ies)|answers?|rhythm|chords?|chord part)"
+_JOB_WORD = (r"(?:lead(?: melody| line)?|melody|hook|riff|motif|counter(?:[ -]?(?:melody|line|part))?|"
+             r"repl(?:y|ies)|answers?|answering|responses?|responding|fills?|rhythm|chords?|chord part)")
 WORDLESS_HOOK = r"wordless (?:refrains?|hooks?|chorus(?:es)?)"
 HOOK = r"(?:(?:last|final|returning|instrumental) )*(?:hook|chorus|refrain)"
 _OMIT_ITEM = re.compile(
@@ -369,6 +399,9 @@ def player_sounds(item):
     """Sound IDs covered by a named performer, including portable alternatives."""
     if PICKED_BASS.fullmatch(item):
         return {"live:pickbass"}
+    if item in CAST_NAMES:
+        from . import session
+        return {"live:"+session.ROLE[CAST_NAMES[item]]}
     if item in studio_players.WORDS:
         return {"live:"+studio_players.WORDS[item]}
     if item in synth_palette.WORDS:
@@ -429,7 +462,7 @@ def _named_job(match):
     instrument = (match["sound"] or match["by"]).lower()
     job = (match["job"] or match["part"] or "").lower()
     part = (None if not job else "chords" if job.startswith(("chord", "rhythm")) else
-            "melody" if job.startswith(("lead", "melody")) else "counter")
+            "melody" if job.startswith(("lead", "melody", "hook", "riff", "motif")) else "counter")
     return instrument, part
 
 

@@ -552,6 +552,11 @@ def _harmony(plan, bar, src):
     # Keep explicit progressions and the user's edits harmonically authoritative.
     prog = plan["progression"]
     original = prog[src % len(prog)]
+    if (plan.get("director") or {}).get("cadence"):
+        from . import director_band
+        turn = director_band.degree(plan, bar)
+        if turn is not None:
+            return turn
     if plan.get("fixed_harmony") or "chords" in plan.get("edited_parts", ()):
         return original
     if plan.get("vocal_fit"):
@@ -612,7 +617,7 @@ def _harmony(plan, bar, src):
     return original
 
 
-def _substitution(plan, degree):
+def _substitution(plan, degree, *, cadence=False):
     """Share the arranger's actual extension with the visible chord chart."""
     quality = "auto"
     if rap.steady(plan):
@@ -621,13 +626,25 @@ def _substitution(plan, degree):
         # A substitution has no user-written extension. Guard automatic
         # ninths here just as on the source chart.
         quality = songcraft.chord_colors(plan["style"], plan["scale"], [degree], ["auto"])[0]
+    # On landing, resolve the automatic suspended second into the third.
+    if (degree == 0 and quality == "auto" and plan["style"] in ("trap", "melodic_trap", "drill")
+            and plan.get("fixed_harmony") and (cadence or (plan.get("director") or {}).get("cadence"))):
+        quality = "triad"
     return chord_palette.substitution(plan, degree, quality)
 
 
-def chord_names(plan, sections, start, count):
+def chord_names(plan, sections, start, count, *, bass_starts=None):
     """Chord chart for a window of the song, including section substitutions."""
     if not plan.get("writing") or "chords" in plan.get("edited_parts", ()):
         return ()
+    from . import bass_register
+    if not bass_register.walking(plan):
+        bass_starts = {}
+    elif bass_starts is None:
+        # Copying a chart or auditioning just a window may not have the
+        # performance at hand. Never infer a slash from chord names alone.
+        from . import engine
+        bass_starts = bass_register.downbeats(engine.arrange(plan)[0]["bass"])
     progression = plan["progression"]
     qualities = plan.get("chord_qualities") or ["auto"]
     visits = Counter()
@@ -651,7 +668,12 @@ def chord_names(plan, sections, start, count):
             if degree != progression[src % len(progression)]:
                 quality = _substitution(plan, degree)
             symbol = T.chord_symbol(plan["root"], plan["scale"], degree, quality, plan["style"])
-            result.append(symbol.partition(" · ")[2])
+            name = symbol.partition(" · ")[2]
+            bass = bass_starts.get(offset+i)
+            if (bass is not None and "bass" in parts and "chords" in parts
+                    and bass == T.degree_pitch(plan["root"], plan["scale"], degree+2) % 12):
+                name += "/" + T.scale_names(plan["root"], plan["scale"])[(degree+2) % 7]
+            result.append(name)
         offset += size
         if offset >= start+count:
             break
@@ -1400,6 +1422,8 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
     from . import bass_register, bridge_theme, continuity, ending, hook_comp, pre_hook, production_mix, registers, studio_depth, verse_theme
     from . import phrase_development, phrase_direction, pocket_mix, vocal_backing
     from . import boom_pocket, country_phrasing, expression, key_answers, mandolin, song_bed, song_lead, song_pocket
+    from . import director_score
+    decisions = director_score.cues(plan, sections)
     focused = song_lead.active(plan)
     bed = focused and song_bed.active(plan)
     shifts = plan.get("octaves", {})
@@ -1609,7 +1633,8 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
                     previous_lead = played[-1][2] if played and played[-1][0] >= offset-16 else None
                     lead = song_lead.line(plan, bar, tracks["melody"][src], target, parts, changed,
                                           sung=voices.active(plan), previous=previous_lead)
-                    if not voices.active(plan) and song_lead.trade(plan, bar, lead, parts):
+                    if (not voices.active(plan) and song_lead.trade(plan, bar, lead, parts)
+                            and not director_score.lead_finishes(plan, bar, parts, decisions)):
                         handover, lead = song_lead.handover(plan, lead), []
                 else:
                     lead = _line(plan,bar,tracks["melody"][src],scale,target,"melody")
@@ -1741,8 +1766,24 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
     _finish_hands(band if written_low else plan, output, chart)
     if focused:
         song_pocket.arrange(plan, output, chart)
+        if plan["design"].get("session_groove") == 1:
+            from . import session_groove
+            session_groove.arrange(plan, output, chart)
+    if decisions and through_bar is not None:
+        # Shortlist comparisons write only the bars through the next phrase.
+        # Match their chart so the drummer and bassist play the same part
+        # heard in the full performance.
+        decisions = decisions[:len(chart)]
+    if decisions and not written_kit:
+        director_score.kit(plan, output, chart, decisions)
+    if not written_kit and director_score.read(plan).get("drum_brief"):
+        from . import director_requests
+        director_requests.play(plan, output, chart, decisions)
     if local and not written_kit:
         _featured_drums(plan, sections, chart, output)
+    if decisions and not written_kit and director_score.read(plan).get("releases"):
+        from . import director_releases
+        director_releases.kit(plan, output["drums"])
     if not written_kit and not plan.get("custom_sections") and (off := (plan.get("design") or {}).get("omit_hits")):
         output["drums"] = [hit for hit in output["drums"] if hit[1] not in off]
     edited_hooks = (plan.get("rhythm") or {}).get("hook_edits") and not written_kit
@@ -1854,11 +1895,18 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
             if notes:
                 notes[:] = performance._releases(plan, part, notes, notes, sw, form=sections)
     registers.keyboards(plan, output, chart)
+    if decisions and director_score.read(plan).get("bottom"):
+        from . import director_bottom
+        director_bottom.perform(plan, output["bass"], output["drums"], chart, decisions)
     output["bass"] = sub_bass.place(plan, output["bass"], bass_destinations)
     if lead_bass:
         output["bass"] = bass_register.place(plan, output["bass"], chart, bass_destinations)
     if bed:
         song_bed.arrange(plan, output, chart, gestures=gestures)
+    if lead_bass:
+        output["bass"] = bass_register.connect(plan, output["bass"], chart, output)
+    if decisions:
+        director_score.players(plan, output, chart, decisions)
     if shifts.get("bass") and "bass" not in plan.get("edited_parts", ()):
         output["bass"] = T.transpose_bass(output["bass"], shifts["bass"])
     for part in ("chords", "melody", "counter"):
@@ -1877,4 +1925,13 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
     if plan["design"].get("voice_leading") == 1:
         from . import pedal_steel
         pedal_steel.mark_chords(plan, output, chart)
+    if decisions and director_score.read(plan).get("reprise"):
+        from . import director_variation
+        director_variation.reprise(plan, output, chart, plan["director"]["reprise"])
+    if decisions and director_score.read(plan).get("releases"):
+        from . import director_releases
+        director_releases.players(plan, output)
+    if decisions and director_score.read(plan).get("handoffs"):
+        from . import director_handoff
+        director_handoff.play(plan, output, chart)
     return output, offset//16

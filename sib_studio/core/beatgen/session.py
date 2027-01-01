@@ -41,7 +41,7 @@ INSTRUMENTS = {
     "pizz": ("Pizzicato strings", 45, .18, "pluck"),
     "trumpet": ("Muted trumpet", 59, .095, "lead"),
     "fmkeys": ("TX81Z FM piano", 5, .42, "epiano"),
-    "clavi": ("TX81Z Clavisynth", 7, .15, "epiano"),
+    "clavi": ("TX81Z Clavisynth · clavinet style", 7, .15, "epiano"),
     "organ": ("Renaissance organ", 19, .27, "pad"),
     "dantranh": ("Đàn tranh", 107, .34, "pluck"),
     "glass": ("Singing glasses", 92, .46, "bell"),
@@ -311,10 +311,12 @@ def assign_parts(roles, jobs, pinned, omit=()):
     free = [role for role in roles if role]
     for i, part in enumerate(parts):
         role = jobs.get(part)
-        if role not in free or part == "chords" and ROLE.get(role) in SOLOISTS:
+        if role not in roles or part == "chords" and ROLE.get(role) in SOLOISTS:
             continue
-        # A pinned instrument replaces the requested player on that part.
-        free.remove(role)
+        # Two distinct jobs can intentionally name one keyboard. Once
+        # seated, it cannot also fill an unrequested vacancy.
+        if role in free:
+            free.remove(role)
         if part not in pinned:
             seats[i] = role
     free = [role for role in free if not covered(role)]
@@ -797,6 +799,11 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
     if name == "pedalsteel":
         from . import pedal_steel
         return pedal_steel.play(events, sr, frames, _players(), _stroke, _wave, first=first)
+    if align == recorded_tone.BAND_TOUCH and expressive and name != "clean":
+        from . import director_color
+        if _players().get("grand" if name == "felt" else name):
+            return director_color.perform(name, events, sr, frames, first, skip, _players(), _wave,
+                                          _piano_release, recorded_tone.piano_image)
     felt = name == "felt"
     if felt:
         name = "grand"
@@ -814,6 +821,10 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             if name in ("solo", "harmonica"):
                 from . import country_player
                 return country_player.play(name, events, sr, frames, index, _stroke, _wave, first=first)
+            if align == recorded_tone.BAND_TOUCH and name == "clean":
+                from . import director_color
+                played = guitar.play(name, events, sr, frames, index, _stroke, _wave, first=first, skip=skip)
+                return director_color.pickup(played, events, sr, first, skip, index, _wave)
             return guitar.play(name, events, sr, frames, index, _stroke, _wave, first=first,
                                skip=skip if name == "bridgegtr" else ())
     out = np.zeros((frames, 2), np.float32)
@@ -824,11 +835,13 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
     bowed = natural and name in ("strings", "cello", "solo")
     line = align == 3 and expressive and name == "strings"
     backing = (name == "strings" and expressive
-               and align in (recorded_tone.SECTION_BOW, recorded_tone.SECTION_BOW_PLAIN))
+               and align in (recorded_tone.SECTION_BOW, recorded_tone.SECTION_BOW_PLAIN,
+                             recorded_tone.SECTION_BLEND))
     upright = name == "upright" and align == recorded_tone.COUNTRY_UPRIGHT and _upright_ready(index)
-    tine = expressive and align == recorded_tone.TINE_PIANO and name == "stage73"
+    textured = expressive and align == recorded_tone.TEXTURE_TOUCH
+    tine = expressive and (align == recorded_tone.TINE_PIANO or textured) and name == "stage73"
     pianist = expressive and align == recorded_tone.PIANO_HAND
-    aligned = align and align not in (recorded_tone.SECTION_BOW_PLAIN, recorded_tone.COUNTRY_UPRIGHT,
+    aligned = align and not tine and align not in (recorded_tone.SECTION_BOW_PLAIN, recorded_tone.COUNTRY_UPRIGHT,
                                       recorded_tone.TINE_PIANO, recorded_tone.PIANO_HAND)
     resonant = natural and name in ("grand", "piano", "stage73", "fmkeys", "harp", "dantranh", "vibes", "kalimba", "c5grand")
     if resonant:
@@ -889,7 +902,7 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             key = (file, shift, held)
             if key not in preparation:
                 preparation[key] = (recorded_tone.section_pressure(wave, sr) if held else
-                                    recorded_tone.prepare(wave, sr, name, group=group, align_attack=align == 2))
+                                    recorded_tone.prepare(wave, sr, name, group=group, align_attack=align == 2 or textured))
             trim, *shape = preparation[key]
             wave = wave[trim:]
         gate = max(1, int(duration * sr))
@@ -932,10 +945,13 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
         phrase = phrase * (min(127., velocity) / 115.) ** 1.28
         if held:
             recorded_tone.section_attack(phrase, sr, note, velocity, *shape)
+            if align == recorded_tone.SECTION_BLEND:
+                from . import section_blend
+                section_blend.support(phrase, sr, note, velocity, index, preparation, _wave)
         elif aligned:
             # One glass zone starts on a ringing cycle, right at the
             # beginning of the file. Fade that onset in even without trim.
-            fade_in = trim or (align == 2 and name == "glass")
+            fade_in = trim or ((align == 2 or textured) and name == "glass")
             recorded_tone.shape(phrase, sr, fade_in, *shape)
         if pianist and name in ("grand", "piano"):
             key = file, shift
@@ -962,6 +978,14 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
                                   "harmonica","brass","horn") and duration > .48:
             swell = min(length, round(sr * .42))
             phrase[:swell] *= np.linspace(.88, 1., swell, dtype=np.float32)[:, None]
+        if textured:
+            from . import director_touch
+            phrase = director_touch.touch(phrase, sr, name, note, velocity, index, _wave, i)
+        if (expressive and name == "brass" and duration < .36
+                and align in (recorded_tone.BRASS_TOUCH, recorded_tone.BRASS_PUSH)):
+            from . import director_horns
+            phrase = director_horns.call(phrase, sr, velocity, note, i, align == recorded_tone.BRASS_PUSH,
+                                          index, _wave)
         if line:
             recorded_tone.phrase_bow(phrase, sr, group, joined, velocity)
         if picked:

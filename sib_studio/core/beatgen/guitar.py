@@ -278,6 +278,11 @@ def perform(plan,part,score,feel,strength):
                    and not (plan.get("songbook") or plan.get("vocal_fit")))
     playing=getattr(score,"solos",set())
     fingers=getattr(score,"fingers",{})
+    playing_hand = (plan.get("director") or {}).get("string_touch") if part == "melody" else None
+    if playing_hand:
+        from . import director_strings
+        if not director_strings.active(plan):
+            playing_hand = None
     landings = getattr(score, "landings", {})
     steel = chords and plan["sounds"][part] == "live:steelgtr" and country_acoustic(plan)
     prev=None
@@ -303,7 +308,12 @@ def perform(plan,part,score,feel,strength):
     space = relaxed
     tight = plan.get("take") == "Bounce" or plan.get("mood") in ("hype", "aggressive")
     take=[]
+    bass_strings=[]
     for t,d,m,v,*_ in sorted(score,key=lambda n:n[0]):
+        if playing_hand == "finger" and (t, m) in fingers:
+            # Keep these separate until the top line has linked its slides.
+            bass_strings.append(director_strings.bass_pick(plan, fingers[t, m], m, t, d, v, unit, strength, sw))
+            continue
         rng=touch_at(t)
         down=round(t)
         solo=int(t//16) in playing
@@ -414,7 +424,10 @@ def perform(plan,part,score,feel,strength):
                 # Hold the previous finger right up to the new attack,
                 # including when the selected feel would shorten the note.
                 pt,pd,pm,pv,old=take[-1]
-                take[-1]=(pt,max(pd,s-pt),pm,pv,old)
+                if old.mode == "palm":
+                    mode, speed, start = "plain", 0., 0.
+                else:
+                    take[-1]=(pt,max(pd,s-pt),pm,pv,old)
             if sec>.43 or natural and sec>.31:
                 depth=(.088 if electric else .042)*rng.uniform(.76,1.17)*min(1.,strength*1.7)
             if speed:
@@ -458,7 +471,16 @@ def perform(plan,part,score,feel,strength):
                 noise="gtr_release"
         fretted_slide = fretted
         landing = landings.get((t, m))
-        if (landing and mode == "plain" and expressive and not solo and not chords
+        if (landing and landing[0] == "fall" and expressive and not solo and not chords
+                and cfg["slides"] and strength > 0 and sec >= .4):
+            # A written two-beat handoff has two audible pitches: strike the
+            # upper one cleanly, travel down the frets and settle on the lower.
+            mode, start = "fall", float(landing[1])
+            speed = min(.89, .77*sec)
+            depth = .058*min(1., strength*2.2)
+            soft, noise = False, ""
+            last_gesture = t
+        elif (landing and mode == "plain" and expressive and not solo and not chords
                 and t-last_gesture >= 24 and sec >= .255 and strength > 0):
             kind, distance = landing
             if cfg["slides" if kind == "slide" else "bends"]:
@@ -534,12 +556,21 @@ def perform(plan,part,score,feel,strength):
             if contact > .30:
                 extra = contact-.30
                 contact = .30+extra/(1.+8.*extra)
+        if playing_hand == "palm" and mode == "plain" and not solo:
+            # The palm can lift off a longer landing note.
+            lift = sec >= .57 and (prev is None or gap > .13)
+            mode, release, depth = "palm", .115 if lift else .078, 0.
+            duration = min(duration, unit*(.58 if lift else .29 if down % 4 else .395))
+            contact *= .52
+            soft = velocity < 84 or lift
+            picked_lead = False
         touch=Touch(string,mode,start,speed,depth,rng.uniform(4.55,5.95),noise,soft,balanced,expressive,
-                    fretted=fretted_slide and mode=="slide",round_pickup=fretted and bridge_lead,
+                    fretted=fretted_slide and mode in ("slide", "fall"),round_pickup=fretted and bridge_lead,
                     release=release, contact=contact, steel_layer=layer, pick_pressure=pressure,
                     pick_take=strike, precise_tuning=precise_tuning, picked_lead=picked_lead)
         take.append((s,duration,m,velocity,touch))
-        prev=t,d,m
+        prev = t, min(d, duration) if mode == "palm" else d, m
+    take.extend(bass_strings)
     take.sort(key=lambda n:n[0])
     following={}
     for i in reversed(range(len(take))):
@@ -555,10 +586,10 @@ def pitch(touch,seconds):
     """Semitones from the target. The sampler and MIDI use the same curve."""
     value=0.
     if touch.speed:
-        lead=.025 if touch.mode=="bend" else .0
+        lead = .24*touch.speed if touch.mode == "fall" else .025 if touch.mode == "bend" else .0
         x=np.clip((seconds-lead)/max(.001,touch.speed-lead),0.,1.)
         value=touch.start*(1-x*x*(3-2*x))
-        if touch.fretted and touch.mode=="slide":
+        if touch.fretted and touch.mode in ("slide", "fall"):
             # The string briefly settles at each fret on the way to the
             # target. The continuous curve also drives exported MIDI bends.
             value = value - .125*np.sin(2*np.pi*value)
@@ -920,6 +951,10 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
         if touch.soft:
             front=min(n,round(.068*sr))
             signal[1:front]=.48*signal[1:front]+.52*signal[:front-1]
+        if touch.mode == "palm":
+            # A little pressure at the bridge damps the string progressively.
+            decay = (.258 if touch.release > .1 else .14)+.068*touch.pick_pressure
+            signal *= np.exp(-np.arange(n, dtype=np.float32)/(sr*decay))[:, None]
         if mute and group!="twang_short":
             signal*=np.exp(-np.arange(n,dtype=np.float32)/(sr*.082))[:,None]
         if touch.mode in ("legato","slide") and not touch.expressive:

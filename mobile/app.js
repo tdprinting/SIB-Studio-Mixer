@@ -1,4 +1,4 @@
-import {writingVisible,releaseWriting,attachWriting,draftSnapshot,hasWriting,rememberWriting,canRecoverWriting,recoverWriting,windowsProject,openWriting} from './write.js'
+import {writingVisible,selectedTapBar,releaseWriting,attachWriting,draftSnapshot,hasWriting,rememberWriting,canRecoverWriting,recoverWriting,windowsProject,openWriting} from './write.js'
 import {$,all,el,btn,label,select,tabs,icon,repaint,showWave,update,error,toast,sheet,close,pretty} from './ui.js'
 import {preview,unpack,filename,projectDir,sources,resolveMedia,mono} from './audio.js'
 import {library,save,loadAudio,offline,share} from './storage.js'
@@ -10,22 +10,154 @@ let drumClip,phraseRevision=0,opening=0
 let cacheReady,memory,auditionUrl
 const samplePlayer=new Audio()
 const memoryKey='sib-beat-memory-v1'
-try{memory=JSON.parse(localStorage.getItem(memoryKey))}catch{}
-function updateMemory(next){
- memory=next
- try{if(memory)localStorage.setItem(memoryKey,JSON.stringify(memory));else localStorage.removeItem(memoryKey)}
- catch{toast('Beat Maker memory is available for this session only.')}
+const studyHelp=$('#studyHint').textContent
+const changedStudies='Beat memory changed. Check your selection and try again.'
+let storedMemory,studyRows=[],studyCards=[],memoryReadable=false
+function readMemory(){
+ let raw,next
+ memoryReadable=false
+ try{
+  raw=localStorage.getItem(memoryKey)
+  if(raw===storedMemory){memoryReadable=true;return false}
+  next=JSON.parse(raw)
+  if(raw!==null&&next?.version!==1)return false
+ }catch{return false}
+ memoryReadable=true;storedMemory=raw;memory=next
+ studyCards=Array.isArray(memory?.studyCards)?memory.studyCards:[]
+ if(memory)delete memory.studyCards
  memoryStatus()
+ return true
+}
+function updateMemory(next,cards){
+ // Never replace a library we could not read. Advance the visible study
+ // list and comparison undo marker only after storage accepts the write.
+ if(!memoryReadable)return false
+ const labels=cards??(JSON.stringify(studyRows)===JSON.stringify(next?.guides||[])?studyCards:[])
+ let raw
+ try{
+  raw=JSON.stringify(labels.length?{...next,studyCards:labels}:next)
+  try{localStorage.setItem(memoryKey,raw)}
+  catch(e){
+   if(!labels.length||e.name!=='QuotaExceededError')throw e
+   // Descriptions can be rebuilt, unlike the measurements and ratings.
+   raw=JSON.stringify(next)
+   localStorage.setItem(memoryKey,raw)
+  }
+ }catch{return false}
+ storedMemory=raw;memory=next;studyCards=labels
+ memoryStatus()
+ return true
+}
+function selectedStudy(){
+ const number=Number($('#studyChoice').value)
+ return {number,expected:studyRows[number-1]}
+}
+function showStudy(){
+ const {number,expected}=selectedStudy()
+ const card=studyCards[number-1]
+ $('#studyHint').textContent=!expected?studyHelp:typeof card==='string'?card.replaceAll('\n',' · '):'Select the study again for details.'
+ $('#studyPlayersRow').hidden=!expected?.ensemble
+ $('#forgetStudy').hidden=!expected
+ $('#forgetStudy').textContent=expected?'Forget Study '+number+'…':''
+}
+function clearStudy(){
+ $('#studyChoice').value=''
+ showStudy()
 }
 function memoryStatus(){
  const count=Object.values(memory?.recent_songs||{}).reduce((n,items)=>n+(Array.isArray(items)?items.length:0),0)
  $('#memoryState').textContent=`${memory?.ratings||0} ratings · ${count} recent takes on this device`
+ const selector=$('#studyChoice'),previous=selectedStudy().expected
+ const rows=Array.isArray(memory?.guides)?memory.guides:[]
+ studyRows=JSON.parse(JSON.stringify(rows))
+ selector.replaceChildren(new Option('Auto match',''))
+ for(const [i,row] of rows.entries()){
+  const text='Study '+(i+1)+' · '+pretty(String(row?.style||''))+' · '+row?.bpm+' BPM · '+row?.shape?.bars?.length+' bars'
+  selector.add(new Option(text,String(i+1)))
+ }
+ if(previous){
+  const key=JSON.stringify(previous)
+  const index=rows.findIndex(row=>JSON.stringify(row)===key)
+  if(index>=0)selector.value=String(index+1)
+ }
+ showStudy()
+ $('#studyRow').hidden=!rows.length
+ $('#studyState').textContent=rows.length+' of 48 studies on this device'
+ $('#forgetStudies').disabled=$('#exportStudies').disabled=!rows.length
 }
-$('#forget').onclick=()=>sheet('Reset Beat Maker memory?',el('p','Your saved beats and lyrics will stay on this device.'),
- btn('Reset memory',()=>{close();updateMemory(null)},'main'),btn('Cancel',close))
-memoryStatus()
+if(!readMemory())memoryStatus()
 const auto={'':'Auto'},list=x=>Object.fromEntries(x.map(k=>[k,pretty(k)]))
 const guard=fn=>async(...args)=>{try{return await fn(...args)}catch(e){error(e)}}
+let measuredStudy
+async function saveStudies(op,value){
+ const data=await request({action:'study',op,value})
+ if(op==='remove')toast('Study '+value.number+' removed. Ratings kept.')
+ else if(op==='forget'||op==='reset')toast(op==='forget'?'Studies removed. Ratings kept.':'Ratings and history reset. Studies kept.')
+ else if(op==='take'&&data.added)toast('Study '+studyRows.length+' saved. Choose it in Create.')
+ else toast(data.added?'Studies saved · '+data.added:'Study already saved.')
+ return data
+}
+async function importStudies(file){
+ if(!file)return
+ if(file.size>512*1024)throw Error('Choose a SIB study file under 512 KB.')
+ return saveStudies('import',await file.text())
+}
+$('#studyChoice').onchange=guard(async()=>{
+ showStudy()
+ if(!val('studyChoice'))return
+ releaseStartupPreset()
+ if(val('themeId'))clearTheme()
+ metadata()
+ if(val('director')==='classic')$('#director').value='auto'
+ if(clip||pads.length)toast('The numbered study will guide the next song. Your recording stays here.')
+ if(!studyCards[selectedStudy().number-1]){
+  // Older memory may have no cached descriptions. Never generate audio to preview a study.
+  const rows=studyRows
+  $('#studyHint').textContent='Reading study details…'
+  try{
+   const data=await request({action:'study',op:'preview'})
+   if(studyRows===rows){studyCards=data.studyCards||[];showStudy()}
+  }catch(e){
+   if(studyRows===rows&&val('studyChoice'))$('#studyHint').textContent='Study details unavailable. Select the study again to retry.'
+   throw e
+  }
+ }
+})
+$('#saveStudy').onclick=guard(async()=>{
+ if(!measuredStudy)return
+ const current=measuredStudy
+ await saveStudies('save',current)
+ if(current===measuredStudy)$('#saveStudy').textContent='Study saved'
+})
+$('#importStudies').onclick=()=>$('#studyFile').click()
+$('#studyFile').onchange=guard(async event=>{
+ const file=event.target.files[0]
+ event.target.value=''
+ await importStudies(file)
+})
+$('#exportStudies').onclick=guard(async()=>{
+ const data=await request({action:'study',op:'export'})
+ const file=new File([data.text],'Director.sibstudy.json',{type:'application/json'})
+ sheet('Export Director studies',el('p','Only musical measurements travel with this file.'),
+       shareExport(file,'Save or share studies'),btn('Cancel',close))
+})
+$('#forgetStudy').onclick=()=>{
+ const value=selectedStudy()
+ if(!value.expected||busy)return
+ const label='Forget Study '+value.number
+ sheet(label+' on this device?',el('p',$('#studyHint').textContent),
+  el('p','Later studies will be renumbered. Ratings and saved beats will stay.'),
+  btn('Cancel',close),btn(label,guard(async()=>{
+   close()
+   if(selectedStudy().expected!==value.expected||selectedStudy().number!==value.number)throw Error(changedStudies)
+   await saveStudies('remove',value)
+   $('#saveStudy').textContent='Save as a Director study'
+  })))
+}
+$('#forgetStudies').onclick=()=>sheet('Forget all studies on this device?',el('p','Your ratings and saved beats will stay.'),
+ btn('Forget all studies',guard(async()=>{close();await saveStudies('forget');$('#saveStudy').textContent='Save as a Director study'}),'main'),btn('Cancel',close))
+$('#forget').onclick=()=>sheet('Reset ratings and history?',el('p','Your beats, lyrics, Director studies and saved faders will stay on this device.'),
+ btn('Reset ratings',guard(async()=>{close();await saveStudies('reset')}),'main'),btn('Cancel',close))
 // Starting a render, switching takes or tapping Pause can cancel play()
 // while the browser is still decoding the previous WAV.
 async function playAudio(audio){
@@ -42,15 +174,24 @@ async function playAudio(audio){
   if(audio!==player||!audio.error)throw e
  }
 }
+$('#reviewTaps').onclick=()=>{
+ if(busy)return
+ if(!session?.openLyricCheck||!$('#checkLyrics'))return toast('Load the editable beat in Session first.')
+ const bar=selectedTapBar()
+ show('session')
+ $('#directorReport').open=true
+ session.openLyricCheck(bar)
+}
 function show(tab){
  tabs(tab)
  writingVisible(tab==="write")
  refreshMini()
- if(tab==='session')update()
+ if(tab==='session'){update();session?.checkLyricReview?.()}
  if(tab==='library')library(load).catch(error)
  if(tab==='make')repaint()
 }
 all('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab))
+$('#songLyrics').onclick=()=>{show('write');window.SIBWriter.openDirector()}
 $('#about').onclick=()=>show('settings')
 $('#downloads').onclick=()=>{
  show('settings');$('#offlinePanel').open=true
@@ -83,11 +224,12 @@ async function keepAwake(){
 document.addEventListener('visibilitychange',keepAwake)
 function work(state,quiet=false){
  busy=state
- for(const b of all('#voiceControl button,#voiceControl select,#save,#share,#previewPhrase'))b.disabled=state
+ for(const b of all('#voiceControl button,#voiceControl select,#save,#share,#previewPhrase,#studyChoice,#studyPlayers,#forgetStudy'))b.disabled=state
  // Non-audition jobs may replace the editor. A second edit during the
  // render would otherwise vanish when we install the returned take.
  $('#edits').inert=state&&!quiet
  $('#finisherHost').inert=state
+ $('#directionDesk').inert=state&&!quiet
  refreshMini();$('#status').hidden=!state;$('#generate').disabled=state||!C
  if(state)keepAwake()
  else if(wake){wake.release().catch(()=>{});wake=null}
@@ -103,16 +245,18 @@ function idleWorkerError(event){
 }
 async function request(data){
  if(busy)throw Error('Wait for the current render or cancel it first.')
+ const usesMemory=['compose','rate','study','lesson'].includes(data.action)||data.edit?.reroll
+ if(usesMemory&&readMemory()&&(data.action==='study'||data.action==='lesson'||data.study))throw Error(changedStudies)
  if(!C&&['inspect','render','compose','guide','compare'].includes(data.action))
   throw Error('Beat Maker needs the instrument list. Check Create to retry. Your current song is still here.')
  if($('#write').hidden&&['render','compose','compare','master','recording','stems'].includes(data.action))releaseWriting()
- work(true,['rate','listen','audition','guide','finisher_ab'].includes(data.action))
- if(data.action==='compose'||data.action==='rate'||data.edit?.reroll)data.memory=memory
+ work(true,['rate','listen','audition','guide','finisher_ab','study','lesson'].includes(data.action)||!!data.checkDirection||!!data.checkMix||!!data.checkLyrics)
+ if(usesMemory)data.memory=memory
  try{
   // Claim the job before decoding either recording. A second tap must
   // not start another decode or send an older phrase to a new worker.
    const cancelled=new Promise((_,reject)=>{cancelJob=()=>reject(new DOMException('Render cancelled.','AbortError'))})
-  if(data.action==='guide'||data.action==='compose'){
+  if(data.action==='guide'||(data.action==='compose'&&!data.study)){
    if(clip||pads.length)progress('Reading your recording',.02)
    Object.assign(data,await Promise.race([phraseData(),cancelled]))
   }
@@ -138,7 +282,16 @@ async function request(data){
       return
      }
      if(m.result){
-      if(m.result.memory)updateMemory(m.result.memory)
+      if(m.result.memory){
+       // A different tab may have removed or imported studies while the worker was busy.
+       if(readMemory()){
+        if(data.action==='study'||data.action==='rate'||data.action==='lesson')return no(Error(changedStudies))
+        toast('Beat memory changed in another window. History was left unchanged.')
+       }else if(!updateMemory(m.result.memory,m.result.studyCards)){
+        if(data.action!=='compose')return no(Error('Beat memory could not be saved. Check browser storage and try again.'))
+        toast('Beat ready. History could not be saved on this device.')
+       }
+      }
       ok(m.result)
      }
    }
@@ -155,11 +308,14 @@ async function request(data){
  }
 }
 $('#cancel').onclick=()=>cancelJob?.()
-const audition=guard(async data=>{
+const audition=guard(async (data,current)=>{
  if(busy)return
  player.pause()
  const {bytes}=await request(data)
+ // A quiet render leaves the request, phrase selector and transport live.
+ if(current&&(!current()||!player.paused))return
  if(auditionUrl)URL.revokeObjectURL(auditionUrl)
+ samplePlayer.dataset.phrase=data.listenMix?'yes':data.checkDirection?'edit':''
  samplePlayer.src=auditionUrl=URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}))
  await playAudio(samplePlayer)
 })
@@ -224,6 +380,7 @@ function setField(id,value){
 }
 function preset(i){
  initialPreset=false
+ clearStudy()
  resetSinger()
  clearTheme()
  $('#preset').value=i
@@ -259,6 +416,7 @@ function releaseStartupPreset(){
  $('#idea').value=''
 }
 function selectTheme(){
+ if(val('themeId'))clearStudy()
  const theme=C.songbook.find(s=>s.id===val('themeId'))
  if(!theme){clearTheme();metadata();return}
  if(clip||pads.length||rec||micPending){
@@ -372,6 +530,29 @@ async function init(){
  $('#blank').onclick=()=>{preset('');$('#idea').focus()}
  $('#newIdea').onclick=()=>{preset('');$('#idea').value=C.ideas[Math.floor(Math.random()*C.ideas.length)];$('#idea').focus()}
  const idea=$('#idea')
+ const cue=$('#addCue')
+ const cueLine=()=>{$('#cueLine').hidden=!C.cues||val('director')==='classic'}
+ for(const [name,lines] of Object.entries(C.cues||{})){
+  const group=document.createElement('optgroup')
+  group.label=name
+  for(const line of lines)group.append(new Option(line,line))
+  cue.append(group)
+ }
+ $('#director').addEventListener('change',cueLine)
+ $('#studyChoice').addEventListener('change',cueLine)
+ cueLine()
+ cue.onchange=()=>{
+  const text=cue.value
+  cue.selectedIndex=0
+  if(!text||val('director')==='classic')return
+  if(idea.value.toLowerCase().includes(text.toLowerCase()))return
+  const tail=idea.value.trimEnd()
+  const join=!tail?'':/[.,!?]$/.test(tail)?' ':'. '
+  replaceIdea=false
+  idea.setRangeText(join+text+'.',idea.value.length,idea.value.length,'end')
+  idea.dispatchEvent(new Event('input',{bubbles:true}))
+  idea.scrollTop=idea.scrollHeight
+ }
  idea.onbeforeinput=()=>replaceIdea=idea.selectionStart===0&&idea.selectionEnd===idea.value.length
  idea.oninput=()=>{
   $('#preset').value=''
@@ -404,7 +585,7 @@ $('#retryCatalog').onclick=guard(init)
 init().catch(error)
 function values(){
  checkSingerRetry()
- const options={}
+ const options={director:val('director')||'auto'}
  if(val('themeId'))Object.assign(options,{theme_id:val('themeId'),theme_mode:val('themeMode')})
  for(const k of ['idea','flow','style','mood','emotion','arc','length','scale','density','environment','progression','chord_rhythm','palette','direction'])if(val(k))options[k]=val(k)
  if(options.style==='country')options.flow='auto'
@@ -465,6 +646,13 @@ const submit=guard(async()=>{
  if(rec||micPending)return toast('Finish recording before generating a beat.')
  if(!busy&&C&&!leaveEditor())return
  const {brief,...input}=values()
+ if(val('studyChoice')){
+  const {number,expected}=selectedStudy()
+  if(!expected)throw Error(changedStudies)
+  input.study=number
+  input.studyExpected=expected
+  input.studyPlayers=$('#studyPlayers').checked
+ }
  const data=await request({action:'compose',...input,takes:$('#takes').checked,part:'Hook'})
  resetLayers(brief)
  attachWriting(takeTitle(data.takes[0].plan),data.takes[0].plan.bpm)
@@ -492,7 +680,7 @@ function transport(blob,title,detail,tag,loop,resume){
 function hasEditor(info){
  return Array.isArray(info?.passages)&&Array.isArray(info.parts)&&Array.isArray(info.markers)
 }
-function playResult(data,index,part,group,resume){
+function playResult(data,index,part,group,resume,roomTake=Symbol()){
  const info=data.takes[data.clips?index:0],p=info.plan,takes=group||data.takes
  takes[index]=info
  // A render reports the passage actually printed. A cached WAV may predate
@@ -506,7 +694,7 @@ function playResult(data,index,part,group,resume){
  // Keep edits to a matched audition at the same listening level. This is
  // preview state only. Full renders, exports and the plan have no trim.
  const previewLufs=part==='full'?undefined:(takeMeters?.[index]?.lufs??data.previewLufs??info.previewLufs)
- session={name:title,audio,info,takes,index,part,clips,mode,shared,meter,previewLufs,
+ session={name:title,audio,info,takes,index,part,clips,mode,shared,meter,previewLufs,roomTake,
   finisherOpen:!!(session?.finisherOpen&&(session.takes===takes||resume?.stay))}
  function switchTo(i){
   if(busy||session?.takes!==takes||i===index)return
@@ -546,6 +734,7 @@ function playResult(data,index,part,group,resume){
  const monitorAudio=id=>id==='stereo'?audio:new Blob([clips[id][index]],{type:'audio/wav'})
  const bar=info.passages.includes(part)?info.passageBars?.[part]:undefined
  const timed=Number.isInteger(bar)&&bar>=0&&Number.isFinite(+p.bpm)&&p.bpm>0
+ window.SIBWriter.setBeatMap(info.flow,title,timed?{bar,part}:null,roomTake)
  const range=timed?'BARS '+(bar+1)+'–'+(bar+4):'4 BARS'
  const tag=part==='full'?'FULL MIX':(Number.isFinite(previewLufs)?'MATCHED · ':'')+range+(part?'  /  '+part.toUpperCase():'')
  player.dataset.songOffset=part==='full'?'0':timed?String(bar*240/p.bpm):'unknown'
@@ -553,35 +742,343 @@ function playResult(data,index,part,group,resume){
  const detail=[band||C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' · ')
  const loop=resume?.loop??(part!=='full'||p.length.startsWith('loop')&&!p.custom_sections)
  transport(monitorAudio(mode),title,detail,tag,loop,resume)
+ showDirector(p)
  renderFinisherCard(info,meter,part,index,audio,detail,tag)
  session.hasPending=editor(info,C,(ops,section=part,notice)=>rerender(ops,section,index,true,notice),
    section=>section===part?$('#restart').click():shared?.includes(section)?compareTakes(section):rerender({},section),part,history.length?undo:null,
-   req=>audition({plan:p,action:'listen',...req}),guard(async liked=>{
-    await request({action:'rate',plan:p,liked})
-    toast('Rating saved on this device')
-   }),takes)
+   req=>audition({plan:p,action:'listen',...req}),guard(async (liked,focus)=>{
+    const answer=await request({action:'rate',plan:p,liked,focus})
+    toast(focus==='mix'?(liked?'Mix learned for this genre':'Mix preference cleared'):(liked?'More':'Less')+' like this · '+(C.ratingFocus?.[focus]||'Whole beat'))
+    return answer
+   }),takes,guard(async()=>{
+    if(session?.info!==info||busy)return
+    if(session.hasPending?.())return toast('Apply or undo pending changes before studying this beat.')
+    return saveStudies('take',p)
+   }),learnTakes)
+}
+let moveMap=null
+function phraseMap(map,source,owner,clear){
+ const rows=[['Drums','#5ca2ff',13],['Bass','#aa85ff',5],['Chords','#ffc078',8],['Lead','#37dbbd',5],['Reply','#fc82ba',4]]
+ const size=map.levels.length,phrases=map.phrases
+ const length=bar=>[1,2,3].includes(map.short?.[bar])?map.short[bar]:4
+ const box=el('div',null,'phraseMap'),names=el('div'),field=el('div')
+ field.tabIndex=0;field.id='phraseChart'
+ field.setAttribute('role','slider');field.setAttribute('aria-label','Choose a phrase by instrument activity')
+ field.setAttribute('aria-valuemin','1');field.setAttribute('aria-valuemax',String(phrases.length))
+ field.title='Tap a phrase or use the arrow keys. A brighter stripe means more notes.'
+ const display=el('canvas')
+ display.width=Math.max(680,size*4);display.height=200
+ display.setAttribute('aria-hidden','true')
+ const ctx=display.getContext('2d'),step=display.width/size
+ rows.forEach(([title,color,peak],j)=>{
+  names.append(el('span',title))
+  ctx.fillStyle=color;ctx.globalAlpha=.1;ctx.fillRect(0,40*j+5,display.width,30)
+  map.levels.forEach((v,i)=>{
+   if(!(v[j]>0))return
+   ctx.globalAlpha=Math.min(.98,.36+.61*v[j]/peak)
+   ctx.fillRect(Math.round(i*step),40*j+5,Math.round((i+1)*step)-Math.round(i*step)-Number(step>=6)*2,30)
+  })
+ })
+ const marker=el('i'),head=el('b')
+ head.hidden=true
+ field.append(display,marker,head)
+ box.append(names,field)
+ let index=0
+ function sync(){
+  const phrase=phrases.find(([name])=>name===source.value)
+  const bar=phrase?.[1]??owner.info.passageBars?.[source.value]??0
+  index=phrases.reduce((n,p,i)=>Math.abs(p[1]-bar)<Math.abs(phrases[n][1]-bar)?i:n,0)
+  field.setAttribute('aria-valuenow',String(index+1));field.setAttribute('aria-valuetext',phrases[index][0])
+  marker.style.width=(100*length(bar)/size)+'%'
+  marker.style.left=(100*bar/size)+'%'
+ }
+ function pick(i){
+  source.value=phrases[Math.min(phrases.length-1,Math.max(0,i))][0]
+  source.dispatchEvent(new Event('change'))
+ }
+ field.onclick=event=>{
+  const rect=field.getBoundingClientRect()
+  const bar=(event.clientX-rect.x)*size/Math.max(1,rect.width)
+  pick(phrases.reduce((n,p,i)=>Math.abs(p[1]+length(p[1])/2-bar)<Math.abs(phrases[n][1]+length(phrases[n][1])/2-bar)?i:n,0))
+ }
+ field.onkeydown=e=>{
+  const key={Home:0,End:phrases.length-1,ArrowLeft:index-1,ArrowRight:index+1,ArrowDown:index-1,ArrowUp:index+1}[e.key]
+  if(Number.isInteger(key)){e.preventDefault();pick(key)}
+ }
+ source.onchange=()=>{samplePlayer.pause();clear();sync()}
+ moveMap=()=>{
+  if(session!==owner||!$('#directorReport').open||!owner.info)return
+  const first=owner.part==='full'?0:owner.info.passageBars?.[owner.part]
+  if(!Number.isInteger(first))return
+  const at=first+player.currentTime*owner.info.plan.bpm/240
+  head.hidden=at>=size
+  head.style.left=(100*at/size)+'%'
+ }
+ sync();moveMap()
+ return box
+}
+function directionDesk(plan,advice){
+ moveMap=null
+ const host=$('#directionDesk')
+ host.replaceChildren()
+ if(!plan||!C||!session?.info||!hasEditor(session.info))return
+ // Save to Library gives the same take a new title and plan object.
+ // A new take or a render replaces the session or the loaded info.
+ const owner=session,sourceInfo=owner.info
+ const active=()=>session===owner&&owner.info===sourceInfo
+ const ideas=el('div',null,'directionIdeas')
+ const feedback=el('p',(advice?.observations||[]).join(' '),'readout')
+ const actions=el('div',null,'row directionActs')
+ const input=Object.assign(el('input'),{maxLength:180,placeholder:'Bring my melody forward',type:'text',autocomplete:'off',enterKeyHint:'done'})
+ input.id='directionEdit'
+ const hint=el('p','Try “less busy drums in verse 1 and lift the last hook”. Combine up to three edits and undo them together. Only applied edits are saved.')
+ const field=label('Edit this beat',input)
+ const check=btn('Check edit',()=>review(input.value.trim()))
+ const dismiss=btn('Dismiss',()=>clear(),'text')
+ const eligible=()=>{
+  if(!draft?.room||draft.room.current())return true
+  expired()
+  return false
+ }
+ owner.checkLyricReview=eligible
+ const ready=()=>active()&&!busy&&draft&&eligible()&&input.value.trim()===draft.entry
+ function preview(query){
+  const turn=version
+  return audition({action:'audition',plan:draft?.room?sourceInfo.plan:plan,...query},()=>active()&&turn===version&&(!query.checkDirection||ready()))
+ }
+ const hear=btn('Hear before + after',()=>{
+  if(!ready())return
+  if(!samplePlayer.paused){samplePlayer.pause();return}
+  return preview({checkDirection:draft.text})
+ })
+ hear.id='hearDirection'
+ const apply=btn('Apply',()=>{
+  if(!ready())return
+  const current=owner.part,first=Number(draft.first),start=owner.info.passageBars?.[current]
+  const same=current==='full'||(Number.isInteger(start)&&first>=start&&first<start+4)
+  const target=same?current:draft.part
+  samplePlayer.pause()
+  const chosen=draft
+  return rerender({directionEdit:draft.text},target||'full',owner.index,true,draft.label,
+    chosen.room?()=>chosen===draft&&ready():undefined)
+ },'main')
+ apply.id='acceptDirection';check.id='reviewDirection'
+ const note=el('div',null,'directionCheck')
+ note.setAttribute('role','status')
+ let draft=null,version=0
+ const clear=()=>{
+  if(samplePlayer.dataset.phrase)samplePlayer.pause()
+  if(draft?.room&&!input.value)input.value=draft.prior
+  ++version;draft=null;note.replaceChildren()
+  hear.hidden=apply.hidden=dismiss.hidden=true
+  check.disabled=!input.value.trim()||!active()
+ }
+ function expired(){
+  clear()
+  note.textContent='Lyrics, take or pending edits changed. Check lyrics again.'
+ }
+ input.oninput=clear
+ input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();check.click()}}
+ async function review(text,passage='',room=null){
+  if(!active()||busy||(!text&&!passage))return
+  if(!passage)input.value=text
+  clear();input.blur()
+  const turn=version
+  check.disabled=true
+  note.textContent=room?'Checking tapped line starts…':passage?'Checking this phrase with the current mix…':'Checking the score…'
+  try{
+   const query=room?{checkLyrics:passage,lyricTaps:room.data}:passage?{checkMix:passage}:{checkDirection:text}
+   const {proposal}=await request({action:'inspect',plan:room?sourceInfo.plan:plan,...query})
+   if(!active()||turn!==version)return
+   if(room&&!room.current())return expired()
+   const prior=input.value
+   if(passage){
+    if(owner.hasPending?.())proposal.detail+=' This checks the last render. Unapplied edits stay in the editor.'
+    if(!proposal.request){note.textContent=proposal.detail;return}
+    // Keep generated gain commands out of the editable field. Rechecking
+    // one as free text would silently bypass its take and timing checks.
+    text=proposal.request;input.value=room?'':text
+   }
+   draft={...proposal,text,room,prior,entry:input.value.trim()}
+   note.replaceChildren(el('strong',proposal.label),el('small',proposal.detail+' Listen to the phrase, then the same passage with the edit.'))
+   hear.hidden=apply.hidden=dismiss.hidden=false
+   actions.scrollIntoView({block:'nearest'})
+  }catch(e){
+   if(active()&&turn===version)note.textContent=e.name==='AbortError'?'Check cancelled.':e.message
+  }finally{if(active()&&turn===version)check.disabled=!input.value.trim()}
+ }
+ const mix=el('div',null,'directionMix')
+ const map=advice?.map
+ const chart=Array.isArray(map?.levels)&&map.levels.length>0&&map.levels.length<=256&&
+     map.levels.every(r=>Array.isArray(r)&&r.length===5)&&Array.isArray(map.phrases)&&map.phrases.length>0&&
+     map.phrases.length<=256&&map.phrases.every(r=>Array.isArray(r)&&typeof r[0]==='string'&&Number.isInteger(r[1]))
+ const passages=owner.info.passages.filter(name=>typeof name==='string')
+ if(chart)passages.push(...map.phrases.map(r=>r[0]))
+ if(passages.length){
+  const current=passages.includes(owner.part)?owner.part:passages.includes('Hook')?'Hook':passages[0]
+  const source=select('mixPassage',Object.fromEntries(passages.map(name=>[name,name])),current)
+  source.setAttribute('aria-label','Phrase to check for instrument overlap')
+  source.onchange=clear
+  const listen=btn('Check mix',()=>review('',source.value))
+  listen.id='checkMix'
+  const lyrics=btn('Check lyrics',()=>{
+   if(!active()||busy)return
+   if(owner.hasPending?.())return toast('Apply or undo pending beat edits first.')
+   const take=sourceInfo.plan,passage=source.value,turn=version
+   let taps
+   try{taps=window.SIBWriter.lyricRoom(owner.roomTake,take.bpm)}
+   catch(e){
+    clear()
+    note.replaceChildren(el('p',e.message),btn('Open Write',()=>show('write'),'text'))
+    note.scrollIntoView({block:'nearest'})
+    return
+   }
+   const current=()=>active()&&owner.takes?.[owner.index]===sourceInfo&&sourceInfo.plan===take&&
+     source.value===passage&&!owner.hasPending?.()&&taps.current()
+   const {rows,map:flow}=taps.data
+   const bar=startBar(passage)
+   if(!Number.isInteger(bar)||bar<0||bar>=flow.bars.length)return toast('Choose a timed passage on this take.')
+   const width=[1,2,3].includes(map?.short?.[bar])?map.short[bar]:4
+   const when=([,t])=>t.toFixed(2)+' s'
+   const range=when(rows[0])+(rows.length>1?' – '+when(rows.at(-1)):'')
+   sheet('Check lyrics',
+    el('strong',owner.name+' · Take '+(owner.index+1)+(take.take?' · '+take.take:'')),
+    el('p',passage+' · bars '+(bar+1)+'–'+Math.min(bar+width,flow.bars.length)+' of '+flow.bars.length+
+      ' · '+take.bpm+' BPM · 4/4 · bar 1 at 0:00'),
+    el('p',taps.title+' · '+rows.length+(rows.length===1?' tap':' taps')+' · '+range+(taps.imported?' · Includes imported taps.':'')),
+    el('p','Were these line starts timed from the beginning of this take? This checks the score only. You can hear a change before applying it.'),
+    btn('Cancel',close),btn('Check this take',()=>{
+     close()
+     if(turn!==version||!active())return
+     if(!current())return expired()
+     return review('',passage,{data:taps.data,current})
+    },'main'))
+  })
+  const startBar=name=>(chart?map.phrases.find(p=>p[0]===name)?.[1]:undefined)??sourceInfo.passageBars?.[name]
+  owner.openLyricCheck=bar=>{
+   if(!active())return
+   const covers=name=>{
+    const start=startBar(name)
+    return bar>=start&&bar<start+(map?.short?.[start]||4)
+   }
+   if(!covers(source.value)){
+    const name=passages.find(covers)
+    if(name){source.value=name;source.onchange()}
+   }
+   lyrics.scrollIntoView({block:'center'})
+   lyrics.click()
+  }
+  lyrics.id='checkLyrics'
+  lyrics.setAttribute('style','grid-column:1/-1')
+  const play=btn('Listen',()=>{
+   if(busy||!active())return
+   if(!samplePlayer.paused){samplePlayer.pause();return}
+   return preview({listenMix:source.value})
+  })
+  play.id='hearPhrase'
+  if(chart)mix.append(phraseMap(map,source,owner,clear))
+  mix.append(source,play,listen,lyrics)
+ }
+ for(const item of (advice?.suggestions||[]).slice(0,4)){
+  const button=btn('',()=>review(item.request))
+  button.append(el('strong',item.label),el('small',item.reason))
+  ideas.append(button)
+ }
+ clear()
+ actions.append(check,hear,apply,dismiss)
+ if(advice?.history?.length||plan.directions?.moves?.length){
+  const log=el('details')
+  log.append(el('summary',advice?.history?.length?'Directions · '+advice.history.length:'Directions'))
+  for(const text of advice?.history||[])log.append(el('p',text))
+  log.append(btn('Clear directions',()=>review('clear directions')))
+  host.append(log,btn('Undo last direction',()=>review('undo last direction'),'text'))
+ }
+ host.append(feedback,ideas,mix,field,hint,note,actions)
+}
+function showDirector(plan){
+ const report=$('#directorReport'),data=plan?.director
+ const clean=s=>typeof s==='string'?s.trim().slice(0,320):''
+ const notes=Array.isArray(data?.notes)?data.notes.slice(0,6).map(clean).filter(Boolean):[]
+ const lines=[clean(data?.summary),...notes.map(note=>'• '+note)].filter(Boolean)
+ $('#directorText').textContent=lines.join('\n')
+ $('#directionNotes').hidden=!lines.length
+ directionDesk(plan,session?.info?.suggestions)
+ report.hidden=!lines.length&&!$('#directionDesk').childElementCount
+ if(report.hidden)report.open=false
 }
 function leaveEditor(){
  if(session?.hasPending?.()&&!confirm('Discard unapplied changes to this take? Cancel to keep editing.'))return false
  $('#alert').hidden=true
  return true
 }
+const learnTakes=guard(async()=>{
+ const owner=session
+ if(busy||owner?.takes?.length!==3)return
+ if(owner.hasPending?.())return toast('Apply or undo pending edits before comparing takes.')
+ const message=(op,extra={})=>({action:'lesson',op,plans:owner.takes.map(t=>t.plan),...extra})
+ const {form}=await request(message('preview'))
+ if(owner!==session)return
+ const picks={}
+ const head=el('p','Pick the take you prefer for each part. Tap it again to skip. These differences guide future '+form.genre+' beats on this device. Fixed seeds and the current beat stay the same.')
+ const commit=guard(async undo=>{
+  if(busy)return
+  close()
+  if(session!==owner||owner.hasPending?.())throw Error('Your take changed. Compare the takes again.')
+  const answer=await request(message(undo?'undo':'learn',{picks,expected:form}))
+  toast((undo?'Last comparison undone':'Preferences learned')+(answer.hints?' · '+answer.hints:''))
+ })
+ const save=btn('Learn my picks',()=>commit(false),'main')
+ save.id='savePicks'
+ save.disabled=true
+ const panels=form.rows.map(row=>{
+  const box=el('div',null,'pickGroup')
+  const detail=el('small','Skip this part')
+  detail.setAttribute('aria-live','polite')
+  const buttons=el('div',null,'row equal')
+  buttons.setAttribute('role','group')
+  buttons.setAttribute('aria-label',row.title)
+  buttons.dataset.choice=row.key
+  form.takes.forEach((name,i)=>{
+   const choice=btn(name,()=>{
+    if(picks[row.key]===i)delete picks[row.key]
+    else picks[row.key]=i
+    const current=picks[row.key]
+    Array.from(buttons.children).forEach((b,j)=>b.setAttribute('aria-pressed',j===current))
+    detail.textContent=row.choices[current]||'Skip this part'
+    save.disabled=!Object.keys(picks).length
+   })
+   choice.setAttribute('aria-pressed',false)
+   choice.setAttribute('aria-description',row.choices[i])
+   buttons.append(choice)
+  })
+  box.append(el('strong',row.title),buttons,detail)
+  return box
+ })
+ if(!panels.length)panels.push(el('p','No clear differences to learn. Try three new takes.'))
+ const more=form.undo?[btn('Undo last comparison',()=>commit(true))]:[]
+ sheet('Learn from takes',head,...panels,save,...more,btn('Cancel',close))
+})
 const compareTakes=guard(async part=>{
  if(!busy&&!leaveEditor())return
- const {takes,index,mode}=session
+ const {takes,index,mode,roomTake}=session
  const result=await request({action:'compare',plans:takes.map(t=>t.plan),part})
- playResult(result,index,result.part,undefined,{mode})
+ playResult(result,index,result.part,undefined,{mode},roomTake)
 })
-const rerender=guard(async(ops,part,index=session.index,edited=false,notice)=>{
+const rerender=guard(async(ops,part,index=session.index,edited=false,notice,stillCurrent)=>{
  const prev=session,plan=prev.takes[index].plan
  const position=player.currentTime,paused=player.paused,loop=player.loop
  const switching=notice||Object.hasOwn(ops,'beatVocals')
  if(!busy&&(!edited||switching)&&!leaveEditor())return
  const previewLufs=part===prev.part?prev.previewLufs:undefined
  const data=await request({action:'render',plan,part,edit:ops,previewLufs})
- if(edited){history.push({index,plan,part:prev.part,previewLufs:prev.previewLufs});if(history.length>10)history.shift()}
+ if(stillCurrent&&!stillCurrent())return toast('Lyrics or take changed. Nothing applied.')
+ const sameTake=index===prev.index&&prev.takes[index]===prev.info
+ const levelOnly=edited&&sameTake&&ops.directionEdit&&Object.keys(ops).length===1&&
+   sameLevelTake(prev.info,data.takes?.[0])
+ const roomTake=sameTake&&(!edited||levelOnly)?prev.roomTake:undefined
+ if(edited){history.push({index,plan,part:prev.part,previewLufs:prev.previewLufs,roomTake});if(history.length>10)history.shift()}
  const resume=(switching||index!==prev.index)&&(data.part||part)===prev.part
- playResult(data,index,part,prev.takes,resume?{position,paused,loop}:null)
+ playResult(data,index,part,prev.takes,resume?{position,paused,loop}:null,roomTake)
  if(notice&&session.finisherOpen&&ops.settings&&Object.keys(ops.settings).some(k=>k.startsWith('finisher_'))){
    $('#finisherHost').scrollIntoView({block:'nearest'})
  }
@@ -589,11 +1086,25 @@ const rerender=guard(async(ops,part,index=session.index,edited=false,notice)=>{
    toast(notice||(ops.beatVocals?'Beat vocals on':'Beat vocals off'))
  }
 })
+// Keep verified lyric taps across level rides on this take only. Comparing the
+// chart alone cannot distinguish takes that share the same rhythmic masks.
+function sameLevelTake(before,after){
+ if(!before?.flow||!after?.plan||!sameBeatPlan(before.flow,after.flow))return false
+ const {directions:oldBook,...oldScore}=before.plan
+ const {directions:newBook,...newScore}=after.plan
+ if(!sameBeatPlan(oldScore,newScore))return false
+ const a=oldBook?.moves||[],b=newBook?.moves||[]
+ const [base,extended]=a.length<b.length?[a,b]:[b,a]
+ return base.length<extended.length&&sameBeatPlan(base,extended.slice(0,base.length))&&
+   extended.slice(base.length).every(move=>move.action==='level')
+}
 const undo=guard(async()=>{
  if(!busy&&!leaveEditor())return
  const entry=history.at(-1)
  const result=await request({action:'render',plan:entry.plan,part:entry.part,previewLufs:entry.previewLufs})
- history.pop();playResult(result,entry.index,entry.part,session.takes)
+ const keep=entry.roomTake&&entry.roomTake===session.roomTake&&entry.index===session.index&&
+   sameLevelTake(session.info,result.takes?.[0])
+ history.pop();playResult(result,entry.index,entry.part,session.takes,undefined,keep?entry.roomTake:undefined)
 })
 player.onplay=player.onpause=player.onended=playbackState
 function playbackState(){
@@ -615,6 +1126,7 @@ $('#miniPlay').onclick=()=>$('#play').click()
 $('#miniShare').onclick=()=>$('#share').click()
 player.ontimeupdate=player.onloadedmetadata=player.onseeked=()=>{
  if(session&&player.readyState&&!player.error)session.position=player.currentTime
+ moveMap?.()
  update()
 }
 player.onerror=()=>{
@@ -793,6 +1305,7 @@ function renderFinisherCard(info,metrics,part,index,finishedAudio,detail,tag){
 }
 
 function clearEditor(){
+ showDirector()
  resetSinger()
  history=[]
  player.dataset.songOffset='0'
@@ -806,7 +1319,8 @@ function resetSinger(){
   toggle.onchange?.()
  }
 }
-function clearTransport(){
+function clearTransport(keepWriting=false){
+ if(!keepWriting)window.SIBWriter.setBeatMap(null)
  const old=player.src
  player.pause();samplePlayer.pause()
  session=null
@@ -833,9 +1347,11 @@ async function openBeat(plan,project,saved){
  if(!busy&&C&&!leaveEditor())return
  const part=saved?.part||(plan.length?.startsWith('loop')?'full':'Hook')
  const result=await request({action:'render',plan,part})
+ clearStudy()
  resetSinger()
- attachWriting(saved?.name||takeTitle(plan),plan.bpm,saved?.draftId||saved?.id,project,saved?.snapshot)
- history=[];playResult(result,0,part)
+ const roomTake=Symbol()
+ attachWriting(saved?.name||takeTitle(plan),plan.bpm,saved?.draftId||saved?.id,project,saved?.snapshot,false,roomTake)
+ history=[];playResult(result,0,part,undefined,undefined,roomTake)
 }
 async function readBeat(file,project){
  if(file.size>25e6)throw Error('This plan is too large for mobile. Use a WAV preview.')
@@ -849,20 +1365,57 @@ function listeningChoice(files){
   close();return openFiles(files)
  },'main')
 }
-const openProject=guard(async(files,doc,beats=[])=>{
+// A desktop project and its sibling can serialize object keys differently.
+// Compare all fields, including the order of notes and other arrays.
+function sameBeatPlan(a,b,depth=0){
+ if(a===b)return true
+ if(depth>64||!a||!b||typeof a!=='object'||typeof b!=='object')return false
+ if(Array.isArray(a))return Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>sameBeatPlan(v,b[i],depth+1))
+ if(Array.isArray(b))return false
+ const keys=Object.keys(a)
+ return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&sameBeatPlan(a[k],b[k],depth+1))
+}
+const openProject=guard(async(files,doc,beats=[],previewOnly=false)=>{
  if(busy)return
  const ticket=++opening
  if(doc.size>25e6)throw Error('This project is too large for mobile. Use a desktop preview.')
  const p=JSON.parse(await doc.text()),folder=projectDir(doc)
  if(ticket!==opening)return
  if(!Array.isArray(p?.tracks)||!p.files||p.tracks.some(t=>!Array.isArray(t?.clips)))throw Error('This is not a SIB desktop session.')
- if(beats.length){
-  const choices=beats.map(f=>btn(beats.length===1?'Open editable beat':f.name,guard(async()=>{
+ const plan=p.beat_plan
+ if(!previewOnly&&(beats.length||plan!=null)){
+  const choices=[]
+  const choose=message=>sheet('Open session',el('p',message),...choices,
+   btn('Preview project',()=>{close();return openProject(files,doc,[],true)}))
+  // Screen unusable headers here. The render worker validates the actual
+  // score, just as for a standalone beat, only after an explicit choice.
+  const embedded=Number.isFinite(plan?.bpm)&&typeof plan.length==='string'
+  if(embedded)choices.push(btn('Edit project beat',guard(async()=>{
+   if(busy)return
    close()
-   await readBeat(f,p)
+   const task=openBeat(plan,p),attempt=opening
+   try{await task}
+   catch(e){
+    if(attempt!==opening)return
+    if(e.name==='AbortError')throw e
+    choose('Could not open the project beat. '+e.message)
+   }
   }),'main'))
-  sheet('Open session',el('p','Edit the beat in Beat Maker or listen to the project mix.'),...choices,
-   btn('Preview project',()=>{close();openProject(files,doc)}))
+  for(const f of beats){
+   if(embedded&&f.size<=25e6){
+    let other
+    try{other=JSON.parse(await f.text())}catch{} // A broken sibling must not block preview.
+    if(ticket!==opening)return
+    if(sameBeatPlan(plan,other))continue
+   }
+   choices.push(btn(!embedded&&beats.length===1?'Open editable beat':f.name,guard(async()=>{
+    close()
+    await readBeat(f,p)
+   }),'main'))
+  }
+  choose(embedded?'Edit the saved beat without its audio files, or preview the project mix.':
+   plan!=null?'The saved beat plan is incomplete. You can still preview the project.':
+   'Edit the beat in Beat Maker or listen to the project mix.')
   return
  }
  const printed=resolveMedia(files,'SIB preview.wav',folder)
@@ -886,6 +1439,7 @@ const openProject=guard(async(files,doc,beats=[])=>{
 })
 const openFiles=guard(async(selected,previous)=>{
  if(!selected.length||busy)return
+ if(selected.length===1&&/\.sibstudy\.json$/i.test(selected[0].name))return importStudies(selected[0])
  const ticket=++opening
  // The editor remains usable during file reads and file selection. Check
  // its current state only once a choice can replace the song or start work().
@@ -894,7 +1448,7 @@ const openFiles=guard(async(selected,previous)=>{
  const beats=files.filter(f=>/\.sibbeat\.json$/i.test(f.name))
  const docs=files.filter(f=>/\.sibproj$/i.test(f.name))
  if(previous&&!docs.length&&!beats.length){
-  return openProject([...previous.files,...files],previous.doc)
+  return openProject([...previous.files,...files],previous.doc,[],true)
  }
  if(docs.length){
   const owners=new Map()
@@ -960,10 +1514,11 @@ $('#save').onclick=()=>{
    if(s.meter)editor.cachedMeter=s.meter
    if(Number.isFinite(s.previewLufs))editor.previewLufs=s.previewLufs
    const snapshot=draftSnapshot()
+   if(!snapshot.modified&&!snapshot.text&&snapshot.songTitle===s.name)snapshot.songTitle=name
    await save({name,plan,draftId:snapshot.id,snapshot,part:s.part,audio:s.audio,editor:hasEditor(editor)?editor:null,medium:plan?'vinyl':s.medium})
    s.name=name;if(plan)s.info.plan=plan
    if(session===s){
-    rememberWriting(snapshot)
+    rememberWriting(snapshot,name)
     $('#nowTitle').textContent=$('#title').textContent=name
    }
    toast('Saved to Library')
@@ -974,7 +1529,7 @@ $('#save').onclick=()=>{
 function projectLyrics(project){
  if(!leaveEditor())return
  openWriting(project,{standalone:true})
- clearTransport()
+ clearTransport(true)
  show('write')
 }
 function recover(item,reason){
@@ -1020,13 +1575,19 @@ const load=guard(async item=>{
   // Playback must work offline, even if the engine hasn't been downloaded.
   history=[]
   const stored=hasEditor(file.editor),cached=stored&&!!C
+  // Earlier Library entries include passage times but no writing or direction map.
+  // Keep the saved audio playable even before the local score engine is ready.
+  const complete=!!(file.editor?.flow&&file.editor?.suggestions)
+  const info={...(stored?file.editor:{}),flow:file.editor?.flow??item.snapshot?.flow,plan:item.plan}
   if(cached){
-   playResult({takes:[{...file.editor,plan:item.plan}],bytes:file.data},0,item.part)
-   if(player.dataset.songOffset!=='unknown')return
+   playResult({takes:[info],bytes:file.data},0,item.part)
+   if(complete&&player.dataset.songOffset!=='unknown')return
   }else{
    // Legacy entries can have a missing or empty editor. Play the WAV first.
    raw(new Blob([file.data],{type:item.type}),item.name,'On this device')
-   session.info={...(stored?file.editor:{}),plan:item.plan}
+   session.info=info
+   window.SIBWriter.setBeatMap(info.flow,item.name,{bar:info.passageBars?.[item.part],part:item.part})
+   showDirector(item.plan)
    session.part=item.part;session.takes=[session.info];session.index=0
    if(item.part!=='full'){
     $('#playTag').textContent='4 BARS'
@@ -1035,16 +1596,18 @@ const load=guard(async item=>{
      String(bar*240/item.plan.bpm):'unknown'
    }
   }
-  $('#songActions').append(btn(cached?'Load passage timing':'Open editor',guard(async()=>{
+  const label=!cached?'Open editor':complete?'Load passage timing':'Load Beat Director'
+  $('#songActions').append(btn(label,guard(async()=>{
     if(!busy&&C&&!leaveEditor())return
     const s=session,resume={position:player.currentTime,paused:player.paused}
-    if(C&&!cached&&stored&&player.dataset.songOffset!=='unknown'){
+    if(C&&!cached&&stored&&complete&&player.dataset.songOffset!=='unknown'){
      playResult({takes:[s.info],bytes:s.audio},0,s.part,undefined,resume)
      return
     }
     const result=await request({action:'inspect',plan:s.info.plan})
     if(session!==s)return
-    playResult({...result,bytes:s.audio},0,s.part,undefined,resume)
+    // Rebuild only the score. The old WAV is still the mix we are hearing.
+    playResult({...result,bytes:s.audio,finisher:s.meter,previewLufs:s.previewLufs},0,s.part,undefined,resume,s.roomTake)
     if(player.dataset.songOffset==='unknown')toast('Render a full mix to sync lyrics.')
   }),'main'))
  }else{
@@ -1143,6 +1706,8 @@ function audioSource(id,file){
  else a.removeAttribute('src')
 }
 function resetGuide(){
+ measuredStudy=null
+ $('#saveStudy').hidden=true
  countryControls()
  phraseRevision++
  checkSingerRetry()
@@ -1172,6 +1737,7 @@ function captureFields(){
  if(!extra)$('#drumAudio').pause()
 }
 function attach(file,drums=false){
+ if(file)clearStudy()
  if(file&&val('themeId')){clearTheme();metadata()}
  if(drums)drumClip=file
  else{
@@ -1188,7 +1754,11 @@ function attach(file,drums=false){
 async function phraseData(){
  if(val('source')==='reference'){
   if(!clip)throw Error('Record or choose your own beat to follow its groove.')
-  const rev=phraseRevision,take=await mono(clip,44100,60)
+  const seconds=$('#inputAudio').duration
+  // Web Audio may decode the entire compressed file before trimming.
+  if(Number.isFinite(seconds)&&seconds>600)throw Error('Choose a recording up to eight minutes long.')
+  const shortKit=$('#refKit').checked&&seconds>0&&seconds<=60
+  const rev=phraseRevision,take=await mono(clip,shortKit?44100:22050,480)
   if(rev!==phraseRevision)throw Error('Your recording changed. Please try again.')
   return {source:'reference',...take,useRefTempo:$('#refTempo').checked,useRefKit:$('#refKit').checked}
  }
@@ -1213,7 +1783,12 @@ $('#previewPhrase').onclick=guard(async()=>{
  const data=await request({action:'guide',options:values().options})
  if(rev!==phraseRevision)return
  if(data.reference){
-  $('#phraseInfo').textContent=[data.bpm+' BPM',data.key,data.style,data.kit.length?'Found '+data.kit.join(', '):'No clear individual hits'].join(' · ')
+  measuredStudy=data.study
+  $('#saveStudy').hidden=!measuredStudy
+  $('#saveStudy').textContent='Save as a Director study'
+  const shape=data.truncated?'First 8 minutes only · no full-song study':measuredStudy?measuredStudy.shape.bars.length+' bars':'Groove only · no clear full-song map'
+  const sampling=data.kit.length?'Found '+data.kit.join(', '):'Sampling off'
+  $('#phraseInfo').textContent=[data.bpm+' BPM',data.key,data.style,shape,sampling].join(' · ')
   if(data.bytes){audioSource('#phraseAudio',new Blob([data.bytes],{type:'audio/wav'}));await playAudio($('#phraseAudio'))}
   return
  }
@@ -1232,7 +1807,14 @@ $('#previewPhrase').onclick=guard(async()=>{
  audioSource('#phraseAudio',new Blob([data.bytes],{type:'audio/wav'}))
  await playAudio($('#phraseAudio'))
 })
+samplePlayer.onpause=samplePlayer.onended=()=>{
+ const hear=$('#hearDirection'),preview=$('#hearPhrase')
+ if(hear)hear.textContent='Hear before + after'
+ if(preview)preview.textContent='Listen'
+}
 samplePlayer.onplay=()=>{
+ const hear=$(samplePlayer.dataset.phrase==='yes'?'#hearPhrase':'#hearDirection')
+ if(hear&&samplePlayer.dataset.phrase&&!samplePlayer.paused)hear.textContent=samplePlayer.dataset.phrase==='yes'?'Stop':'Stop preview'
  if(samplePlayer.paused)return
  player.pause();pauseInputs()
 }
@@ -1242,6 +1824,7 @@ for(const a of all('#capture audio'))a.onplay=()=>{
  for(const other of all('#capture audio'))if(other!==a)other.pause()
 }
 $('#source').onchange=()=>{
+ clearStudy()
  if(val('source')!=='reference')$('#refKit').checked=false
  else if(val('themeId')){clearTheme();metadata()}
  captureFields()
@@ -1310,7 +1893,7 @@ function microphone(button,drums){
    }
    recorder.start();button.classList.add('recording');button.textContent='Stop'
    const short=drums||['beatbox','taps','hum'].includes(val('source'))
-   recTimer=setTimeout(stop,short?C.takeSeconds*1000:60000)
+   recTimer=setTimeout(stop,short?C.takeSeconds*1000:val('source')==='reference'?480000:60000)
   }catch(e){
    if(done)return
    release()
@@ -1327,6 +1910,7 @@ for(const [record,load,input,drums] of [['#record','#clip','#clipFile',false],['
 let context
 function strikePad(b){
  if(rec||micPending||b.disabled)return
+ clearStudy()
  if(val('themeId')){clearTheme();metadata()}
  const now=performance.now(),type=b.dataset.hit
  if(!pads.length||now-padStart>C.takeSeconds*1000){pads=[];padStart=now}

@@ -148,6 +148,10 @@ def thin_rhythm(plan,bar,kit,low):
     """Let the backbeat carry a break without moving any surviving hits."""
     if not automatic(plan) or {"drums","bass"}.intersection(plan.get("edited_parts",())):
         return kit,low
+    if plan.get("director") and bar.role in ("Intro", "Verse"):
+        from . import director_rhythm
+        if director_rhythm.measured_entry(plan, bar):
+            return kit,low
     if bar.role=="Intro" and plan["rap"].get("intro")=="staged":
         if bar.i<4:
             return [],[]

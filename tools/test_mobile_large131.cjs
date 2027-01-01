@@ -26,12 +26,12 @@ async function renders(){
  const el=()=>({children:[],append(...items){this.children.push(...items)},prepend(item){this.children.unshift(item)},
   setAttribute(){},replaceChildren(){this.children=[]},style:{},classList:{remove(){}}})
  const finisherHost=el()
- const env={el,icon(){},btn:(label,onclick)=>({...el(),onclick}),Worker,C:{styles:{}},player:{dataset:{}},history:[],keys:['C'],cacheReady:false,
+ const env={learnTakes(){},window:{SIBWriter:{setBeatMap(){}}},el,icon(){},btn:(label,onclick)=>({...el(),onclick}),Worker,C:{styles:{}},player:{dataset:{}},history:[],keys:['C'],cacheReady:false,
   takeTitle:()=> 'Beat',$:id=>id==='#finisherHost'?finisherHost:controls,guard:fn=>fn,editor:(...args)=>()=>args,transport(){},
   releaseWriting(){releases++}}
  const api=evaluate(env,'let session,cancelJob,worker,busy=false;function work(on){busy=on}\n'+
   grab('function idleWorkerError(',"$('#cancel').onclick")+
-  grab('function playResult(','function leaveEditor(')+
+  grab('function hasEditor(','function leaveEditor(')+
   grab('function renderFinisherCard(','function clearEditor(')+
   '\nreturn {request,playResult,session:()=>session}')
  function play(){

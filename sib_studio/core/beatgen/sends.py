@@ -185,8 +185,16 @@ def duck_return(wet, direct, sr, bpm, depth):
     count = len(direct)//hop
     if not count:
         return
-    line = direct[:count*hop].reshape(count, -1)
-    energy = np.einsum("ij,ij->i", line, line)/line.shape[1]
+    def measure(start, stop):
+        line = direct[start*hop:stop*hop].reshape(stop-start, -1)
+        return np.einsum("ij,ij->i", line, line)/line.shape[1]
+    # A filtered track can have planar stereo storage. Interleaving the
+    # entire song for one RMS reading per hop would copy the whole file.
+    if direct.flags.c_contiguous or count <= 512:
+        energy = measure(0, count)
+    else:
+        energy = np.concatenate([measure(i, min(i+512, count))
+                                 for i in range(0, count, 512)])
     peak = float(energy.max())
     if peak < 1.e-12:
         return

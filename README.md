@@ -33,8 +33,23 @@ Open Lyrics online once to cache its dictionary before working offline.
 - For a rendered beat, choose **Beat and lyrics · ZIP**, extract the archive on Windows and open **Song.sibproj**. The package contains the stereo beat, a lead vocal track, the lyric sheet and a separate editable beat plan.
 - Transfers are file-based. Drafts and edits do not sync automatically.
 
-Mobile runs the 1.35 beat engine locally. For travel, open **Offline** and download the instruments
+Mobile runs the 1.36 beat engine locally. For travel, open **Offline** and download the instruments
 over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.
+
+## New in 1.36
+
+[Beat Director guide](docs/BEAT_DIRECTOR.md) · [Production and verification notes](docs/HANDOFF_136.md)
+
+In **Beat Maker** on Windows or **Create** on iPhone, describe a song and add musical cues.
+Try *Dark trap at 140 BPM in F minor. Clean guitar lead. Sparse verses. Falling pickup into the hook.*
+Compare three takes, teach the Director which parts you prefer, and save a study from a track you like.
+The Director runs locally. Its studies contain playing and arrangement measurements without the source audio.
+
+Use the section map to hear a phrase. **Check mix** and **Check lyrics** suggest edits you can audition.
+**Resample** can turn a note from the current instrumental into a short chop, pitch drop or scratch.
+In **Lyrics → Director**, try a line of your own, get an answering bar and rehearse the pair against the beat.
+Compatible projects can keep the editable instrumental with the lyric sheet for the other device.
+Synthetic singing and atmospheric sounds start off.
 
 ## New in 1.35
 

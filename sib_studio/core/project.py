@@ -385,6 +385,8 @@ class Project:
         self.analysis: dict = {}
         self.loop = None            # (start, end) samples
         self.lyrics: dict = default_lyrics()
+        self.beat_flow = None
+        self.beat_plan = None
         self.checklist: dict = {}       # song checklist: manual ticks {step_id: True}
         self.sends: dict = default_sends()
         self._final_cache: dict = {}
@@ -1027,6 +1029,8 @@ class Project:
             master_volume_db=self.master_volume_db, bpm=self.bpm, beat_offset_s=self.beat_offset_s,
             time_sig=self.time_sig, key_root=self.key_root, key_scale=self.key_scale, a4=self.a4,
             analysis=self.analysis, loop=self.loop, files=self.pool.files,
+            **({"beat_flow": self.beat_flow} if self.beat_flow else {}),
+            **({"beat_plan": self.beat_plan} if self.beat_plan else {}),
             lyrics=self.lyrics, sends=self.sends, checklist=self.checklist,
         )
 
@@ -1040,6 +1044,18 @@ class Project:
                 setattr(self, k, d[k])
         self.analysis = d.get("analysis", {})
         self.lyrics = {**default_lyrics(), **d.get("lyrics", {})}
+        self.beat_plan = None
+        if isinstance(d.get("beat_plan"), dict):
+            from .beatgen import project_beat
+            self.beat_plan = project_beat.stored(d["beat_plan"])
+        self.beat_flow = None
+        if isinstance(d.get("beat_flow"), dict) or "flow" in self.lyrics:
+            from .beatgen import flow_coach
+            stored = d.get("beat_flow")
+            if isinstance(stored, dict):
+                self.beat_flow = flow_coach.bind(stored, stored.get("files"))
+            if chart := flow_coach.clean_snapshot(self.lyrics.pop("flow", None)):
+                self.lyrics["flow"] = chart
         self.checklist = dict(d.get("checklist") or {})
         sends = default_sends()
         for n, v in (d.get("sends") or {}).items():

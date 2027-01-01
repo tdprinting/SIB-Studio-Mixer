@@ -7,7 +7,7 @@ const audio=new Function('fflate',read('audio.js').replace(/^export /gm,'')+
  '\nreturn {unpack,projectDir,resolveMedia,sources,filename}')(fflate)
 const elements={},events={},urls=new Map(),jobs=[],writing=[],alerts=[]
 let menu,shared,stored,serial=0
-const el=(tag,text,cls)=>({text,cls,children:[],style:{},classList:{add(){},remove(){}},
+const el=(tag,text,cls)=>({text,cls,value:'',children:[],style:{},classList:{add(){},remove(){}},
  prepend(...items){this.children.unshift(...items)},setAttribute(k,v){this[k]=String(v)},click(){return this.onclick()},
  append(...items){this.children.push(...items)},replaceChildren(){this.children=[]}})
 const $=s=>elements[s]??=el('div')
@@ -27,7 +27,9 @@ class Media{
 }
 const player=new Media(),samplePlayer=new Media(),inputs=[new Media(),new Media()]
 const info=plan=>({plan,passages:['Hook'],passageBars:{Hook:4},markers:[],parts:[]})
-const mocks={...audio,$,el,btn,player,samplePlayer,document,addEventListener,keys:[],
+const mocks={clearStudy(){},window:{SIBWriter:{setBeatMap(){}}},
+ select:(id,values,value)=>Object.assign(el('select'),{id,value}),
+ ...audio,$,el,btn,player,samplePlayer,document,addEventListener,keys:[],
  all:s=>s==='#capture audio'?inputs:[$('#play'),$('#miniPlay')],
  URL:{createObjectURL(blob){const key='blob:'+ ++serial;urls.set(key,blob);return key},revokeObjectURL:key=>urls.delete(key)},
  sheet:(title,...items)=>menu={title,items},close(){menu=null},label:(_,field)=>field,guard:f=>f,
@@ -38,6 +40,7 @@ const mocks={...audio,$,el,btn,player,samplePlayer,document,addEventListener,key
  loadAudio:async()=>stored,share:file=>{shared=file},
  request:async job=>{
   jobs.push(job)
+  if(job.action==='inspect')return {takes:[{...info(job.plan),flow:{flow:1},suggestions:{suggestions:[]}}]}
   if(job.action==='finisher_ab')return {part:job.part,bytes:'basic',finisher:{active:false,lufs:-18}}
   return {takes:[info(job.plan)],bytes:'print',part:'Hook'}
  }
@@ -157,6 +160,29 @@ const project=zip('Band.zip',{'Band.sibproj':json(doc),'SIB preview.wav':Uint8Ar
  await switches()[0].click()
  $('#share').click();await choose('Four-bar preview')
  assert.equal(await shared.text(),'take')
+ const loadDirector=()=>$('#songActions').children.find(e=>e.text==='Load Beat Director')
+ assert.ok(loadDirector(),'An older cached passage must be able to load its missing score')
+ const order=jobs.length
+ player.currentTime=2.25
+ await loadDirector().click()
+ assert.deepEqual(jobs.slice(order).map(x=>x.action),['inspect'])
+ assert.equal(api.current.info.flow.flow,1)
+ assert.equal(api.current.meter.lufs,-18)
+ assert.equal(api.current.previewLufs,-18)
+ assert.equal(player.currentTime,2.25)
+ assert.equal(player.dataset.songOffset,String(4*240/stored.plan.bpm))
+ assert.equal(await urls.get(player.src).text(),'take')
+ $('#songActions').replaceChildren()
+ await api.load({...stored,part:'full'})
+ assert.ok(loadDirector())
+ await loadDirector().click()
+ assert.equal(player.dataset.songOffset,'0')
+ assert.equal(await urls.get(player.src).text(),'take')
+ $('#songActions').replaceChildren()
+ Object.assign(stored.editor,{flow:{flow:1},suggestions:{suggestions:[]}})
+ await api.load(stored)
+ assert.ok(!loadDirector())
+ console.log('PASS 1.35 Library upgrade keeps saved audio, playback position, timing and levels')
  const legacy={...stored,part:'Removed section'}
  await api.load(legacy)
  assert.equal(player.dataset.songOffset,'unknown')

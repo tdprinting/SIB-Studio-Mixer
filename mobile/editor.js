@@ -78,7 +78,7 @@ export function previewLocations(info,takes,selected){
  return [...positions.values()]
 }
 
-export function editor(info,catalog,apply,render,part,undo,listen,rate,takes=[info]){
+export function editor(info,catalog,apply,render,part,undo,listen,rate,takes=[info],studyTake,learnTakes){
  const p=info.plan,box=$('#edits'),actions=$('#songActions')
  // Inspect pending values only when leaving. Browsing a panel, changing
  // playback or returning a control to its original value is safe.
@@ -169,8 +169,39 @@ export function editor(info,catalog,apply,render,part,undo,listen,rate,takes=[in
   const seed=p.session_seed==null?'':`Session seed ${p.session_seed} · `
   summary.append(el('p',p.idea||'Custom beat'),el('p',`${p.bpm} BPM · ${info.parts.reduce((n,s)=>n+s[1],0)} bars · ${seed}Take seed ${p.seed}`))
  for(const [k,id] of Object.entries(info.substitutions||{}))summary.append(el('p',`${parts[k]}: hearing ${catalog.sounds[id]||catalog.kits[id]||id} here. Your desktop sound stays in the plan.`))
- const votes=row(btn('More like this',()=>rate(true)),btn('Less like this',()=>rate(false)))
- votes.classList.add('equal');summary.append(votes,el('p','Ratings guide future beats on this device.'))
+ const focus=select('rateFocus',catalog.ratingFocus||{song:'Whole beat'},'song')
+ const hint=el('p','Ratings guide new beats on this device. A fixed seed skips personal preferences.')
+ const rated=new Set()
+ const vote=async liked=>{
+  const key=focus.value
+  if(rated.has(key))return
+  if(key==='mix'&&liked&&Object.keys(mixChanges()).length)return toast('Apply the mix first so you can hear the levels.')
+  const answer=await rate(liked,key)
+  if(!answer)return
+  if(key!=='mix')rated.add(key)
+  if(answer.hints)hint.textContent=(catalog.styles[p.style]||pretty(p.style))+' · '+answer.hints
+  syncRating()
+ }
+ const votes=row(btn('More like this',()=>vote(true)),btn('Less like this',()=>vote(false)))
+ function syncRating(){for(const item of votes.children)item.disabled=rated.has(focus.value)}
+ focus.onchange=()=>{
+  const mix=focus.value==='mix'
+  votes.children[0].textContent=mix?'Learn mix':'More like this'
+  votes.children[1].textContent=mix?'Forget mix':'Less like this'
+  hint.textContent=mix?'Learn the applied fader balance for this genre on this device, up to 3 dB per part. Forget clears only this genre’s faders for future beats.':'Ratings guide new beats on this device. A fixed seed skips personal preferences.'
+  syncRating()
+ }
+ votes.classList.add('equal');summary.append(label('What to rate',focus),votes,hint)
+ if(takes.length===3&&learnTakes){
+  const compare=btn('Learn from takes',learnTakes)
+  compare.id='learnTakes'
+  summary.append(compare,el('small','Pick a different favourite for drums, melody, space and instruments.'))
+ }
+ if(studyTake){
+  const learn=btn('Study this beat',studyTake)
+  learn.id='studyTake'
+  summary.append(learn,el('small','Save the full song’s arrangement, groove and built-in instruments on this device. Apply edits first.'))
+ }
  const mix=panel('Mixer & variations','sliders')
  const gains={},layers={},options={}
  const muted=new Set(p.mixer?.muted||[]),solos=new Set(p.mixer?.solo||[])

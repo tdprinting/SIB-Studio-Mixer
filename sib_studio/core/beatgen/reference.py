@@ -10,16 +10,78 @@ import numpy as np
 from scipy import signal
 
 from .. import analysis
-from . import drums as D
+from . import drums as D, reference_clock, reference_shape, session_finish
 from . import theory as T
 
 TSR = 22050
 HOP = 256
+MAX_SECONDS = 480
+MAX_BARS = 256
 
 
 def _mono(x):
     x = np.asarray(x, np.float32)
     return x.mean(axis=1) if x.ndim == 2 else x
+
+
+def _audio(x, sr):
+    """Resample whole seconds with overlap, without a full-rate mono copy."""
+    if sr == TSR and x.ndim == 1:
+        return _mono(x)
+    y = np.empty((len(x)*TSR+sr-1)//sr, np.float32)
+    for second in range(0, (len(x)+sr-1)//sr, 12):
+        start = max(0, second-1)
+        part = _mono(x[start*sr:(second+13)*sr])
+        if sr != TSR:
+            part = signal.resample_poly(part, TSR, sr)
+        region = y[second*TSR:(second+12)*TSR]
+        edge = (second-start)*TSR
+        region[:] = part[edge:edge+len(region)]
+    return y
+
+
+def _spectra(x, sr, size, hop):
+    """Hann windows centered exactly like analysis.beat_stft, in small tiles."""
+    n = 1 + (len(x)+hop-1)//hop
+    half = size//2
+    # scipy frames before striding by hop. Keep even the logical window
+    # view below 1 GiB for Pyodide's 32-bit NumPy.
+    width = max(1, min(512, (1 << 30)//(size*x.itemsize*hop)))
+    for start in range(0, n, width):
+        stop = min(start+width, n)
+        a, b = start*hop-half, (stop-1)*hop+half
+        part = np.pad(x[max(0, a):b], (max(-a, 0), max(b-len(x), 0)))
+        f, _, z = signal.stft(part, fs=sr, nperseg=size, noverlap=size-hop,
+                              padded=False, boundary=None)
+        yield slice(start, stop), f, np.abs(z)
+
+
+def _energies(m):
+    """Store a frame's five measurements, never the full spectrum."""
+    frames = 1 + (len(m)+HOP-1)//HOP
+    energies = np.empty((5, frames), np.float32)
+    for tile, f, s in _spectra(m, TSR, 1024, HOP):
+        if tile.start == 0:
+            summed = np.zeros(len(f), np.float64)
+        summed += s.sum(axis=1, dtype=np.float64)
+        for j, (lo, hi) in enumerate(((30, 120), (180, 4000), (7000, 11000))):
+            energies[j, tile] = _band_energy(s, f, lo, hi)
+        energies[3, tile] = s[(f >= 30) & (f < 120)].mean(axis=0)
+        energies[4, tile] = s[(f >= 1500) & (f < 8000)].mean(axis=0)
+    return energies, f, summed/frames
+
+
+def _flux(energy):
+    values = np.maximum(np.diff(energy, prepend=energy[:1]), 0)
+    return values/(values.max()+1e-9)
+
+
+def _key_excerpt(m):
+    """Include late harmonies without building a second long spectrogram."""
+    if len(m) <= 60*TSR:
+        return m
+    starts = np.linspace(0, len(m)-10*TSR, 6, dtype=int)
+    return np.concatenate([m[i:i+10*TSR] for i in starts])
 
 
 def kit_id(samples, sr):
@@ -40,11 +102,14 @@ def kit_id(samples, sr):
     return digest.hexdigest()
 
 
-def _band_flux(S, f, lo, hi):
+def _band_energy(S, f, lo, hi):
     m = (f >= lo) & (f < hi)
-    e = np.log1p(S[m] * 50).sum(axis=0)
-    flux = np.maximum(np.diff(e, prepend=e[:1]), 0)
-    return flux / (flux.max() + 1e-9), e
+    return np.log1p(S[m] * 50).sum(axis=0)
+
+
+def _band_flux(S, f, lo, hi):
+    energy = _band_energy(S, f, lo, hi)
+    return _flux(energy), energy
 
 
 def _peaks(flux, min_gap_s, k=1.4):
@@ -98,36 +163,53 @@ def classify(features):
     return best, scores
 
 
-def analyse(x, sr, progress=None):
-    """-> (features: dict, samples: {voice: mono float32 at sr, '808': ..., '808_midi': int})."""
+def analyse(x, sr, progress=None, *, kit=True):
+    """Return compact measurements and optional original-rate mono kit hits.
+
+    Limit analysis to the first eight minutes. Never infer an ending for
+    truncated input. kit=False never cuts or stores source audio.
+    """
     rep = progress or (lambda *a: None)
-    rep("Finding tempo and key…", 0.05)
-    ba = analysis.analyze_beat(x, sr)
-    bpm, offset = float(ba.bpm), float(ba.beat_offset_s)
-    root, scale = ba.key["root"], ba.key["scale"]
-    mono = _mono(x)
-    m = signal.resample_poly(mono, TSR, sr) if sr != TSR else mono
+    sr = int(sr)
+    if sr < 4000 or sr > 384000 or len(x) < 4*sr:
+        raise ValueError("Choose at least four seconds of music with a clear pulse.")
+    full = len(x) <= MAX_SECONDS*sr
+    x = np.asarray(x[:MAX_SECONDS*sr])
+    if x.ndim not in (1, 2) or x.ndim == 2 and not x.shape[1]:
+        raise ValueError("Choose a mono or stereo recording.")
+    rep("Finding tempo and key…", .05)
+    m = _audio(x, sr)
+    if not np.isfinite(m).all() or max(m.max(), -m.min()) < .0001:
+        raise ValueError("Choose music with a clear pulse.")
+    excerpt, rate = (x, sr) if len(x) <= 15*sr else (_key_excerpt(m), TSR)
+    tuning = analysis.detect_tuning(excerpt, rate)
+    key = analysis.detect_key(excerpt, rate, tuning)
+    root, scale = key.root, key.scale
     rep("Finding the drums…", 0.3)
-    f, t, Z = analysis.beat_stft(m, fs=TSR, nperseg=1024, noverlap=1024 - HOP)
-    S = np.abs(Z)
-    low, low_e = _band_flux(S, f, 30, 120)
-    mid, _ = _band_flux(S, f, 180, 4000)
-    high, _ = _band_flux(S, f, 7000, 11000)
+    bands, f, spectrum = _energies(m)
+    low_e, mid_e, high_e, thump, noise = bands
+    low, mid, high = map(_flux, bands[:3])
     hats = _peaks(high, 0.045, k=1.2)
     fr = TSR / HOP
+    dur = len(x)/sr
+    clock = reference_clock.estimate(low_e, mid_e, high_e, fr)
+    if clock:
+        bpm, offset = clock["bpm"], clock["offset"]
+    else:
+        bpm, _, offset = analysis.detect_tempo(m[:60*TSR], TSR)
+        if bpm <= 0:
+            raise ValueError("No steady beat found. Try a section with clearer drums.")
     # every low or mid hit, then sort kick vs snare by spectral balance (thump vs bright noise)
     cand = sorted(list(_peaks(low, 0.09)) + list(_peaks(mid, 0.09)))
     merged = []
     for tm in cand:
         if not merged or tm - merged[-1] > 0.03:
             merged.append(tm)
-    lo_m = (f >= 30) & (f < 120)
-    hi_m = (f >= 1500) & (f < 8000)
     kicks, snares = [], []
     for tm in merged:
         i = int(tm * fr)
-        el = S[lo_m, i:i + 4].mean()
-        eh = S[hi_m, i:i + 4].mean()
+        el = thump[i:i+4].mean()
+        eh = noise[i:i+4].mean()
         if el > 6.0 * eh:
             kicks.append(tm)
         elif high[min(len(high) - 1, i)] > 0.08 or eh > el:
@@ -135,16 +217,20 @@ def analyse(x, sr, progress=None):
         else:
             kicks.append(tm)
     kicks = np.array(kicks)
-    dur = len(mono) / sr
-    # half-time check: 60-100 BPM with dense hats usually means trap/drill at double tempo
-    if bpm < 100 and len(hats) / max(1, dur) > 5.0 * bpm / 60 / 2:
-        bpm *= 2
-    n_bars = max(1, int((dur - offset) / (240.0 / bpm)))
-    sw = []
-    grids = dict(kick=_grid(kicks, bpm, offset, n_bars), snare=_grid(snares, bpm, offset, n_bars),
-                 hat=_grid(hats, bpm, offset, n_bars, sw))
-    grids["clap"] = [0.0] * 16
-    swing = sw[0] if sw else 0.0
+    if clock:
+        grids, swing = clock["grids"], clock["swing"]
+        n_bars, density = clock["n_bars"], clock["hat_density"]
+    else:
+        # Keep the short recording workflow, including its half-time check.
+        if bpm < 100 and len(hats)/max(1, dur) > 5.*bpm/60/2:
+            bpm *= 2
+        n_bars = max(1, int((dur-offset)/(240./bpm)))
+        sw = []
+        grids = dict(kick=_grid(kicks, bpm, offset, n_bars), snare=_grid(snares, bpm, offset, n_bars),
+                     hat=_grid(hats, bpm, offset, n_bars, sw))
+        grids["clap"] = [0.0]*16
+        swing = sw[0] if sw else 0.
+        density = round(len(hats)/n_bars, 1)
     # 808: low end that keeps ringing after the kick
     rep("Listening to the bass…", 0.55)
     sustain = []
@@ -157,23 +243,62 @@ def analyse(x, sr, progress=None):
     bass_midi = None
     if has808:
         fm = (f >= 28) & (f <= 110)
-        spec = S[fm].mean(axis=1)
+        spec = spectrum[fm]
         bass_hz = float(f[fm][int(np.argmax(spec))])
         bass_midi = int(round(69 + 12 * np.log2(max(bass_hz, 20) / 440)))
     rep("Reading the chords…", 0.7)
+    shape = observation = None
+    returns, performance = [], {}
+    if clock and full and n_bars <= MAX_BARS:
+        shape = reference_shape.analyse(low_e, mid_e, high_e, fr, clock)
+        if shape:
+            from . import reference_music
+            observation = reference_music.analyse(m, clock, shape, tuning, returns=returns,
+                                                performance=performance)
+            if observation and observation[2] >= .075:
+                root, scale = observation[:2]
     prog = _progression(m, bpm, offset, root, scale)
-    cent = float((S.mean(axis=1) * f).sum() / (S.mean(axis=1).sum() + 1e-9))
+    cent = float((spectrum*f).sum() / (spectrum.sum()+1e-9))
     tone = "bright" if cent > 2600 else "warm" if cent > 1400 else "dark"
     feats = dict(bpm=round(bpm, 1), offset=round(offset, 4), root=int(root), scale=scale,
-                 key_name=analysis.key_name(root, scale), tuning=float(ba.tuning_cents), swing=round(swing, 3),
-                 grids=grids, hat_density=round(len(hats) / max(1, n_bars), 1), has808=has808,
+                 key_name=analysis.key_name(root, scale), tuning=float(tuning), swing=round(swing, 3),
+                 grids=grids, hat_density=density, has808=has808,
                  bass_midi=bass_midi, progression=prog, brightness=round(cent), tone=tone,
                  duration=round(dur, 1), n_bars=n_bars)
-    feats["style"], feats["style_scores"] = classify(feats)
-    rep("Cutting out drum sounds…", 0.85)
-    samples = extract_hits(mono, sr, dict(kick=kicks, snare=snares, hat=hats), low_e, fr)
-    if has808:
-        smp = _extract_808(mono, sr, kicks, low_e, fr)
+    feats["style"], feats["style_scores"] = reference_clock.classify(feats, clock, classify)
+    feats["half"] = clock["half"] if clock else D.STYLES[feats["style"]]["hats"] in ("trap", "drill")
+    rep("Listening for section changes…", .81)
+    if shape:
+        feats["shape"] = shape
+        feats.update(performance)
+        if returns:
+            feats["recall"] = returns
+        if sr >= 16000:
+            from . import reference_detail, reference_dynamics, reference_intro, reference_releases
+            if intro := reference_intro.measure(m, clock, shape):
+                feats["intro"] = intro
+            if gaps := reference_releases.measure(thump, mid_e, noise, fr, clock, len(shape["bars"]), study=feats):
+                feats["releases"] = gaps
+            if steady := reference_detail.pulse(high_e, fr, clock):
+                feats["hat_pulse"] = steady
+            from . import director_bass_touch
+            if touch := director_bass_touch.measure(thump, fr, clock):
+                feats["bass_touch"] = touch
+            if groups := reference_detail.measure(high_e, fr, clock):
+                feats["hat_groups"] = groups
+            if profile := reference_dynamics.measure(m, clock):
+                feats["kit_profile"] = profile
+        if observation:
+            feats.update(music=observation[3], uncertain_key=observation[2] < .075)
+    balance = session_finish.reference(m, TSR)
+    if balance:
+        feats["balance"] = balance
+    samples = {}
+    if kit:
+        rep("Cutting out drum sounds…", .9)
+        samples = extract_hits(x, sr, dict(kick=kicks, snare=snares, hat=hats), low_e, fr)
+    if kit and has808:
+        smp = _extract_808(x, sr, kicks, low_e, fr)
         if smp is not None:
             detected_midi = _detect_808_midi(smp, sr)
             if detected_midi is not None:
@@ -190,15 +315,18 @@ def analyse(x, sr, progress=None):
 
 def _progression(m, bpm, offset, root, scale):
     """Most common 4-bar chord loop as scale degrees."""
+    scale = scale.lower()
     tsr2 = 11025
     y = signal.resample_poly(m, 1, 2)
-    f, t, Z = analysis.beat_stft(y, fs=tsr2, nperseg=4096, noverlap=4096 - 1024)
-    S = np.abs(Z)
+    f = np.fft.rfftfreq(4096, 1./tsr2)
+    t = np.arange(1+(len(y)+1023)//1024)*1024/tsr2
     keep = (f > 70) & (f < 2000)
     pcs = (np.round(12 * np.log2(f[keep] / 440.0)) + 9) % 12
-    C = np.zeros((12, S.shape[1]))
-    for pc in range(12):
-        C[pc] = S[keep][pcs == pc].sum(axis=0)
+    C = np.zeros((12, len(t)))
+    for tile, _, values in _spectra(y, tsr2, 4096, 1024):
+        spectrum = values[keep]
+        for pc in range(12):
+            C[pc, tile] = spectrum[pcs == pc].sum(axis=0)
     bar_s = 240.0 / bpm
     nb = int((t[-1] - offset) / bar_s)
     degs = []
@@ -239,8 +367,8 @@ def extract_hits(mono, sr, onsets, low_e, fr):
             j = i + int(length * sr)
             if i < int(0.06 * sr) or j >= len(mono):
                 continue
-            seg = mono[i:j]
-            pre = mono[i - int(0.05 * sr):i]
+            seg = _mono(mono[i:j])
+            pre = _mono(mono[i-int(.05*sr):i])
             clean = -np.log10((np.sqrt((pre ** 2).mean()) + 1e-6) / (np.sqrt((seg ** 2).mean()) + 1e-6))
             tail = seg[len(seg) // 2:]
             decay = -np.log10((np.sqrt((tail ** 2).mean()) + 1e-6) / (np.sqrt((seg[:len(seg) // 4] ** 2).mean()) + 1e-6))
@@ -250,9 +378,9 @@ def extract_hits(mono, sr, onsets, low_e, fr):
         if best is None:
             continue
         if hp:
-            best = signal.sosfilt(signal.butter(2, hp, "high", fs=sr, output="sos"), best)
+            best = signal.sosfilt(signal.butter(2, min(hp, sr*.45), "high", fs=sr, output="sos"), best)
         if lp:
-            best = signal.sosfilt(signal.butter(2, lp, "low", fs=sr, output="sos"), best)
+            best = signal.sosfilt(signal.butter(2, min(lp, sr*.45), "low", fs=sr, output="sos"), best)
         n = len(best)
         fade = np.ones(n)
         fo = int(n * 0.35)
@@ -309,7 +437,7 @@ def _extract_808(mono, sr, kicks, low_e, fr):
     if best is None:
         return None
     i = max(0, int((best - 0.003) * sr))
-    seg = mono[i:i + int(1.4 * sr)]
+    seg = _mono(mono[i:i + int(1.4 * sr)])
     if len(seg) < sr // 2:
         return None
     # 400 Hz 4th-order lowpass strips chord/snare bleed while preserving 808 upper harmonics

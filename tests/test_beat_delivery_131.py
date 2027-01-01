@@ -157,14 +157,18 @@ def test_rendered_stems_follow_solo_and_replacing_a_song_resets_the_grid_in_one_
     state = SimpleNamespace(project=p, push_undo=undo.push, tracks_changed=SimpleNamespace(emit=lambda: None),
                             modified=lambda: None)
     panel = SimpleNamespace(plan=take(), sr=p.sr, state=state, win=None, add_btn=None,
+                            keep_project_beat=SimpleNamespace(isChecked=lambda: False),
                             preview_btn=SimpleNamespace(setChecked=lambda b: None), _status=lambda text: None)
+    p.beat_plan = ui.E.serializable_plan(take())
     monkeypatch.setattr(ui.QMessageBox, "question", lambda *args: ui.QMessageBox.Yes)
     monkeypatch.setattr(ui.glass, "flash", lambda *args: None)
     ui.BeatMakerPanel._commit(panel, [("Keys", tone), ("Bass", tone)], True)
     assert {t.name for t in p.audible_tracks()} == {"Keys", "Bass", "Solo vocal"}
+    assert p.beat_plan is None
     assert old.mute and not old.solo and p.time_sig == 4 and p.beat_offset_s == 0.
     assert [m.name for m in p.markers] == ["Cue"]
     assert undo.do_undo() == "Add generated beat" and not undo.undo
+    assert p.beat_plan is not None
     assert p.time_sig == 3 and p.beat_offset_s == .54 and p.markers[-1].name == "Obsolete"
     assert {t.name for t in p.audible_tracks()} == {"Previous", "Solo vocal"}
     assert undo.do_redo() and {t.name for t in p.audible_tracks()} == {"Keys", "Bass", "Solo vocal"}

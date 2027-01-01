@@ -20,7 +20,7 @@ from scipy import signal
 
 from .. import dsp
 from . import drums as D
-from . import gm_bank, portable_synths, sf_cache, session, studio_players, synth_palette, texture
+from . import gm_bank, portable_synths, prompt, sf_cache, session, studio_players, synth_palette, texture
 
 SF_RATE = 44100
 GM_DRUM_NOTE = {
@@ -135,6 +135,7 @@ WORD_ROLE = {"bell": "bells", "glock": "bells", "music box": "bells", "pluck": "
 BASS_SOUNDS = {"808": "synth:808", "upright": "sf:0:32", "soft": "sf:0:33", "synth": "surge:bass"}
 WORD_ROLE.update(synth_palette.WORDS)
 WORD_ROLE.update(studio_players.WORDS)
+WORD_ROLE.update(prompt.CAST_NAMES)
 WORD_ROLE.update({"fm piano":"fmkeys", "fm keys":"fmkeys", "clavi":"clavi", "clavisynth":"clavi",
                   "banjo":"banjo", "ganjo":"banjo", "stage 73":"stage73","stage73":"stage73",
                   "hollowbody":"twang", "hollowbody guitar":"twang","hollowbody twang":"twang",
@@ -919,6 +920,9 @@ def render_notes(sound_id, notes, sec_per_step, total_s, sr, swing=0.0, progress
             a = session.play(rest, ev, sr, n_out, expressive=expressive, natural=natural,
                              align=align, section=section, first=len(history) if ev else 0, skip=skip,
                              focused=focused)
+            if rest == "bass" and (treatment or {}).get("bass_touch") == "finger":
+                from . import director_low
+                director_low.finger(a, ev, sr, len(history), skip)
             return a[preroll:]
         eng, rest = "synth", session.PATCHES[rest][3]
     if skip and eng in ("sf", "dexed", "surge"):
@@ -949,6 +953,10 @@ def render_notes(sound_id, notes, sec_per_step, total_s, sr, swing=0.0, progress
             for _, _, m, *_ in history:
                 variations[m] = (variations.get(m, 0)+1) % 3
         drv_key = None if drive is None else round(float(drive), 3)
+        performed = (rest == "808" and (treatment or {}).get("bass_touch") in ("round", "punch", "automatic")
+                     and treatment.get("enabled", True))
+        if performed:
+            from . import director_low
         for index, (t, m, v, d, g) in enumerate(ev, len(history)):
             i = int(max(0.0, t) * sr)
             if i >= n_out:
@@ -960,16 +968,26 @@ def render_notes(sound_id, notes, sec_per_step, total_s, sr, swing=0.0, progress
                 variations[m] = (take+1) % 3
             if index in skip:
                 continue
+            if performed:
+                take = director_low.stroke(index)
             ck = (rest, int(m), round(float(d), 4), v_q, g, drv_key, take)
             y = note_cache.get(ck)
             if y is None:
-                if treatment and rest=="808" and treatment.get("enabled", True):
+                if performed:
+                    y = director_low.render(m, d, v_q, sr, g, drive, treatment, take)
+                elif treatment and rest=="808" and treatment.get("enabled", True):
                     y = texture.sub(m, d, v_q, sr, g, drive, treatment)
                 elif treatment and rest == "808" and treatment.get("sub_profile"):
                     y = synth_note_stereo(rest, m, d, v_q, sr, g, drive=drive, glide_mode="performed")
                 else:
                     y = synth_note_stereo(rest, m, d, v_q, sr, g, drive=drive, seed=take)
-                if len(note_cache) < 256:
+                    if rest == "lead" and align == session.recorded_tone.BRASS_DRIVE:
+                        from . import director_horns
+                        y = director_horns.drive(y, sr, v_q)
+                    if rest == "tapekeys" and align == session.recorded_tone.BAND_TOUCH and session.installed():
+                        from . import director_color
+                        y = director_color.electric(y, m, sr, d, take, session._players(), session._wave)
+                if len(note_cache) < (48 if performed else 256):
                     note_cache[ck] = y
             scale_v = (v / max(1.0, float(v_q))) ** 1.3
             if mono:
@@ -1003,10 +1021,13 @@ def _pitch_hat(x, semitones):
 def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None, variant=0, setup=None,
                  treatment=None, acoustic=False, *, window=None, country_feel=None, inside_kick=False,
                  hand_mic="written", hat_pitch="flat", pad=None, studio_bank=False, brush_touch=False,
-                 hat_touch=0.):
+                 hat_touch=0., director_kit=None, director_hand=None, director_stick=None):
     """events: (step, voice, vel). kit: sib | 808 | standard | … | ref (samples cut from a beat)."""
     if kit in session.KITS and session.installed():
-        kit = session.playback_kit(kit)
+        selected = session.playback_kit(kit)
+        if selected != kit:
+            director_stick = None
+        kit = selected
     n_out = int((total_s + 2.5) * sr)
     stems = {}
     history = ()
@@ -1146,6 +1167,12 @@ def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None
                 hit_cache[hk] = x
         if treatment and kit!="ref":
             x = texture.hit(x, v, sr, treatment, rr, hit_cache, acoustic)
+        if director_kit and kit != "ref":
+            from .director_kit import strike
+            x = strike(x, v, sr, rr, hit_cache, director_kit, sample=smp)
+            if director_hand and live and smp is not None and v in ("clap", "rim", "snap", "snare"):
+                from . import director_hands
+                x = director_hands.play(x, sr, st, v, vel, rr, director_hand, hit_cache)
         if live and v == "hat" and st in pedal:
             wash = session.hat_release(kit, st, pedal[st], sr, hit_cache, setup)
             # The dry close mic and the electronic kit have very different
@@ -1154,6 +1181,9 @@ def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None
             x = texture.cymbal(x, wash, sr, pedal[st], hit_cache, group=group, original=smp)
         if live and v == "hat" and hat_touch and smp is not None:
             x = texture.hat_touch(x, sr, vel, st, hat_touch, hit_cache)
+        if director_stick and live and v == "hat" and smp is not None:
+            from . import director_hats
+            x = director_hats.play(x, smp, sr, vel, st, director_stick, hit_cache)
         if v == "hat" and st in shifts:
             key = ("hat_pitch", id(x), shifts[st])
             if key not in hit_cache:

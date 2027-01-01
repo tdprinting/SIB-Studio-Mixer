@@ -325,7 +325,7 @@ BEAT_PRESETS = [
 
 # Pre-compiled longest-first word-boundary patterns for instrument role matching
 _ROLE_PATTERNS = [
-    (re.compile(r"\b" + re.escape(w) + (r"s?\b" if not w.endswith("s") else r"\b")), role)
+    (re.compile(r"\b" + prompt.player_pattern(w) + (r"s?\b" if not w.endswith("s") else r"\b")), role)
     for w, role in sorted(S.WORD_ROLE.items(), key=lambda kv: -len(kv[0]))
 ]
 
@@ -368,6 +368,7 @@ def parse_idea(text, *, infer_mode=False):
     text, incoming = beat_switch.split_keys(text)
     text, local = prompt.section_requests(text)
     t = " " + text.lower().replace("♯", "#").replace("♭", "b") + " "
+    t = motion.keyboard_fx.instrument_text(t)
     t = sends.player_text(motion.granular.instrument_text(motion.resampled_chords.instrument_text(t)))
     out = dict(style=None, mood=None, bpm=None, root=None, scale=None, roles=[], energy=None)
     if incoming:
@@ -433,11 +434,16 @@ def parse_idea(text, *, infer_mode=False):
                     r"(?:pedal|lap)[ -]steel|in the verses?)\b)",
                     lambda match: " " * len(match[0]), t)
     for rx, role in _ROLE_PATTERNS:
-        m_role = rx.search(masked)
-        if m_role:
-            hits.append((*m_role.span(), role))
-            s0, s1 = m_role.span()
-            masked = masked[:s0] + (" " * (s1 - s0)) + masked[s1:]
+        # A second mention can explicitly assign the same player another
+        # part. Keep three jobs and mask every compound before its noun.
+        found = False
+        for i, match in enumerate(rx.finditer(masked)):
+            if i == 3:
+                break
+            hits.append((*match.span(), role))
+            found = True
+        if found:
+            masked = rx.sub(lambda m: " " * len(m[0]), masked)
     hits.sort(key=lambda h: h[0])
     jobs, descriptors = prompt.named_players(t, hits)
     if jobs:
@@ -513,7 +519,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
               chord_rhythm=None, part_gains=None, chord_qualities=None, transitions=None, custom_sections=None,
               palette="session", direction=None, sketch=None, density="balanced", environment="auto", flow=None,
               beat_vocals=None, emotion=None, arc=None, theme_id=None, theme_mode="replay",
-              focused=False, preset_comp=False, country_feel=None, mix_pass=False):
+              focused=False, preset_comp=False, country_feel=None, mix_pass=False, director_session=None):
     """Plan a new beat. reference: features from reference.analyse (keeps its feel).
     keep: an old plan whose parts not being re-rolled are kept (see reroll()).
     Use workstation.compose for the current desktop and mobile creation defaults.
@@ -568,6 +574,9 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
             length = "auto_song"
     seed = seed if seed is not None else random.randrange(1, 10 ** 9)
     rng = T.new_rng(seed)
+    if (director_session and length == "auto_song" and not (reference or sketch or keep or theme)
+            and density != "original"):
+        direction_text = director_session.casting_text(direction_text)
     p = parse_idea(direction_text, infer_mode=bool(chart))
     if theme:
         if length == "loop" and len(theme["degrees"]) > 4:
@@ -751,6 +760,11 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         raise ValueError(f"Beat Maker does not support the {scale} scale. Choose a major or minor key.")
     if not 40 <= float(bpm) <= 220:
         raise ValueError("Choose a tempo between 40 and 220 BPM or leave tempo on auto.")
+    if (director_session and infer and not (ref or sketch or changes or explore or is_anthem or
+            direction == "switch" or keep or chord_qualities)):
+        if change := director_session.harmony(style, bpm, scale, seed, length, suggestions):
+            progression, chord_qualities = change
+            infer = False
     if swing is None:
         swing = ref.get("swing", st["swing"]) if ref else st["swing"]
         if radio:
@@ -818,6 +832,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     if density != "original" and (auto_mix.supported(keep) if keep else mix_pass):
         design["studio_finisher"] = 1
         design["mix_pass"] = 1
+        if not keep or (keep.get("design") or {}).get("session_mix") == 1:
+            design["session_mix"] = 1
     if not (keep or ref or sketch) and p.get("omit_parts"):
         design["omit_parts"] = p["omit_parts"]
         design["reduced_band"] = 1
@@ -1000,10 +1016,25 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     # with no chord colors specified. Never rewrite the user's extensions.
     if focused:
         design["voice_leading"] = 1
+        # Keep the short Classic loops on the bow and damper they
+        # were written for. The new band is available in Director loops.
+        if (length == "auto_song" or director_session is not None) and (
+                not keep or (keep.get("design") or {}).get("session_touch") == 1):
+            design["session_touch"] = 1
+        if style in ("trap", "melodic_trap", "boombap", "westcoast", "drill") and length == "auto_song":
+            design["session_phrasing"] = 1
+        if style in ("trap", "melodic_trap"):
+            design["session_groove"] = 1
+        if style == "country" and infer and not (learned_prog or chart or chord_qualities or changes):
+            design["country_walk"] = 1
     if (design.get("voice_leading") == 1 or reroll_harmony and keep["design"].get("voice_leading") == 1):
         if not (learned_prog or chart or chord_qualities or design.get("chord_request")
                 or design.get("omit_colors")):
-            c_quals = [chord_palette.available_color(style, scale, prog[i % len(prog)], q)
+            if focused and scale == "harmonic minor":
+                design["minor_resolution"] = 2 if seed % 5 == 2 else 1
+            choice = (keep or {}).get("design", design).get("minor_resolution", 0)
+            c_quals = [chord_palette.available_color(style, scale, prog[i % len(prog)], q,
+                                                     minor_resolution=choice)
                        for i, q in enumerate(c_quals)]
 
     drum_ev, kick_by_bar = D.make_pattern(kit_style, rng, loop_bars, grids, energy_val, fills=False, humanize=hum_val)
@@ -1743,11 +1774,19 @@ def _reroll(plan, part, brain, seed=None):
     new["title"] = plan["title"]
     for key in ("writing", "fixed_harmony", "arrangement_seed", "take", "design", "player_feel",
                 "direction", "rhythm", "treatment", "effect", "playing","guitar","rap","sketch",
-                "interplay", "density", "ambience", "kit_source", "embedded_kit", "mixer", "vocal_fit", "finisher"):
+                "interplay", "density", "ambience", "kit_source", "embedded_kit", "mixer", "vocal_fit", "finisher",
+                "director", "directions"):
         if key in plan:
-            new[key] = plan[key]
+            new[key] = dict(plan[key]) if key == "director" else plan[key]
         else:
             new.pop(key, None)
+    if "director" in new:
+        new["director"].pop("revisions", None)
+        if part in ("chords", "melody"):
+            new["director"].pop("theme", None)
+            new["director"].pop("opening", None)
+            new["director"].pop("riff", None)
+            new["director"].pop("cadence", None)
     new["edited_parts"] = [k for k in plan.get("edited_parts", ()) if k != part]
     if part != "melody" and plan.get("songbook"):
         new["songbook"] = plan["songbook"]
@@ -1983,14 +2022,15 @@ def can_edit_hooks(plan):
     if (not _performed_grid(plan)
             or "drums" in plan.get("edited_parts", ()) or plan["length"] in ("loop", "loop8")):
         return False
-    if not plan.get("custom_sections") and (plan["design"].get("section_parts")
+    measured = bool((plan.get("director") or {}).get("form") and song_lead.active(plan))
+    if not plan.get("custom_sections") and (plan["design"].get("section_parts") or measured
                                               or plan["design"].get("player_edits")
                                               or plan["design"].get("section_lengths")):
         from . import compare
         windows = compare.passages(plan)
         return ("Hook" in windows and "drums" in windows["Hook"][1][3]
                 and (plan["loop_bars"] == 4 or "Hook ending" in windows
-                     or bool(plan["design"].get("section_lengths"))))
+                     or measured or bool(plan["design"].get("section_lengths"))))
     required = {"melody", "counter"}
     if not plan.get("custom_sections") and plan["design"].get("reduced_band"):
         required.difference_update(plan["design"].get("omit_parts", ()))
@@ -2159,6 +2199,9 @@ def update_chord_bar(plan, bar_index: int, degree: int | None = None, quality: s
             part = "bass"+suffix
             p[part] = replace_bar(plan[part], line) if local else line
     p["fixed_harmony"] = True
+    if "cadence" in (plan.get("director") or {}):
+        p["director"] = dict(plan["director"])
+        p["director"].pop("cadence")
     if p.get("vocal_fit") and p["vocal_fit"].get("follow_chords", True) and not manual:
         # The editor addresses a source slot. Update that slot in each
         # section without discarding the other vocal-led substitutions.
@@ -2275,7 +2318,9 @@ def _sections(plan):
         return [(str(nm), int(bars), float(en), set(pts)) for nm, bars, en, pts in custom]
     length = plan.get("length", "loop")
     if length == "auto_song":
-        form = arrangement.with_intro(plan, arrangement.auto_form(plan))
+        from . import director_score
+        form = director_score.form(plan, arrangement.auto_form(plan))
+        form = arrangement.with_intro(plan, form)
         if plan.get("songbook"):
             from . import songbook
             form = songbook.form(plan, form)
@@ -2370,10 +2415,10 @@ def section_markers(plan):
     return out
 
 
-def song_chords(plan):
+def song_chords(plan, *, bass_starts=None):
     """The complete harmony guide on the same bar clock as playback and MIDI."""
     form = sections(plan)
-    return arrangement.chord_names(plan, form, 0, sum(bars for _, bars, *_ in form))
+    return arrangement.chord_names(plan, form, 0, sum(bars for _, bars, *_ in form), bass_starts=bass_starts)
 
 
 def chord_chart(plan):
@@ -2412,6 +2457,25 @@ def _tile(notes, loop_bars, start_bar, bars, vel_scale=1.0, max_local_step=None)
 
 
 def arrange(plan, *, capture_kit=None):
+    if not plan.get("directions"):
+        return _perform(plan, capture_kit=capture_kit)
+    from . import director_moves
+    form = sections(plan)
+    chart = ()
+    capture = capture_kit
+    if any(m["action"] in ("turn", "trade") for m in director_moves.active(plan, form)):
+        # The performed chart knows about substitutions and borrowed chords.
+        def capture(kit):
+            nonlocal chart
+            chart = kit.chart
+            if capture_kit:
+                capture_kit(kit)
+    output, length = _perform(plan, capture_kit=capture)
+    director_moves.perform(plan, output, form, chart=chart)
+    return output, length
+
+
+def _perform(plan, *, capture_kit=None):
     """Lay the loop out over the song form with Verse kick/808 lock, pre-Hook drops & Hook crashes."""
     if plan.get("reference") and plan.get("rap"):
         plan = dict(plan,rap=None)
@@ -2564,6 +2628,11 @@ def _source_bass(plan):
 
 def pattern_for_editing(plan):
     """Open the performed hook while keeping hand-edited tracks intact."""
+    # Directions are a separate layer. Never bake edits or rides into
+    # every visit to the underlying pattern when a musician changes a cell.
+    if plan.get("directions"):
+        plan = plan.copy()
+        plan.pop("directions")
     edits = set(plan.get("edited_parts", ()))
     comp = ((plan.get("playing") or {}).get("comp") and "chords" not in edits) or guitar.accompany(plan)
     auto_drums = plan.get("rhythm") and "drums" not in edits
@@ -2615,6 +2684,9 @@ def pattern_for_editing(plan):
         def capture(kit):
             pattern["_drum_prefix"] = start, kit
         full, _ = arrange(plan, capture_kit=capture if auto_drums and can_edit_hooks(plan) else None)
+        from . import bass_register
+        if bass_register.walking(plan):
+            pattern["_bass_starts"] = bass_register.downbeats(full["bass"])
         score = arrangement.excerpt(full, [(start, 16*size)])
     if comp:
         pattern["chords"] = list(score["chords"])
@@ -2653,6 +2725,7 @@ def _inside_kick(plan):
 def _drum_options(plan):
     """Use the same tuning, drumheads and production settings on pads and in the song."""
     kit = plan["sounds"]["drums"].partition(":")[2]
+    from . import director_depth, director_hands, director_hats
     treatment = texture.active(plan)
     close = production_mix.studio_kit(plan)
     color = close or production_mix.room_kit(plan)
@@ -2668,7 +2741,8 @@ def _drum_options(plan):
                 brush_touch=(plan.get("design") or {}).get("country_performance") == 1,
                 acoustic=plan.get("palette") == "acoustic", country_feel=country_player.kit(plan),
                 inside_kick=_inside_kick(plan), hand_mic=backbeat.recording(plan), hat_pitch=hi_hats.tuning(plan),
-                hat_touch=hi_hats.touch(plan))
+                hat_touch=hi_hats.touch(plan), director_kit=director_depth.kit(plan),
+                director_hand=director_hands.player(plan), director_stick=director_hats.player(plan))
 
 
 @S.session.read_banks()
@@ -2825,6 +2899,14 @@ def _play_score(plan, sr, progress, samples, parts, arranged, region=None):
             treatment = dict(plan["treatment"], sub_profile=bass_profile)
         if part == "bass" and (tone := sub_bass.voice(plan)):
             treatment = dict(treatment, sub_voice=tone, sub_harmonics=sub_bass.harmonics(plan))
+            if treatment["sub_harmonics"] and plan.get("director"):
+                from . import director_depth
+                if director_depth.stage(plan, "bass"):
+                    treatment["director_weight"] = True
+        if part == "bass" and plan.get("director"):
+            from . import director_low
+            if touch := director_low.player(plan):
+                treatment = dict(treatment or {}, bass_touch=touch)
         audio = S.render_notes(player["sounds"].get(part, "synth:arp"), notes, sps, duration, sr,
                                swing, drive=plan.get("bass_drive") if part == "bass" else None,
                                expressive=expressive, treatment=treatment,
@@ -2969,7 +3051,7 @@ def _rms_level(a, target_rms=0.20, max_peak=0.85):
     a = np.asarray(a, np.float32)
     if not len(a):
         return a
-    mag = np.abs(a).max(axis=1) if a.ndim == 2 else np.abs(a)
+    mag = dsp._detector(a)
     pk = float(mag.max())
     if pk < 1e-6:
         return a
@@ -2985,6 +3067,24 @@ def performance_changes(old, new):
             (old.get("design") or {}).get("swing_division") != (new.get("design") or {}).get("swing_division")):
         return set(PARTS)
     dirty = set(old.get("edited_parts", ())) ^ set(new.get("edited_parts", ()))
+    if old.get("director") or new.get("director"):
+        from . import director_depth, director_hands, director_hats
+        if (director_depth.kit(old) != director_depth.kit(new)
+                or director_hands.player(old) != director_hands.player(new)
+                or director_hats.player(old) != director_hats.player(new)):
+            dirty.add("drums")
+        from . import director_low
+        if (director_depth.stage(old, "bass") != director_depth.stage(new, "bass")
+                or director_low.player(old) != director_low.player(new)):
+            dirty.add("bass")
+    if old.get("director") != new.get("director"):
+        from . import director_color
+        if (old.get("director") or {}).get("handoffs") != (new.get("director") or {}).get("handoffs"):
+            dirty.update(("melody", "chords"))
+        if (old.get("director") or {}).get("string_touch") != (new.get("director") or {}).get("string_touch"):
+            dirty.add("melody")
+        dirty.update(k for k in ("melody", "chords")
+                     if director_color.player(old, k) != director_color.player(new, k))
     if old.get("embedded_kit") != new.get("embedded_kit") and new["sounds"].get("drums") == "kit:ref":
         dirty.add("drums")
     dirty.update(k for k in PARTS if old["sounds"].get(k) != new["sounds"].get(k))
@@ -3317,6 +3417,9 @@ def process_stems(plan, stems, ev, sr, sps, apply_user_gains=True, progress=None
         if mix_sections:
             production_mix.ride(out[part], sr, plan, part, mix_sections, sps, score=ev)
         pocket_mix.shape(out[part], sr, plan, part, ev)
+        if part == "drums" and plan.get("director"):
+            from . import director_hands
+            director_hands.ease_exposed(out[part], sr, plan, ev["drums"])
         if plan.get("vocal_fit"):
             from . import vocal_backing
             vocal_backing.ride(out[part], sr, plan, part)
@@ -3326,6 +3429,9 @@ def process_stems(plan, stems, ev, sr, sps, apply_user_gains=True, progress=None
             studio_depth.close_tails(out[part], sr, arrangement.section_rests(plan, mix_sections, part), sps*sr)
         if post_fader:
             out[part] *= fader
+        if apply_user_gains and auto_mix.has_rides(plan):
+            from . import director_moves
+            out[part] = director_moves.ride(plan, sr, part, out[part], consume=True)
     return out
 
 
@@ -3601,6 +3707,12 @@ def serializable_plan(plan):
 def deserialize_plan(data):
     """Restore tuple shapes expected by BeatPlan consumers from a JSON dict."""
     p = dict(data)
+    if "director" in p:
+        from . import director_score
+        director_score.check(p["director"])
+    if "directions" in p:
+        from . import director_moves
+        director_moves.check(p["directions"])
     if "songbook" in p:
         from . import songbook
         songbook.validate(p)
@@ -3941,6 +4053,11 @@ def write_midi(plan, path):
             # RPN 0,0 Pitch Bend Sensitivity = ±12 semitones on this part only.
             for order_i, (cc, val) in enumerate(((101, 0), (100, 0), (6, 12), (38, 0), (101, 127), (100, 127))):
                 msgs.append((0, order_i - (10 if player_bends else 0), bytes([0xB0 | ch, cc, val])))
+        # A bent treble must not bend a sustained bass string on the same
+        # guitar. Keep one named MIDI track, give those plucks a free channel.
+        fingered = (part == "melody" and ch == 2 and
+                    (plan.get("director") or {}).get("string_touch") == "finger")
+        low_program = False
         for nt in notes:
             st, ln, m, v = nt[:4]
             g = nt[4] if len(nt) > 4 else None
@@ -3970,7 +4087,13 @@ def write_midi(plan, path):
                 msgs.append((t0+dur_ticks,1,bytes([0xE0|ch,0,64])))
             if part == "bass" and has_glides:
                 msgs.append((t0, 0, bytes([0xE0 | ch, 0x00, 0x40])))    # reset bend center (8192)
-            msgs.append((t0, 1, bytes([0x90 | ch, m & 0x7F, max(1, min(127, v))])))
+            note_channel = ch
+            if fingered and isinstance(g, guitar.Touch) and g.string >= 0:
+                note_channel = 10
+                if not low_program:
+                    msgs.append((0, -20, bytes([0xC0 | note_channel, program & 0x7F])))
+                    low_program = True
+            msgs.append((t0, 1, bytes([0x90 | note_channel, m & 0x7F, max(1, min(127, v))])))
             if has_glides and g is not None and g != m and dur_ticks >= 16:
                 semi = float(np.clip(g - m, -12.0, 12.0))
                 # Truncate the slide where the sampler damps it. Do not
@@ -3996,7 +4119,7 @@ def write_midi(plan, path):
                 if dur_ticks == written_ticks:
                     reset += 1  # retain the original delay on an uncut slide
                 msgs.append((reset, 2, bytes([0xE0 | ch, 0x00, 0x40])))
-            msgs.append((t0 + dur_ticks, 0, bytes([0x80 | ch, m & 0x7F, 0])))
+            msgs.append((t0 + dur_ticks, 0, bytes([0x80 | note_channel, m & 0x7F, 0])))
         name = "steel harmony" if ch in (6, 7, 8) else {4: "melody response", 5: "switch chords"}.get(ch, part)
         tracks.append(track(name, msgs, bytes([0xC0 | ch, program & 0x7F])))
     msgs = []

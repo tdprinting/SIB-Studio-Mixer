@@ -1328,6 +1328,12 @@ def open_hook(plan, score, chart):
     for i, (bar, chord, _) in enumerate(chart):
         if bar.role not in CHORUS or i not in supported_bars:
             continue
+        # A specific motif spans two bars. Let the full call speak once
+        # before opening the arrangement for the singer's answer.
+        director = plan.get("director") or {}
+        if (bar.i < 2 and (director.get("opening") or director.get("riff"))
+                and not plan.get("custom_sections") and "melody" not in plan.get("edited_parts", ())):
+            continue
         slot = flow.slot(bar)
         # Keep the recognizable first gesture, including a late entrance.
         # Restate it more briefly on the second line until the final hook.

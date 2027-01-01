@@ -82,6 +82,18 @@ def drums_bus(d, sr, plan, hits=()):
             and country_player.band_performance(plan) == "highway")
     nashville_mix = natural and (plan.get("design") or {}).get("studio_mix") == 1 and not brushes and not train
     send = sends.route(plan, "drums")
+    depth = room_ir = hand = None
+    hand_room = 1.
+    if plan.get("director"):
+        from . import director_depth, director_hands
+        hand = director_hands.player(plan)
+        if hand and send.room == "auto":
+            hand_room = director_hands.room(hand)
+        tone = director_depth.kit(plan)
+        if tone and len(tone) >= 5 and tone[4]:
+            depth = tone[:5]
+            if send.room == "auto" and tone[2] and tone[3]:
+                room_ir = director_depth.room(sr, depth[-1])
     for v, a in d.items():
         a = _fit(a, n)
         # The built-in kits share one mono buffer between L and R. Run the
@@ -105,7 +117,8 @@ def drums_bus(d, sr, plan, hits=()):
             else:
                 a = _eq(a, sr, ("lowshelf", 60, 2.0, 0.7), ("peak", 350, -3.0, 1.2), ("peak", 4000, 2.0, 1.0))
             a = dsp.transient_shaper(a, sr, attack_db=.65 if brushes else 1.35 if road else 1.25 if support else 3.0)
-            production_mix.kick_attack(plan, a, hits, sr)
+            if not depth:
+                production_mix.kick_attack(plan, a, hits, sr)
             g = 1.0
         elif v in ("snare", "clap", "snap"):
             a = dsp.highpass(a, sr, 140)
@@ -139,7 +152,7 @@ def drums_bus(d, sr, plan, hits=()):
                 # mic is metered after this EQ, retaining its written accents.
                 brightness = {"velvet": 3.6, "dry": 4.5, "soft": 5.6}[mic]
                 a = _eq(a, sr, ("highshelf", min(1850, sr*.22), brightness, .72))
-            room_send += a * 0.5
+            room_send += a * (.5*hand_room)
             g = (.68 if wire else .82) if v == "snare" else .7
             if plan.get("rhythm"):
                 g *= .77 if plan.get("direction") in ("night","story","haze") else .91
@@ -174,7 +187,7 @@ def drums_bus(d, sr, plan, hits=()):
             a = dsp.highpass(a, sr, 300)
             if soft:
                 a = _eq(a, sr, ("peak", min(sr*.36, 3600), -2., .95))
-                room_send += a * .22
+                room_send += a * (.22*hand_room)
             a = _pan(a, -0.25)
             g = 0.5
         else:                                          # perc / cowbell
@@ -279,6 +292,10 @@ def drums_bus(d, sr, plan, hits=()):
             g *= {"kick": .815, "rim": .92, "hat": .91, "openhat": .91}.get(v, 1.)
             if send.room == "auto" and v in ("snare", "rim"):
                 room_send += a*.58
+        if depth:
+            g = director_depth.direct(depth, v, g, a, send, room_send, hand_room=hand_room)
+        if hand and v in ("clap", "rim", "snare", "snap"):
+            g *= director_hands.gain(hand, v)
         bus += a * g
         del a
     if send.level:
@@ -288,7 +305,7 @@ def drums_bus(d, sr, plan, hits=()):
         return_level = .42 if road and send.room == "auto" else (.34 if nashville_mix and send.room == "auto" else .25)
         bus += dsp.reverb(room_send, sr, decay_s=decay, predelay_ms=predelay, size=0.45 if nashville_mix else 0.4,
                           mix=1.0, wet_only=True, low_cut=260 if nashville_mix else 300, high_cut=high_cut,
-                          partitioned=studio_depth.active(plan)) * (return_level*send.level)
+                          partitioned=studio_depth.active(plan), ir=room_ir) * (return_level*send.level)
     del room_send
     if modern and not natural:
         bus *= .68
@@ -330,6 +347,11 @@ def bass_bus(a, sr, plan, kick_times_s):
         # returns. A longer release alone softens the next bass pickup too.
         hold = .033 if profile == "push" else .027
         duck_depth = .70 if profile == "push" else .68
+    if profile and plan.get("director"):
+        from . import director_depth, sub_bass
+        if director_depth.stage(plan, "bass") and sub_bass.harmonics(plan):
+            hold, duck_depth = .055, .79
+            duck_rel = max(duck_rel, .146)
     mono = m * _duck(kick_times_s, len(a), sr, depth=duck_depth, release=duck_rel,
                      attack_ms=3.5, hold=hold)
     return np.broadcast_to(mono, (len(a), 2))
@@ -346,6 +368,9 @@ def music_bus(a, sr, plan, kind, duck, *, score=None):
     band = (plan.get("playing") or {}).get("country")
     natural = bool(band)
     ir = None
+    if plan.get("director"):
+        from . import director_color
+        a, ir = director_color.mix(a, plan, kind, sr, send)
     if (natural and band != "trap" and automatic and focused and send.room == "auto"
             and plan["sounds"].get(kind, "").startswith("live:")
             and plan["sounds"][kind] != "live:voxair"):
@@ -780,11 +805,13 @@ def _transitions(plan, sections, sps, n, sr):
     kit = plan["sounds"]["drums"].partition(":")[2]
     if kit not in session.KITS or not session.installed():
         kit = None
-    if not cfg.get("reverse", True) and not lofi:
+    from . import director_handoff
+    reverse = cfg.get("reverse", True) and not director_handoff.active(plan, sections)
+    if not reverse and not lofi:
         return None
     fx = fx_track(sections, sps, n, sr, plan.get("arrangement_seed",plan["seed"]) if plan.get("rhythm")
                   else plan["seed"], lofi=lofi, recorded_kit=kit, groove=plan.get("rhythm"),
-                  restrained=balance.active(plan), room=cfg.get("room") != "off", reverse=cfg.get("reverse", True),
+                  restrained=balance.active(plan), room=cfg.get("room") != "off", reverse=reverse,
                   rests=studio_depth.hook_rests(plan, sections) if studio_depth.active(plan) else (),
                   arrivals=studio_depth.arrivals(plan, sections))
     if texture.active(plan):

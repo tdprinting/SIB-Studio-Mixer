@@ -177,11 +177,15 @@ class FinishingReport:
     stem_moves: list[str] = field(default_factory=list)
     chorus_bloom_db: float = 0.0
     gain_db: float = 0.0
+    pre_limit_db: float = 0.0
 
     def summary(self) -> str:
         eq_txt = ", ".join(f"{name} {g:+.1f} dB" for name, _, g in self.eq_moves if abs(g) >= 0.25) or "flat (balanced)"
         bloom_txt = f"+{self.chorus_bloom_db:.1f} dB chorus bloom" if self.chorus_bloom_db > 0 else "no extra chorus gain"
         rides = "Peak rides · " + ", ".join(self.stem_moves) + "\n" if self.stem_moves else ""
+        if self.pre_limit_db:
+            rides += (f"Drum attack · {self.pre_limit_db:+.1f} dB before soft clipping, "
+                      f"{self.gain_db - self.pre_limit_db:+.1f} dB into the limiter\n")
         return (
             f"Studio Finisher · {self.profile_label}\n{rides}"
             f"Loudness: {self.before.lufs:.1f} → {self.after.lufs:.1f} LUFS  |  "
@@ -494,7 +498,7 @@ def apply_section_bloom(x: np.ndarray, sr: int, sections: list | tuple, sps: flo
     return out, float(profile.chorus_lift_db)
 
 
-def _section_moves(x, sr, sections, sps, profile):
+def _section_moves(x, sr, sections, sps, profile, *, meter=None):
     """Plan lifts against the verses we actually have, including later hooks.
 
     A naturally emphatic chorus can already be louder than the desired lift.
@@ -511,7 +515,9 @@ def _section_moves(x, sr, sections, sps, profile):
         if end <= start:
             continue
         role = "Hook" if role == "Chorus" else role
-        loud = analysis.integrated_lufs(x[start:end], sr) if role in ("Intro", "Hook", "Verse", "Outro") else -70.
+        loud = -70.
+        if role in ("Intro", "Hook", "Verse", "Outro"):
+            loud = meter.loud(start, end) if meter else analysis.integrated_lufs(x[start:end], sr)
         if role == "Verse" and loud > -55:
             verses.append(loud)
         ranges.append((start, end, role, loud))
@@ -550,6 +556,8 @@ def _section_moves(x, sr, sections, sps, profile):
         else:
             levels.extend((db, db))
         widths.extend((width, width))
+    if meter is not None:
+        meter.shape(ranges, levels)
     if ranges[-1][1] < len(x):  # return to unity for the effect tails
         points.append(min(len(x)-1, ranges[-1][1]+round(.09*sr)))
         levels.append(0.)
@@ -674,6 +682,43 @@ def _adaptive_spectral_eq(x: np.ndarray, sr: int, ref_audio: np.ndarray,
 
 # ---------------------------------------------------------------- Stage 4 & 5: Master Polish & Limiting
 
+def _drum_master(plan):
+    """Keep a stable bus through fader rides, individual edits and A/B checks."""
+    from . import director_rhythm, voices
+    d = plan.get("director")
+    return (isinstance(d, dict) and d.get("version") == 1 and d.get("pocket") == 2
+            and d.get("mode") != "classic" and not d.get("preserve")
+            and plan.get("style") in director_rhythm._STYLES
+            and plan.get("flow") != "classic"
+            and not any(plan.get(k) for k in ("vocal_fit", "vocal_hook", "reference",
+                                             "instrument_clip", "songbook", "sketch"))
+            and not voices.vocal_parts(plan))
+
+
+def _split_gain(x, gain_db, ceiling, drive):
+    """Share planned makeup across the oversampled knee and the final limiter.
+
+    When the limiter takes several dB off every kick, the sustained note
+    underneath can emerge louder than the kick itself. Allow a brief crest
+    to round over first. Keep sustained levels lower and avoid chasing one
+    stray peak. Use the same small programme sample as the loudness meter.
+    """
+    if gain_db <= 0. or not len(x):
+        return gain_db, 0.
+    # Bound the extra memory and work even on a long unsectioned render.
+    window = x[::max(1, (len(x)+131071)//131072)]
+    peaks = np.max(np.abs(window), axis=1)
+    body, crest = 20.*np.log10(np.maximum(np.percentile(peaks, (99., 99.9)), 1.e-9))
+    excess = crest + drive + gain_db - ceiling
+    room = min(10.5, -1.7-body-drive, 2.7-crest-drive)
+    if excess <= 0. or room <= 0.:
+        return gain_db, 0.
+    # A small reserve reduces sustained distortion when the kick is tall.
+    # The two stages together must never add more than the requested gain.
+    total = max(0., gain_db - min(1.4, .32*excess))
+    return float(total), float(min(total, room))
+
+
 def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tuple | None = None,
                   sps: float | None = None, *, target_lufs: float | None = None,
                   sweeps_applied: bool = False, return_gain: bool = False,
@@ -687,6 +732,10 @@ def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tu
     prof_key = profile_override or cfg["profile"]
     profile = resolve_profile(plan, prof_key)
     use_bloom = cfg["chorus_bloom"] if chorus_bloom is None else bool(chorus_bloom)
+    guide = None
+    if measured and plan and (plan.get("design") or {}).get("session_mix") == 1:
+        from . import session_finish
+        guide = session_finish.targets(plan, profile)
     is_loop = bool(plan and plan.get("length") in ("loop", "loop8") and not plan.get("custom_sections"))
 
     # Match loop exact length if needed (same seam safety as mixing.master)
@@ -705,7 +754,8 @@ def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tu
     bloom_db = 0.0
     if use_bloom and sections and sps and not is_loop:
         if measured:
-            moves = _section_moves(x, sr, sections, sps, profile)
+            meter = session_finish.sections(x, sr, guide) if guide else None
+            moves = _section_moves(x, sr, sections, sps, profile, meter=meter)
             if moves is not None:
                 _spatial_mix(x, sr, 280., moves=moves)
                 bloom_db = max(moves[1])
@@ -767,10 +817,27 @@ def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tu
     # Include the sub enhancer, saturation, compressor and upper width
     # in the reading. A naturally bright kit rarely needs more air.
     if spectral_balance and measured:
-        x, eq_moves = _adaptive_spectral_eq(x, sr, x, profile, spread=True)
+        if guide:
+            x, eq_moves = session_finish.equalize(x, sr, guide)
+            if not is_loop and profile.vocal_pocket_db >= 0. and not plan.get("vocal_fit"):
+                from . import voices
+                if not voices.vocal_parts(plan):
+                    detail = session_finish.center_detail(x, sr, guide)
+                    if detail:
+                        eq_moves.append(("Center detail up to", 1800., detail))
+                    if prof_key == "auto" and cfg["unmask"]:
+                        upper = session_finish.upper_detail(x, sr, guide, plan)
+                        if upper:
+                            eq_moves.append(("Upper detail up to", *upper))
+        else:
+            x, eq_moves = _adaptive_spectral_eq(x, sr, x, profile, spread=True)
 
     # Stage 5: Soft-Clip Transient Control, Hook-Weighted LUFS Calibration & True-Peak Protection
-    x = dsp.soft_clipper(x, sr, drive_db=1.1, ceiling_db=-0.8)
+    punch = (guide and prof_key == "auto" and cfg["unmask"] and target_lufs is None
+             and sr >= 12000 and _drum_master(plan))
+    drive, ceiling, early = 1.1, profile.ceiling_db, 0.
+    if not punch:
+        x = dsp.soft_clipper(x, sr, drive_db=drive, ceiling_db=-0.8)
     goal_lufs = float(target_lufs) if target_lufs is not None else profile.target_lufs
     try:
         if measured and (not sections or not sps or is_loop):
@@ -780,13 +847,21 @@ def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tu
         else:
             ref_lufs = _active_sample(x, sr, sections, sps, is_loop)
         lufs_now = analysis.integrated_lufs(ref_lufs, sr)
-        del ref_lufs
-        gain_db = float(np.clip(goal_lufs - lufs_now, -11.0, 12.0))
+        gain_db = float(np.clip(goal_lufs - lufs_now - (drive if punch else 0.), -11.0, 12.0))
+        if punch:
+            gain_db, early = _split_gain(ref_lufs, gain_db, ceiling, drive)
     except Exception:
         gain_db = 0.0
+    finally:
+        ref_lufs = None
 
-    ceiling = profile.ceiling_db
-    x = dsp.limiter(x, sr, ceiling_db=ceiling, input_gain_db=gain_db)
+    if punch:
+        x = dsp.soft_clipper(x, sr, drive_db=drive+early, ceiling_db=-0.8)
+    if early:
+        x = dsp.limiter(x, sr, ceiling_db=ceiling, input_gain_db=gain_db-early,
+                        lookahead_ms=1.2, release_ms=78.)
+    else:
+        x = dsp.limiter(x, sr, ceiling_db=ceiling, input_gain_db=gain_db)
     x = np.asarray(x, np.float32)
 
     if plan and M.smooth_print(plan):
@@ -812,6 +887,7 @@ def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tu
             eq_moves=eq_moves,
             chorus_bloom_db=bloom_db,
             gain_db=round(gain_db, 2),
+            pre_limit_db=round(early, 2),
         )
         if return_gain:
             return out, gain_db, report
@@ -855,11 +931,14 @@ def metrics_dict(plan: dict | None, audio: np.ndarray | None, sr: int, *, moves=
 
     mid_db = m.bands_db.get("Mid", -30.0)
     band_rows = []
+    targets = (_BALANCE[prof.key] if not plan or (plan.get("design") or {}).get("mix_pass") == 1
+               else prof.spectral_target)
+    if plan and (plan.get("design") or {}).get("session_mix") == 1:
+        from . import session_finish
+        targets = session_finish.targets(plan, prof) or targets
     for idx, (name, lo, hi, center_hz) in enumerate(_BANDS):
         db = float(m.bands_db.get(name, -60.0))
         rel = db - mid_db
-        targets = (_BALANCE[prof.key] if not plan or (plan.get("design") or {}).get("mix_pass") == 1
-                   else prof.spectral_target)
         target_rel = float(targets[idx])
         norm = float(np.clip((rel + 22.) / 33., .06, .96)) if mid_db > -55.0 else .08
         target_norm = float(np.clip((target_rel + 22.) / 33., .06, .96))

@@ -149,6 +149,11 @@ class BeatComparison(QDialog):
         self.play.clicked.connect(self.toggle)
         QShortcut(QKeySequence("Space"), self, activated=self.play.click)
         footer.addWidget(self.play)
+        self.learn = QPushButton("Learn from takes…")
+        self.learn.setAutoDefault(False)
+        self.learn.setEnabled(False)
+        self.learn.clicked.connect(self._teach)
+        footer.addWidget(self.learn)
         footer.addStretch()
         cancel = QPushButton("Cancel")
         cancel.setAutoDefault(False)
@@ -200,8 +205,25 @@ class BeatComparison(QDialog):
 
         self._job = run_task(work, self._ready, self._failed, self._progress)
 
+    def _teach(self):
+        if self._job or self._closed or len(self.plans) != 3:
+            return
+        from .take_lesson import TakeLesson
+        self.stop()
+        panel = self.parentWidget()
+        plans = [dict(p, mixer=dict(muted=list(self.mutes), solo=[])) for p in self.plans]
+        dialog = TakeLesson(self, plans, panel.brain)
+        try:
+            dialog.exec()
+            if dialog.changed:
+                panel._update_brain()
+                self.status.setText("Updated local preferences. Your takes are unchanged.")
+        finally:
+            dialog.deleteLater()
+
     def _controls(self, enabled):
         self.play.setEnabled(enabled)
+        self.learn.setEnabled(enabled and len(self.plans) == 3 and hasattr(self.parentWidget(), "brain"))
         self.use.setEnabled(enabled)
         self.monitor.setEnabled(enabled)
         self.passage.setEnabled(enabled and self.passage.count() > 1)

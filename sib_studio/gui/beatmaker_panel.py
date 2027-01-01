@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from . import theme, glass
 from .beat_playback import BeatPlayback
+from .beat_request import BeatRequest
 from .beat_pianoroll import BeatPianoRollWidget, BeatPianoRollDialog
 from .finisher_panel import StudioFinisherPanel
 from .workers import run_task
@@ -28,7 +29,7 @@ try:
 except Exception:  # pragma: no cover
     sd = None
 
-from ..core.beatgen import workstation
+from ..core.beatgen import workstation, flow_coach
 
 IDEAS = workstation.IDEAS
 
@@ -573,7 +574,6 @@ class BeatMakerPanel(QScrollArea):
         presets.setItemData(1, "Follow the idea for style, mood, tempo, chords and groove. "
                             "Keep the idea, key, length, kit and current take.", Qt.ToolTipRole)
         self._preset_controls = ()
-        self._replacing_idea = False
         groups = {}
         for spec in workstation.PRESETS:
             style = spec.get("style")
@@ -592,13 +592,12 @@ class BeatMakerPanel(QScrollArea):
         presets.activated.connect(self._select_preset)
         presets.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         presets.setMinimumContentsLength(13)
-        self.idea = QLineEdit()
+        self.idea = BeatRequest()
         self.idea.setAccessibleName("Beat idea")
-        self.idea.setClearButtonEnabled(True)
-        self.idea.setPlaceholderText("Try late-night rap, psychedelic trap or a country instrumental")
-        self.idea.selectionChanged.connect(self._idea_selection)
-        self.idea.textEdited.connect(self._edit_idea)
-        self.idea.textChanged.connect(self.idea.setToolTip)
+        self.idea.setPlaceholderText("Try dark trap at 140 BPM, sparse verses and a big piano hook")
+        self.idea.setToolTip("Enter to generate · Shift+Enter for a new line")
+        self.idea.setAccessibleDescription(self.idea.placeholderText()+". "+self.idea.toolTip())
+        self.idea.edited.connect(self._edit_idea)
         self.idea.returnPressed.connect(self.generate)
         dice = QToolButton()
         dice.setText("Surprise")
@@ -613,6 +612,15 @@ class BeatMakerPanel(QScrollArea):
         self.sketch_btn.setToolTip("Import a guitar or other instrument, hum a hook, beatbox or tap drums.")
         self.sketch_btn.clicked.connect(self.open_sketch)
         cl.addLayout(self._action_row((presets, load_plan_top), (self.sketch_btn, dice)))
+        self.project_beat_btn = QPushButton("Edit project beat")
+        self.project_beat_btn.setToolTip("Open the original arrangement and mix from this project. "
+                                         "Adding a new version to the timeline is a separate step.")
+        self.project_beat_btn.clicked.connect(self._edit_project_beat)
+        cl.addWidget(self.project_beat_btn)
+        if self.state:
+            self.state.project_replaced.connect(self._sync_project_beat)
+            self.state.tracks_changed.connect(self._sync_project_beat)
+        self._sync_project_beat()
         self.vocal_beat_btn = QPushButton("Build around a vocal…")
         self.vocal_beat_btn.setToolTip("Write a new instrumental for a vocal track or clip from this song, another project or an audio file.")
         self.vocal_beat_btn.clicked.connect(self.open_vocal_beat)
@@ -642,6 +650,60 @@ class BeatMakerPanel(QScrollArea):
         cl.addWidget(self.theme_note)
         self.theme_picker.currentIndexChanged.connect(self._theme_changed)
         cl.addWidget(self.idea)
+        director_row = QHBoxLayout()
+        director_label = QLabel("Beat Director")
+        self.director_mode = QComboBox()
+        self.director_mode.setAccessibleName("Beat Director")
+        self.director_mode.setToolTip("Shape the next beat offline. Classic writer uses the original settings.\n"
+                                      + self.idea.placeholderText())
+        self.director_mode.setAccessibleDescription(self.director_mode.toolTip())
+        self.director_mode.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        for mode, label in (("auto", "Automatic"), ("space", "Leave room"), ("lift", "Big hook"),
+                            ("pulse", "Driving drums"), ("classic", "Classic writer")):
+            self.director_mode.addItem(label, mode)
+        director_label.setBuddy(self.director_mode)
+        director_row.addWidget(director_label)
+        director_row.addWidget(self.director_mode, 1)
+        self.add_cue = QToolButton()
+        self.add_cue.setText("+ Cue")
+        self.add_cue.setAccessibleName("Add a musical direction to the beat idea")
+        self.add_cue.setToolTip("Add a phrase to your request. Your controls and study stay selected.")
+        self.add_cue.setPopupMode(QToolButton.InstantPopup)
+        cue_menu = QMenu(self.add_cue)
+        for group, cues in workstation.CUES.items():
+            sub = cue_menu.addMenu(group)
+            for text in cues:
+                action = sub.addAction(text)
+                action.triggered.connect(lambda checked=False, cue=text: self.idea.append_cue(cue))
+        self.add_cue.setMenu(cue_menu)
+        director_row.addWidget(self.add_cue)
+        self.director_mode.currentIndexChanged.connect(
+            lambda _: self.add_cue.setVisible(self.director_mode.currentData() != "classic"))
+        cl.addLayout(director_row)
+        self.study_choice = QComboBox()
+        self.study_choice.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.study_choice.setAccessibleName("Beat Director study")
+        self.study_choice.setToolTip("Choose a saved study to follow its form and groove, even with a fixed seed.")
+        self.study_choice.currentIndexChanged.connect(self._study_changed)
+        self.study_choice.hide()
+        self._study_rows = []
+        cl.addWidget(self.study_choice)
+        self.study_preview = QLabel()
+        self.study_preview.setWordWrap(True)
+        self.study_preview.setTextFormat(Qt.PlainText)
+        self.study_preview.setObjectName("muted")
+        self.study_preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.study_preview.hide()
+        cl.addWidget(self.study_preview)
+        self.study_players = QCheckBox("Use study instruments")
+        self.study_players.setChecked(True)
+        self.study_players.setToolTip("Follow the recorded band when possible. Your instrument choices take priority.")
+        self.study_players.hide()
+        cl.addWidget(self.study_players)
+        self.drop_study = QToolButton()
+        self.drop_study.clicked.connect(self._forget_study)
+        self.drop_study.hide()
+        cl.addWidget(self.drop_study, 0, Qt.AlignLeft)
 
         g = QGridLayout()
         g.setHorizontalSpacing(6)
@@ -904,18 +966,24 @@ class BeatMakerPanel(QScrollArea):
         self.ref_lbl.setVisible(False)
         cl.addWidget(self.ref_lbl)
         row = QVBoxLayout()
-        self.use_kit = QCheckBox("Use its drum sounds")
-        self.use_kit.setChecked(True)
+        self.use_kit = QCheckBox("Sample drum hits and 808 on load")
+        self.use_kit.setToolTip("Choose before loading. Shared beats can include the sampled hits.")
+        self.use_kit.setChecked(False)
         self.use_tempo = QCheckBox("Keep its tempo && key")
         self.use_tempo.setChecked(True)
-        self.teach = QCheckBox("Teach the Beat Brain")
-        self.teach.setChecked(True)
-        self.teach.setToolTip("Remember this beat's groove and chords so future beats lean that way")
-        for w in (self.use_kit, self.use_tempo, self.teach):
+        self.teach = QPushButton("Save as a Director study")
+        self.teach.clicked.connect(self._save_study)
+        self.teach.setToolTip("Save anonymous measurements on this PC. Audio stays out of the study.")
+        tip = QLabel("Load 4 seconds to 8 minutes. Full songs can teach the Director up to 256 bars.")
+        tip.setObjectName("muted")
+        tip.setWordWrap(True)
+        row.addWidget(tip)
+        row.addWidget(self.use_kit)
+        self._ref_opts = (self.use_tempo, self.teach)
+        for w in self._ref_opts:
             row.addWidget(w)
-            w.setVisible(False)
+            w.hide()
         cl.addLayout(row)
-        self._ref_opts = (self.use_kit, self.use_tempo, self.teach)
         lay.addWidget(c)
 
         # ---- generate
@@ -941,6 +1009,11 @@ class BeatMakerPanel(QScrollArea):
         self.prog.setTextVisible(True)
         self.prog.setVisible(False)
         lay.addWidget(self.prog)
+        self.cancel_study = QPushButton("Cancel study")
+        self.cancel_study.hide()
+        self.cancel_study.clicked.connect(self._cancel_study)
+        lay.addWidget(self.cancel_study)
+        self._study_event = None
 
         # ---- 3. Result Workstation
         self.result, rl = _card()
@@ -1343,6 +1416,16 @@ class BeatMakerPanel(QScrollArea):
         self.loop_btn.toggled.connect(self._loop_changed)
         self.pos_lbl = QLabel("Bar 1.1 · 0:00")
         self.pos_lbl.setWordWrap(True)
+        from ..core.beatgen import director_taste
+        self.rate_focus = QComboBox()
+        self.rate_focus.setAccessibleName("What to rate")
+        self.rate_focus.setToolTip("Rate the whole beat or just one part. The Director learns per genre on this PC.")
+        self.rate_focus.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.rate_focus.setMinimumWidth(104)
+        for key, label in director_taste.FOCUS.items():
+            self.rate_focus.addItem(label, key)
+        self._rated_choices = set()
+        self.rate_focus.currentIndexChanged.connect(self._rating_buttons)
         self.like = QPushButton("Like")
         self.like.setObjectName("tiny")
         self.like.setToolTip("I like it: the Beat Brain leans this way next time")
@@ -1353,12 +1436,36 @@ class BeatMakerPanel(QScrollArea):
         self._play_row = (self.play_btn, stop, self.loop_btn, self.pos_lbl, self.like, self.dislike)
         self.pos_lbl.setObjectName("muted")
         rl.addWidget(self.pos_lbl)
-        rl.addLayout(self._action_row((self.play_btn, stop, self.loop_btn), (self.like, self.dislike)))
+        rl.addLayout(self._action_row((self.play_btn, stop, self.loop_btn),
+                                      (self.rate_focus, self.like, self.dislike)))
 
         self.scrubber = SectionScrubber(self)
         self.scrubber.setToolTip("Click any section (e.g. Hook 1, Verse 1) to jump straight there!")
         self.scrubber.section_clicked.connect(self.jump_to_section)
         rl.addWidget(self.scrubber)
+        self.director_button = QToolButton()
+        self.director_button.setCheckable(True)
+        self.director_button.setText("▸ Beat Director")
+        self.director_button.setToolTip("Edit this take, hear a change, and check the Director’s notes.")
+        self.director_button.setStyleSheet("QToolButton { border: none; text-align: left; }")
+        self.director_button.toggled.connect(self._toggle_director)
+        self.director_button.hide()
+        self.director_notes = QLabel()
+        self.director_notes.setTextFormat(Qt.PlainText)
+        self.director_notes.setWordWrap(True)
+        self.director_notes.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.director_notes.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.director_notes.hide()
+        from .direction_desk import DirectionDesk
+        self.director_desk = DirectionDesk(self)
+        self.director_desk.hide()
+        self.write_to_beat = QToolButton()
+        self.write_to_beat.setText("Write to beat")
+        self.write_to_beat.setToolTip("Open Lyrics at this take's tempo with its sections and drum cues.")
+        self.write_to_beat.clicked.connect(self.write_lyrics)
+        rl.addLayout(self._action_row((self.director_button,), (self.write_to_beat,)))
+        rl.addWidget(self.director_desk)
+        rl.addWidget(self.director_notes)
 
         self.finisher_panel = StudioFinisherPanel(self)
         self.finisher_panel.profile_selected.connect(lambda mode: self.set_finisher(profile=mode))
@@ -1649,6 +1756,13 @@ class BeatMakerPanel(QScrollArea):
         m.addAction("As the beat (one track + section markers)", lambda: self.add_to_song(False))
         self.add_recording = m.addAction("For recording vocals (6 dB headroom)", lambda: self._recording_mix(True))
         m.addAction("As stems (drums, bass, chords, melody, counter + FX)", lambda: self.add_to_song(True))
+        m.addSeparator()
+        self.keep_project_beat = m.addAction("Keep editable beat in project")
+        self.keep_project_beat.setCheckable(True)
+        self.keep_project_beat.setChecked(True)
+        self.keep_project_beat.setToolTip("Save the beat request, notes, players and mix with this song. "
+                                          "For imported clips and sampled kits, save the beat separately.")
+        m.setToolTipsVisible(True)
         self.add_btn.setMenu(m)
         self.save_lib_btn = QPushButton("+ Beat Library")
         self.save_lib_btn.setToolTip("Save this beat + its editable plan straight into your SIB Beat Library")
@@ -1700,12 +1814,42 @@ class BeatMakerPanel(QScrollArea):
         self.brain_lbl.setWordWrap(True)
         self.brain_lbl.setObjectName("muted")
         cl.addWidget(self.brain_lbl)
-        lib = QPushButton("Learn from my Beat Library")
-        lib.setToolTip("Listen to every beat in your library and learn their grooves and chords")
+        self.learn_takes = QPushButton("Learn from takes…")
+        self.learn_takes.setToolTip("Pick different favourites for the drums, melody, vocal space and instruments.")
+        self.learn_takes.hide()
+        self.learn_takes.clicked.connect(self._teach_takes)
+        cl.addWidget(self.learn_takes)
+        self.memory_card = c
+        self.study_state = QLabel()
+        self.study_state.setWordWrap(True)
+        cl.addWidget(self.study_state)
+        self.study_files = QPushButton("Study audio files…")
+        self.study_files.setToolTip("Select one or more complete beats. Learn timing and balance without copying audio.")
+        self.study_files.clicked.connect(self._learn_files)
+        self.study_take = QPushButton("Study this beat")
+        self.study_take.setToolTip("Learn the full arrangement, playing and groove of the current take. Apply edits first.")
+        self.study_take.setEnabled(False)
+        self.study_take.clicked.connect(self._study_take)
+        cl.addLayout(self._action_row((self.study_take,), (self.study_files,)))
+        self.study_result = QLabel()
+        self.study_result.setWordWrap(True)
+        self.study_result.setObjectName("muted")
+        self.study_result.hide()
+        cl.addWidget(self.study_result)
+        lib = QPushButton("Study my Beat Library")
+        lib.setToolTip("Save complete song measurements from this PC, up to 48 studies in all.")
         lib.clicked.connect(self.learn_library)
-        forget = QPushButton("Forget everything")
+        load = QPushButton("Import studies…")
+        load.clicked.connect(self._import_studies)
+        self.send_studies = QPushButton("Export studies…")
+        self.send_studies.clicked.connect(self._export_studies)
+        self.drop_studies = QPushButton("Forget all studies…")
+        self.drop_studies.clicked.connect(self._forget_studies)
+        forget = QPushButton("Reset ratings and history")
         forget.clicked.connect(self.forget)
-        cl.addLayout(self._action_row((lib,), (forget,)))
+        cl.addLayout(self._action_row((load,), (self.send_studies,)))
+        cl.addLayout(self._action_row((lib,), (self.drop_studies,)))
+        cl.addWidget(forget)
         lay.addWidget(c)
         if not S.have_soundfont():
             status = ("Recorded instruments and genre kits are ready." if S.session.installed()
@@ -1776,8 +1920,55 @@ class BeatMakerPanel(QScrollArea):
         self._fit_dock()
 
     def _next_gen(self) -> int:
+        self._flow_owner = id(getattr(self.state, "project", None))
         self._render_gen += 1
         return self._render_gen
+
+    def write_lyrics(self):
+        """Write to this preview without inserting audio or retiming the project."""
+        if self.plan and not self._busy_now:
+            self._offer_flow(explicit=True)
+
+    def _offer_flow(self, *, explicit=False):
+        lyrics = getattr(self.win, "lyrics", None)
+        project = getattr(self.state, "project", None)
+        if lyrics is None or project is None:
+            return
+        backed = any(t.clips for t in project.beat_tracks())
+        if not explicit and (backed or getattr(self, "_flow_owner", None) != id(project)):
+            return
+        chart = getattr(self._unit_proc_stems, "flow", None)
+        if explicit:
+            self.win._show_tab(lyrics)
+            if not backed and chart and chart != project.lyrics.get("flow"):
+                project.lyrics["flow"] = chart
+                project.dirty = True
+        lyrics.set_beat_map(chart, self.plan.get("title", ""))
+        if explicit:
+            lyrics.open_director()
+
+    def _hear_direction(self, audio):
+        _play_oneshot(audio, self.sr)
+
+    def _toggle_director(self, on):
+        self.director_button.setText(("▾ " if on else "▸ ") + "Beat Director")
+        self.director_desk.setVisible(on)
+        self.director_notes.setVisible(on and bool(self.director_notes.text()))
+        if on and self.isVisible() and not glass.reduced_motion():
+            glass.fade_in(self.director_desk, ms=160)
+
+    def _sync_director(self, plan):
+        # A saved take describes how it was written. It cannot change the next brief.
+        report = plan.get("director")
+        report = report if isinstance(report, dict) else {}
+        summary, notes = report.get("summary"), report.get("notes")
+        lines = [summary.strip()[:320]] if isinstance(summary, str) and summary.strip() else []
+        if isinstance(notes, list):
+            lines.extend("• " + text.strip()[:320] for text in notes[:6] if isinstance(text, str) and text.strip())
+        self.director_notes.setText("\n".join(lines))
+        self.director_button.setVisible(True)
+        self.director_notes.setVisible(bool(lines) and self.director_button.isChecked())
+        self.director_desk.refresh()
 
     def _toggle_adv(self, on):
         self.adv_box.setVisible(on)
@@ -1851,6 +2042,8 @@ class BeatMakerPanel(QScrollArea):
             self.include_voice.setChecked(False)
 
     def _theme_changed(self, index):
+        if index > 0:
+            self.study_choice.setCurrentIndex(0)
         key = self.theme_picker.itemData(index)
         if key:
             self.include_voice.setChecked(False)
@@ -1877,16 +2070,13 @@ class BeatMakerPanel(QScrollArea):
         elif self.preset_picker.itemData(index):
             self.apply_preset(self.preset_picker.itemData(index))
 
-    def _idea_selection(self):
-        self._replacing_idea = self.idea.hasSelectedText() and self.idea.selectedText() == self.idea.text()
-
-    def _edit_idea(self, text):
+    def _edit_idea(self, text, replacing=False):
         self._voice_suggestion = None
         self.preset_picker.setCurrentIndex(0)
         # Adding an instrument to the preset keeps its groove. Replacing the
         # entire brief releases its overrides, including those below the fold.
         # Sliders and menus the musician has since changed remain theirs.
-        if not text.strip() or self._replacing_idea:
+        if not text.strip() or replacing:
             self.include_voice.setChecked(False)
             for control, chosen, default in self._preset_controls:
                 if isinstance(control, QComboBox):
@@ -1895,7 +2085,6 @@ class BeatMakerPanel(QScrollArea):
                 elif control.value() == chosen:
                     control.setValue(default)
             self._preset_controls = ()
-        self._replacing_idea = False
 
     def _country_controls(self):
         country = self.style.currentData() == "country"
@@ -1934,6 +2123,7 @@ class BeatMakerPanel(QScrollArea):
             self._setting_clock = False
 
     def _fill_preset(self, spec):
+        self.study_choice.setCurrentIndex(0)
         self.country_feel.setCurrentIndex(0)
         self._voice_suggestion = None
         self.include_voice.setChecked(False)
@@ -1961,7 +2151,6 @@ class BeatMakerPanel(QScrollArea):
         spec = workstation._creation_preset(spec)
         self.preset_picker.setCurrentIndex(max(0,self.preset_picker.findText(spec.get("name",""))))
         self.idea.setText(spec.get("idea", ""))
-        self.idea.setCursorPosition(0)
         self._fill_preset(spec)
         self._status(f"{spec.get('name', 'Preset')} · Ready to generate")
 
@@ -2181,10 +2370,10 @@ class BeatMakerPanel(QScrollArea):
         self.beat_vocals.setChecked(bool(singers - E.mix_mutes(plan)))
         self.part_labels["counter"].setText("Vocals" if "counter" in singers else "Counter")
 
-    def _refresh_chord_strip(self):
+    def _refresh_chord_strip(self, bass_starts=None):
         if not self.plan:
             return
-        self._song_chords = E.song_chords(self.plan)
+        self._song_chords = E.song_chords(self.plan, bass_starts=bass_starts)
         self.copy_chart.setEnabled(bool(self._song_chords))
         self.copy_chart.setToolTip("Copy the key, tempo, section times and chords for every bar."
                                    if self._song_chords else "This take has no automatic chord chart.")
@@ -2274,14 +2463,60 @@ class BeatMakerPanel(QScrollArea):
             self._sec_widgets.append((name, float(energy), bc, chks))
 
     def _update_brain(self):
+        from ..core.beatgen import study_book
         s = self.brain.summary()
-        if not s["examples"] and not s["ratings"]:
-            self.brain_lbl.setText("Hasn't learned anything yet. Load reference beats, rate beats with Like / Dislike, "
-                                   "or learn from your Beat Library. It all stays on this PC.")
-        else:
-            self.brain_lbl.setText(f"Learned from {s['examples']} beats and {s['ratings']} ratings. "
-                                   f"Knows best: {s['top_styles'] or '…'}. It mixes what it learned into new beats "
-                                   "(more examples, more influence).")
+        hints = []
+        for style in self.brain.data["styles"]:
+            if style in D.STYLES and (text := self.brain.leanings(style)):
+                hints.append(D.STYLES[style]["name"] + " · " + text)
+        self.brain_lbl.setText(f"{s['ratings']} ratings · {s['examples']} earlier examples. "
+                               "Rate the whole beat or just one part to guide new takes. "
+                               "A fixed seed skips personal preferences." +
+                               ("\n" + "\n".join(hints[:4]) if hints else ""))
+        rows = study_book.guides(self.brain)
+        self.study_state.setText(f"{len(rows)} of 48 studies on this PC. "
+                                 "Studies save timing, arrangement and built-in instruments without titles, recordings or ratings.")
+        self.send_studies.setEnabled(bool(rows))
+        self.drop_studies.setEnabled(bool(rows))
+        selector = self.study_choice
+        current = self._selected_study()
+        self._study_rows = rows
+        selector.blockSignals(True)
+        selector.clear()
+        selector.addItem("Studies · Auto match", 0)
+        for i, row in enumerate(rows, 1):
+            label = D.STYLES[row["style"]]["name"]
+            selector.addItem(f"Study {i} · {label} · {row['bpm']:g} BPM · {len(row['shape']['bars'])} bars", i)
+        if current in rows:
+            selector.setCurrentIndex(rows.index(current)+1)
+        selector.blockSignals(False)
+        selector.setVisible(bool(rows))
+        self._preview_study()
+
+    def _selected_study(self):
+        number = self.study_choice.currentData()
+        if number and 1 <= number <= len(self._study_rows):
+            return self._study_rows[number-1]
+
+    def _preview_study(self):
+        from ..core.beatgen import study_book
+        row = self._selected_study()
+        text = study_book.preview(row) if row else ""
+        self.study_preview.setText(text)
+        self.study_choice.setAccessibleDescription(text or self.study_choice.toolTip())
+        self.study_preview.setVisible(bool(row))
+        self.study_players.setVisible(bool(row and row.get("ensemble")))
+        self.drop_study.setText(f"Forget Study {self.study_choice.currentData()}…" if row else "")
+        self.drop_study.setVisible(bool(row))
+
+    def _study_changed(self, index):
+        self._preview_study()
+        if index > 0:
+            self.theme_picker.setCurrentIndex(0)
+            if self.ref:
+                self.clear_reference()
+            if self.director_mode.currentData() == "classic":
+                self.director_mode.setCurrentIndex(self.director_mode.findData("auto"))
 
     def _status(self, text):
         if self.state and hasattr(self.state, "status"):
@@ -2295,6 +2530,7 @@ class BeatMakerPanel(QScrollArea):
         self.compare_btn.setEnabled(not on)
         self.input_card.setEnabled(not on)
         self.reference_card.setEnabled(not on)
+        self.memory_card.setEnabled(not on)
         if on and live:
             # The previous mix is still audible during a render. Keep Pause,
             # Stop and seeking usable in both the dock and the full Beat view.
@@ -2343,30 +2579,31 @@ class BeatMakerPanel(QScrollArea):
         path, _ = QFileDialog.getOpenFileName(self, "Load a beat to sound like", "",
                                               "Audio (" + " ".join(f"*{e}" for e in audio_io.AUDIO_EXTENSIONS) + ")")
         if path:
-            self._analyse_ref(lambda: audio_io.load_import(path, self.sr), os.path.basename(path))
+            from . import study_audio
+            self._analyse_ref(lambda rate: study_audio.file_mono(path, rate), os.path.basename(path))
 
     def use_song_beat(self):
-        from ..core.automatch import beat_mix, active_beats
+        from ..core.automatch import active_beats
         p = self.state.project if self.state else None
         bt = next(iter(active_beats(p)), None) if p else None
         if bt is None:
             QMessageBox.information(self, "Beat Maker", "The song has no beat yet. Load one with 'Load a beat…'.")
             return
-        def get():
-            _off, arr = beat_mix(p)
-            return S._resample(arr, p.sr, self.sr)
-        self._analyse_ref(get, bt.name)
+        from . import study_audio
+        self._analyse_ref(lambda rate: study_audio.song_mono(p, rate), bt.name)
 
     def _analyse_ref(self, loader, name):
+        from . import study_audio
         from ..core.beatgen import reference as R
         gen = self._next_gen()
+        sample = self.use_kit.isChecked()
+        rate = self.sr if sample else R.TSR
         self._busy(True, "Listening to the beat…")
 
         def job(task):
-            x = loader()
-            if isinstance(x, tuple):
-                x = x[0]
-            return gen, R.analyse(x, self.sr, lambda t, f: task.report(t, f)), name
+            x, clipped = loader(rate)
+            result = study_audio.measure(x, rate, clipped, task.report, kit=sample)
+            return gen, result, name
 
         def done(res):
             g_id, (feats, samples), nm = res
@@ -2374,27 +2611,32 @@ class BeatMakerPanel(QScrollArea):
                 return
             self._busy(False)
             self.theme_picker.setCurrentIndex(0)
+            self.study_choice.setCurrentIndex(0)
             self.ref = (feats, samples, nm)
             self._country_controls()
             self._voice_check_retry()
-            kit = ", ".join(feats["kit"]) or "none clean enough"
+            bars = len(feats.get("shape", {}).get("bars", []))
+            status = (f"Whole song · {bars} bars" if bars else
+                      "First 8 minutes only · no full-song study" if feats.get("truncated") else
+                      "Groove only · no clear full-song map")
+            sounds = (", ".join(feats["kit"]) or "no isolated hits") if sample else "off"
+            self.ref_lbl.setTextFormat(Qt.PlainText)
             self.ref_lbl.setText(
-                f"<b>{nm}</b><br>{D.STYLES[feats['style']]['name']} · {feats['bpm']:.0f} BPM · {feats['key_name']}"
+                f"{nm}\n{D.STYLES[feats['style']]['name']} · {feats['bpm']:g} BPM · {feats['key_name']}"
                 f" · swing {feats['swing'] * 100:.0f}% · {'808 ✓' if feats['has808'] else 'no 808'} · "
-                f"{feats['tone']} tone<br>Drum sounds cut out: {kit}")
-            self.ref_lbl.setVisible(True)
-            self.ref_clear.setVisible(True)
-            for w in self._ref_opts:
-                w.setVisible(True)
+                f"{feats['tone']} tone\n{status}\nDrum sampling · {sounds}")
+            self.ref_lbl.show()
+            self.ref_clear.show()
+            self.use_tempo.show()
+            self.teach.setText("Save as a Director study")
+            self.teach.setVisible(bool(bars))
             self._fit_dock()
-            if self.teach.isChecked():
-                self.brain.learn_reference(feats, nm)
-                self._update_brain()
-            self._status(f"Listened to {nm}: {feats['bpm']:.0f} BPM, {feats['key_name']}")
+            self._status(f"Listened to {nm} · {feats['bpm']:g} BPM · {feats['key_name']}")
         run_task(job, done, self._err, lambda t, f: self._progress(t, f))
 
     def clear_reference(self):
         self.ref = None
+        self.use_kit.setChecked(False)
         self._country_controls()
         self._voice_check_retry()
         self.ref_lbl.setVisible(False)
@@ -2404,6 +2646,24 @@ class BeatMakerPanel(QScrollArea):
         self._fit_dock()
 
     # ------------------------------------------------------------------ generate & cached render
+    def _composition_options(self):
+        # The director is an option for workstation.compose, not for engine.make_plan.
+        from ..core.beatgen import study_book
+        options = dict(self._options(), director=self.director_mode.currentData())
+        if options["director"] not in (None, "", "classic") and "part_gains" in options:
+            from ..core.beatgen import director_balance
+            options["part_gains"] = director_balance.manual(options["part_gains"], self.plan)
+        if self.study_choice.currentData():
+            try:
+                study_book.pin(options, self.brain, self.study_choice.currentData(),
+                               expected=self._selected_study() or {},
+                               players=self.study_players.isChecked())
+            except ValueError as exc:
+                self._update_brain()
+                QMessageBox.information(self, "Beat Director", str(exc))
+                return None
+        return options
+
     def _options(self):
         key = self.key.currentData()
         root = scale = None
@@ -2483,9 +2743,12 @@ class BeatMakerPanel(QScrollArea):
         if progress:
             progress("Checking loudness and peaks…", .98)
         unit_proc.metrics = E.finisher.metrics_dict(plan, mix, self.sr, moves=moves)
+        unit_proc.flow_mutes = flow_coach.absent_parts(plan, mutes)
+        unit_proc.flow = flow_coach.snapshot(plan, mutes=unit_proc.flow_mutes)
         return raw_stems, unit_proc, fx_stem, mix
 
     def surprise(self):
+        self.study_choice.setCurrentIndex(0)
         self._voice_suggestion = None
         self.include_voice.setChecked(False)
         self.theme_picker.setCurrentIndex(0)
@@ -3235,7 +3498,8 @@ class BeatMakerPanel(QScrollArea):
 
     def _fill_blank_idea(self):
         if (not self.idea.text().strip() and self.style.currentData() is None
-                and not self.mood.currentData() and not self.ref and not self.theme_picker.currentData()):
+                and not self.mood.currentData() and not self.ref and not self.study_choice.currentData()
+                and not self.theme_picker.currentData()):
             seed = int(self.seed_box.text() or "-1")
             self._voice_suggestion = random.Random(seed if seed >= 0 else None).choice(IDEAS)
             self.idea.setText(self._voice_suggestion)
@@ -3251,7 +3515,9 @@ class BeatMakerPanel(QScrollArea):
         from .beat_comparison import BeatComparison
         self.stop(reset_pos=False)
         self._fill_blank_idea()
-        opts = self._options()
+        opts = self._composition_options()
+        if opts is None:
+            return
         samples = self.ref[1] if self.ref and (opts["reference"] or {}).get("kit") else None
         mutes = E.mix_mutes({"mixer": self._mixer(creating=True)})
         dialog = BeatComparison(self, opts, mutes, samples)
@@ -3270,7 +3536,11 @@ class BeatMakerPanel(QScrollArea):
             self._fill_blank_idea()
         else:
             self.theme_picker.setCurrentIndex(0)
-        opts = self._options()
+        if sketch is not None:
+            self.study_choice.setCurrentIndex(0)
+        opts = self._composition_options()
+        if opts is None:
+            return
         if sketch is not None:
             opts["sketch"] = sketch
             if not opts["idea"].strip() and not opts["style"] and not self.ref:
@@ -3368,8 +3638,11 @@ class BeatMakerPanel(QScrollArea):
         # before positioning the result and keep all sound controls in sight.
         QTimer.singleShot(0, self, self._reveal_result)
         glass.fade_in(self.result, 190)
-        self.like.setEnabled(True)
-        self.dislike.setEnabled(True)
+        self._rated_choices.clear()
+        self.study_take.setEnabled(True)
+        self.learn_takes.setVisible(len(self.takes) == 3 and self.take_index >= 0)
+        self.rate_focus.setCurrentIndex(0)
+        self._rating_buttons()
         self._status(f"New beat: {plan['title']} ({E.describe(plan)})")
         if "drums" in plan.get("_fallbacks", {}) and plan["_fallbacks"]["drums"][0] == "kit:ref":
             self._status("Original drum samples unavailable. Using SIB Drum Machine. "
@@ -3403,6 +3676,8 @@ class BeatMakerPanel(QScrollArea):
         if not plan or self.mix is None:
             return
         self._sync_mixer(plan)
+        self._sync_director(plan)
+        self._offer_flow()
         self.title.setText(plan['title'])
         session = f"Session seed: {plan['session_seed']} · " if "session_seed" in plan else ""
         self.title.setToolTip(f"{session}Take seed: {plan['seed']}")
@@ -3489,7 +3764,8 @@ class BeatMakerPanel(QScrollArea):
         else:
             self._seek_s = min(self._seek_s, max(0.0, dur_s - 0.2))
         self._update_loop_range()
-        self._refresh_chord_strip()
+        pattern = E.pattern_for_editing(plan)
+        self._refresh_chord_strip(pattern.get("_bass_starts"))
         previous = self.pianoroll.canvas.plan
         same_take = (not reset_seek and previous is not None
                      and previous.get("loop_bars") == plan.get("loop_bars"))
@@ -3510,7 +3786,6 @@ class BeatMakerPanel(QScrollArea):
             box.setCurrentIndex(max(0,box.findData((plan.get("rhythm") or {}).get(key,"auto"))))
             box.setEnabled(not edited)
             box.setToolTip("Keeping your hand-edited rhythm" if edited else tip)
-        pattern = E.pattern_for_editing(plan)
         self.sequencer.load_events(pattern["drum_events"], pattern.get("drum_grid_bars"),
                                    hooks_only=E.can_edit_hooks(plan), prefix=pattern.get("_drum_prefix"),
                                    kit=E.grid_kit(plan), keep_pending=same_take and replace_draft != "drums")
@@ -3732,6 +4007,7 @@ class BeatMakerPanel(QScrollArea):
         self.rhythm_pair.setChecked(set(plan["mixer"]["solo"]) == {"drums", "bass"})
         self.beat_vocals.setChecked(bool(E.voices.vocal_parts(plan) - E.mix_mutes(plan)))
         self.plan = plan
+        self.director_desk.refresh(keep_request=True)
         unit_proc = self._unit_proc_stems
         fx_stem = self._fx_stem
         mutes = E.mix_mutes(plan)
@@ -3742,10 +4018,13 @@ class BeatMakerPanel(QScrollArea):
             sps = 60.0 / plan["bpm"] / 4.0
             moves = []
             mix = E.master_from_processed(plan, unit_proc, fx_stem, self.sr, sps, mutes=mutes, moves=moves)
-            return gen, mix, E.finisher.metrics_dict(plan, mix, self.sr, moves=moves)
+            silent = flow_coach.absent_parts(plan, mutes)
+            updated = isinstance(unit_proc, _MeasuredBuses) and getattr(unit_proc, "flow_mutes", None) != silent
+            chart = flow_coach.snapshot(plan, mutes=silent) if updated else None
+            return gen, mix, E.finisher.metrics_dict(plan, mix, self.sr, moves=moves), chart
 
         def done(res):
-            g_id, mix, metrics = res
+            g_id, mix, metrics, chart = res
             if g_id != self._render_gen:
                 return
             self._busy(False)
@@ -3753,6 +4032,9 @@ class BeatMakerPanel(QScrollArea):
             self._finisher_metrics = metrics
             if isinstance(unit_proc, _MeasuredBuses):
                 unit_proc.metrics = metrics
+                if chart is not None:
+                    unit_proc.flow, unit_proc.flow_mutes = chart, flow_coach.absent_parts(plan, mutes)
+                    self._offer_flow()
             self._finisher_before_metrics = None
             self._finisher_raw_mix = None
             self._finisher_ab_raw = False
@@ -3822,6 +4104,8 @@ class BeatMakerPanel(QScrollArea):
         player.replace(self._monitor_mix(), self._loop_frames())
 
     def play(self, start_s: float | None = None):
+        if hasattr(self, "director_desk"):
+            self.director_desk.silence()
         if self.mix is None or not len(self.mix) or (self.win and not self.isVisible()):
             return
         engine = getattr(self.win, "engine", None)
@@ -3934,6 +4218,8 @@ class BeatMakerPanel(QScrollArea):
 
     def _update_pos_badge(self, pos_s: float):
         self.scrubber.set_playhead(pos_s)
+        if self.plan and self.director_desk.isVisible():
+            self.director_desk.chart.show_bar(int(pos_s*self.plan["bpm"]/240))
         if not self.plan or self.mix is None:
             return
         beat_total = pos_s * (self.plan["bpm"] / 60.0) + 1.e-8
@@ -3989,6 +4275,27 @@ class BeatMakerPanel(QScrollArea):
                 return
             self._status(f"Saved editable beat plan: {os.path.basename(path)}")
 
+    def _sync_project_beat(self):
+        project = self.state.project if self.state else None
+        self.project_beat_btn.setVisible(bool(getattr(project, "beat_plan", None)))
+
+    def _edit_project_beat(self):
+        if self._busy_now or not self.state:
+            return
+        from ..core.beatgen import project_beat
+        song = self.state.project
+        try:
+            plan = project_beat.restore(song)
+            if self.plan and QMessageBox.question(
+                    self, "Edit project beat", "Replace the current Beat Maker preview with this song’s saved beat? "
+                    "Unsaved edits in the preview will be lost. The song and recordings stay as they are.",
+                    QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+                return
+            if self.state.project is song:
+                self.load_plan_dict(plan)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError, AttributeError, OverflowError) as exc:
+            self._err(f"Could not open this score. You can still use the recorded mix. {exc}")
+
     def load_plan_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Load Beat Maker Plan", "",
                                               "SIB Beat Plan (*.sibbeat.json *.json)")
@@ -4011,11 +4318,11 @@ class BeatMakerPanel(QScrollArea):
         # An uncached switch within the current group is still the same idea.
         if choice < 0:
             self.include_voice.setChecked(False)
+            self.study_choice.setCurrentIndex(0)
         theme = plan.get("songbook") or {}
         self.theme_picker.setCurrentIndex(max(0, self.theme_picker.findData(theme.get("id"))))
         self.theme_mode.setCurrentIndex(max(0, self.theme_mode.findData(theme.get("mode"))))
         self.idea.setText(plan.get("idea", ""))
-        self.idea.setCursorPosition(0)
         self.preset_picker.setCurrentIndex(next((i for i in range(1,self.preset_picker.count())
             if (self.preset_picker.itemData(i) or {}).get("idea")==self.idea.text()),0))
         mutes = E.mix_mutes(plan)
@@ -4028,18 +4335,39 @@ class BeatMakerPanel(QScrollArea):
             return gen, plan, bundle, self.takes if choice >= 0 else [], choice
         run_task(job, self._show, self._err, lambda t, f: self._progress(t, f))
 
+    def _rating_buttons(self, *_):
+        mix = self.rate_focus.currentData() == "mix"
+        self.like.setText("Learn" if mix else "Like")
+        self.dislike.setText("Forget" if mix else "Dislike")
+        self.like.setToolTip("Save this genre’s fader balance on this PC, up to 3 dB per part."
+                             if mix else "Use more of this in future beats")
+        self.dislike.setToolTip("Clear only this genre’s saved fader balance. This take stays the same."
+                                if mix else "Use less of this in future beats")
+        available = self.rate_focus.currentData() not in self._rated_choices
+        self.like.setEnabled(available)
+        self.dislike.setEnabled(available)
+
     def rate(self, liked):
-        if not self.plan:
+        focus = self.rate_focus.currentData()
+        if not self.plan or focus in self._rated_choices:
             return
-        self.brain.rate(self.plan, liked)
+        try:
+            target = dict(self.plan, gains=self._gains(), mixer=self._mixer()) if focus == "mix" else self.plan
+            description = self.brain.rate(target, liked, focus=focus)
+        except (OSError, ValueError) as error:
+            self._status(f"Rating unchanged · {error}")
+            return
+        if focus != "mix":
+            self._rated_choices.add(focus)
+        self._rating_buttons()
         glass.flash(self.like if liked else self.dislike, theme.TEAL if liked else theme.RED, 24)
-        self.like.setEnabled(False)
-        self.dislike.setEnabled(False)
         self._update_brain()
+        message = ("More" if liked else "Less") + " like this · " + self.rate_focus.currentText()
+        if focus == "mix":
+            message = self.plan["style"].replace("_", " ").title() + (" · Mix learned" if liked else " · Mix forgotten")
         if self.win and hasattr(self.win, "toast") and hasattr(self.win.toast, "show_message"):
-            self.win.toast.show_message("Beat Brain will lean this way" if liked else
-                                        "Beat Brain will steer away from this")
-        self._status("Thanks! The Beat Brain learned from your rating.")
+            self.win.toast.show_message(message)
+        self._status(message + (" · " + description if description else ""))
 
     def save_to_library(self):
         if not self.plan or self.mix is None:
@@ -4182,6 +4510,11 @@ class BeatMakerPanel(QScrollArea):
         p.a4 = 440.
         from ..core.automatch import lock_beat
         lock_beat(p, "Beat Maker")
+        chart = getattr(getattr(self, "_unit_proc_stems", None), "flow", None)
+        p.beat_flow = flow_coach.bind(chart, list(ids))
+        from ..core.beatgen import project_beat
+        keep = self.keep_project_beat.isChecked()
+        p.beat_plan = project_beat.capture(self.plan) if keep else None
         self.preview_btn.setChecked(False)
         if self.win and hasattr(self.win, "auto"):
             self.win.auto.sync()
@@ -4203,7 +4536,9 @@ class BeatMakerPanel(QScrollArea):
         self._status(f"Added '{self.plan['title']}' to the song ({'stems' if as_stems else 'one track'})"
                      + (", muted the old beat" if mute_old else "")
                      + (", included in Solo" if solo else "")
-                     + (f", placed {placed_markers} section markers" if placed_markers else "") + ". Undo with Ctrl+Z.")
+                     + (f", placed {placed_markers} section markers" if placed_markers else "") + ". Undo with Ctrl+Z."
+                     + (" Editable beat saved with song." if p.beat_plan else
+                        " Save .sibbeat separately to reopen this performance." if keep else ""))
         glass.flash(self.add_btn, theme.TEAL, 24)
 
     def export_stems_folder(self):
@@ -4265,37 +4600,199 @@ class BeatMakerPanel(QScrollArea):
             self._status(f"Saved {os.path.basename(path)}: open it in any DAW")
 
     # ------------------------------------------------------------------ brain
+    def _study_change(self, op, value=None):
+        from ..core.beatgen import study_book
+        if self._busy_now:
+            return
+        try:
+            count = study_book.change(self.brain, op, value, persist=True)
+        except (OSError, ValueError, TypeError) as exc:
+            self._update_brain()
+            QMessageBox.warning(self, "Beat Director", str(exc))
+            return
+        self._update_brain()
+        if op in ("import", "save", "library"):
+            self._status(f"Director studies saved · {count}" if count else "No new studies to add.")
+        return count
+
+    def _teach_takes(self):
+        if self._busy_now or not self.plan or len(self.takes) != 3 or self.take_index < 0:
+            return
+        if (self.sequencer.has_pending() or
+                any(self.pianoroll.has_pending(part) for part in E.PARTS if part != "drums")):
+            self._status("Apply or undo pending drum and note edits before comparing takes.")
+            return
+        from .take_lesson import TakeLesson
+        plans = list(self.takes)
+        plans[self.take_index] = dict(self.plan, gains=self._gains(), mixer=self._mixer())
+        dialog = TakeLesson(self, plans, self.brain)
+        try:
+            dialog.exec()
+            if dialog.changed:
+                self._update_brain()
+                self._status("Updated local preferences. Your takes are unchanged.")
+        finally:
+            dialog.deleteLater()
+
+    def _study_take(self):
+        if self._busy_now or not self.plan:
+            return
+        if (self.sequencer.has_pending() or
+                any(self.pianoroll.has_pending(part) for part in E.PARTS if part != "drums")):
+            message = "Apply or undo pending drum and note edits before studying this beat."
+        else:
+            target = dict(self.plan, gains=self._gains(), mixer=self._mixer())
+            count = self._study_change("take", target)
+            if count is None:
+                return
+            message = (f"Study {len(self._study_rows)} saved. Choose it above to direct a new song."
+                       if count else "This beat is already in your studies.")
+        self.study_result.setText(message)
+        self.study_result.show()
+        self._status(message)
+
+    def _save_study(self):
+        if self.ref:
+            count = self._study_change("save", self.ref[0])
+            if count is not None:
+                self.teach.setText("Study saved" if count else "Study already saved")
+
+    def _import_studies(self):
+        from ..core.beatgen import study_book
+        path, _ = QFileDialog.getOpenFileName(self, "Import studies", "", "Director studies (*.sibstudy.json)")
+        if not path:
+            return
+        try:
+            with open(path, "rb") as source:
+                text = source.read(study_book.MAX_BYTES+1)
+        except OSError as exc:
+            QMessageBox.warning(self, "Beat Director", str(exc))
+            return
+        self._study_change("import", text)
+
+    def _export_studies(self):
+        from PySide6.QtCore import QIODevice, QSaveFile
+        from ..core.beatgen import study_book
+        path, _ = QFileDialog.getSaveFileName(self, "Export studies", "Director.sibstudy.json",
+                                              "Director studies (*.sibstudy.json)")
+        if not path:
+            return
+        if not path.lower().endswith(".sibstudy.json"):
+            path += ".sibstudy.json"
+            if os.path.exists(path) and QMessageBox.question(
+                    self, "Export studies", "Replace the existing study file?") != QMessageBox.Yes:
+                return
+        try:
+            payload = study_book.export_text(self.brain).encode("utf-8")
+            dest = QSaveFile(path)
+            if (not dest.open(QIODevice.WriteOnly) or dest.write(payload) != len(payload)
+                    or not dest.commit()):
+                raise OSError(dest.errorString())
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Beat Director", str(exc))
+            return
+        self._status("Exported anonymous Director studies.")
+
+    def _forget_study(self):
+        number = self.study_choice.currentData()
+        row = self._selected_study()
+        if not row or self._busy_now:
+            return
+        message = (f"Forget only Study {number} on this PC?\n\n{self.study_preview.text()}\n\n"
+                   "Later studies will be renumbered. Ratings and saved beats will stay.")
+        if QMessageBox.question(self, "Beat Director", message, QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.No) != QMessageBox.Yes:
+            return
+        if self.study_choice.currentData() != number or self._selected_study() != row:
+            self._status("Study selection changed. Choose the study again.")
+            return
+        if self._study_change("remove", dict(number=number, expected=row)) is not None:
+            self.teach.setText("Save as a Director study")
+            self._status(f"Forgot Study {number} on this PC.")
+
+    def _forget_studies(self):
+        if QMessageBox.question(self, "Beat Director",
+                                "Forget all studies on this PC? Ratings and saved beats will stay.",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            if self._study_change("forget") is not None:
+                self.teach.setText("Save as a Director study")
+
+    def _learn_files(self):
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Choose complete songs for Beat Director", "",
+            "Audio (" + " ".join(f"*{e}" for e in audio_io.AUDIO_EXTENSIONS) + ")")
+        if files:
+            self._learn_songs(files)
+
     def learn_library(self):
         from ..core import beats as BL
-        from ..core.beatgen import reference as R
-        metas = BL.list_beats()
-        if not metas:
-            QMessageBox.information(self, "Beat Brain", "Your Beat Library is empty. Add beats in the Beats tab first.")
+        rows = list(BL.list_beats())
+        if rows:
+            self._learn_songs(rows, resolve=BL.audio_path)
+        else:
+            QMessageBox.information(self, "Beat Director",
+                                    "Your Beat Library is empty. Use Study audio files to choose songs on this PC.")
+
+    def _cancel_study(self):
+        if self._study_event:
+            self._study_event.set()
+            self.cancel_study.setText("Cancelling after this file…")
+            self.cancel_study.setEnabled(False)
+
+    def _learn_songs(self, items, *, resolve=None):
+        from threading import Event
+        from . import study_audio
+        from ..core.beatgen import director_memory, study_book
+        if self._busy_now:
             return
-        self._busy(True, "Learning from your beats…")
-        brain = self.brain
+        prior = study_book.guides(self.brain)
+        if len(prior) >= director_memory.LIMIT:
+            QMessageBox.information(self, "Beat Director", "All 48 study slots are full.")
+            return
+        self._busy(True, "Studying complete songs…")
+        stop = self._study_event = Event()
+        self.cancel_study.setText("Cancel study")
+        self.cancel_study.setEnabled(True)
+        self.cancel_study.show()
+        self.study_result.hide()
+        self.ensureWidgetVisible(self.cancel_study)
 
         def job(task):
-            n = 0
-            for i, meta in enumerate(metas):
-                task.report(f"Listening to {meta.get('name', 'beat')} ({i + 1}/{len(metas)})…", i / len(metas))
-                try:
-                    x = BL.load_preview(meta, 22050, seconds=90)
-                    feats, _ = R.analyse(x, 22050)
-                    brain.learn_reference(feats, meta.get("name", ""))
-                    n += 1
-                except Exception:
-                    continue
-            return n
+            return study_audio.collection(items, prior, resolve=resolve, progress=task.report,
+                                          cancelled=stop.is_set)
 
-        def done(n):
+        def finished():
+            self._study_event = None
+            self.cancel_study.hide()
             self._busy(False)
-            self._update_brain()
-            self._status(f"Beat Brain learned from {n} beats in your library")
-        run_task(job, done, self._err, lambda t, f: self._progress(t, f))
+
+        def failed(message):
+            finished()
+            self._err(message)
+
+        def done(result):
+            finished()
+            if result is None or stop.is_set():
+                message = "Study cancelled. No songs added."
+            else:
+                fresh, counts = result
+                count = self._study_change("library", fresh)
+                if count is None:
+                    return
+                message = f"Added {count} studies"
+                if counts["duplicate"]:
+                    message += f" · {counts['duplicate']} already saved"
+                if counts["skipped"]:
+                    message += f" · {counts['skipped']} unreadable, over 8 minutes or missing a clear form"
+                if counts["remaining"]:
+                    message += f" · {counts['remaining']} left out at the 48-study limit"
+            self.study_result.setText(message)
+            self.study_result.show()
+            self.ensureWidgetVisible(self.study_result)
+            self._status(message)
+        run_task(job, done, failed, self._progress)
 
     def forget(self):
-        if QMessageBox.question(self, "Beat Brain", "Forget everything the Beat Brain learned? This can't be undone.") \
-                == QMessageBox.Yes:
-            self.brain.forget()
-            self._update_brain()
+        if QMessageBox.question(self, "Beat Brain",
+                                "Reset ratings, earlier examples and recent takes? Studies and saved faders will stay.") == QMessageBox.Yes:
+            self._study_change("reset")
