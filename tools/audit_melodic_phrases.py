@@ -51,6 +51,20 @@ def survey(style, start, count):
     return dict(style=style, start=start, takes=count, charts=len(charts), **totals, review=review)
 
 
+def preset_options(row, seed):
+    preset = {**workstation.PRESET_DEFAULTS, **row}
+    # Same settings as the phone's preset comparison.
+    opts = dict(idea=row["idea"], seed=seed, beat_vocals=False, environment="off", palette="session",
+                vocal_pocket=True, density="balanced", length="auto_song")
+    for k in ("style", "mood", "emotion", "arc", "flow", "progression", "chord_rhythm", "bpm"):
+        if preset[k]:
+            opts[k] = preset[k]
+    for k in ("humanize", "glide", "swing", "drive", "energy"):
+        if preset[k] >= 0 and not (k == "energy" and preset[k] == 100):
+            opts["bass_drive" if k == "drive" else k] = preset[k]/100
+    return opts
+
+
 def full_songs(start, count):
     """Check the written hook, then count prolonged minor seconds in the actual arrangement."""
     from itertools import combinations
@@ -74,18 +88,8 @@ def full_songs(start, count):
     totals, review = {}, []
     for run in range(count):
         for i, row in enumerate(workstation.PRESETS):
-            preset = {**workstation.PRESET_DEFAULTS, **row}
-            # Same settings as the phone's preset comparison.
             seed = start+113*run+i
-            opts = dict(idea=row["idea"], seed=seed, beat_vocals=False, environment="off", palette="session",
-                        vocal_pocket=True, density="balanced", length="auto_song")
-            for k in ("style", "mood", "emotion", "arc", "flow", "progression", "chord_rhythm", "bpm"):
-                if preset[k]:
-                    opts[k] = preset[k]
-            for k in ("humanize", "glide", "swing", "drive", "energy"):
-                if preset[k] >= 0 and not (k == "energy" and preset[k] == 100):
-                    opts["bass_drive" if k == "drive" else k] = preset[k]/100
-            plan, = workstation.compose(False, **opts)
+            plan, = workstation.compose(False, **preset_options(row, seed))
             score, _ = engine.arrange(plan)
             row_stats = inspect(plan)
             row_stats["sustained_minor_seconds"] = sum(rubs(score[a], score[b])

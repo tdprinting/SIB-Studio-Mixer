@@ -369,7 +369,9 @@ def _answer_comp(plan, bar, grip, fretted, play, stop, front, bottom, swing):
         return False
     picking = (plan.get("guitar") or {}).get("mode") if guitar else None
     broken = picking == "pick" or (picking != "strum" and rhythm in ("broken", "arp"))
-    if plan["style"] != "pop" and not (plan["style"] == "melodic_trap" and broken):
+    joined = plan["design"].get("voice_leading") == 1
+    anthem = joined and (plan.get("rap") or {}).get("color") == "anthem"
+    if not anthem and plan["style"] != "pop" and not (plan["style"] == "melodic_trap" and broken):
         return False
     hook = bar.role in ("Hook", "Loop", "Loop A", "Loop B")
     quiet = bar.role in ("Verse", "Outro", "Pre-Hook") or plan.get("density") == "open"
@@ -391,6 +393,13 @@ def _answer_comp(plan, bar, grip, fretted, play, stop, front, bottom, swing):
         pulse = [s for s in pulse if s < (9 if front else 12)]
     pulse = [s for s in pulse if s+1.15 < stop]
     last = None
+    colors, covered = [], set()
+    if joined and broken and front and bottom and bar.root_pc is not None:
+        # If the band already plays root and fifth, let a spare finger
+        # give the chord its major/minor quality on the same attack.
+        covered = {pitch % 12 for a, b, pitch in front+bottom if b-a >= 1.25}
+        if bar.root_pc in covered:
+            colors = [k for k in grip if (k-bar.root_pc) % 12 in (3, 4) and k % 12 not in covered]
     for j, step in enumerate(pulse):
         onset = drums.apply_swing(step, swing)
         dyad = step == 0 or step == 8
@@ -415,6 +424,12 @@ def _answer_comp(plan, bar, grip, fretted, play, stop, front, bottom, swing):
                 tone = [different[-1] if top else different[(len(different)-1)//2]]
         else:
             tone = choices[:3] if dyad else choices[-2:]
+        if colors:
+            if (len(tone) == 1 and tone[0] % 12 in covered and tone[0] % 12 not in bar.guides
+                    and colors[0] in choices and _cost(colors[0], front, bottom, onset, end) < 7.):
+                tone = colors[:1]
+            if colors[0] in tone:
+                colors = []
         accent_v = (-4 if quiet else 0) + (0 if not step else -3 if step == accent else -7)
         # Weight is expressed in MIDI velocity, with a softer upstroke.
         play(tone, step, end, accent_v-(4 if collides else 0), up=guitar and step % 4 != 0)
@@ -567,7 +582,7 @@ def _modern_comp(plan, bar, grip, strings, play, stop):
     return False
 
 
-def _answer_after_lead(notes, fingers, chart, front, swing):
+def _answer_after_lead(notes, fingers, chart, front, swing, *, compound=False):
     """Keep the chord color. Place a clashing inner voice in the next gap."""
     changed = False
     for j, (t, d, key, velocity) in enumerate(notes):
@@ -579,10 +594,21 @@ def _answer_after_lead(notes, fingers, chart, front, swing):
         stop = start+d
         # A major seventh under a root or a ninth under a minor third
         # can be a fine chord, yet beat audibly in the same octave.
-        clear = max((b for a, b, pitch in front[bar] if abs(key-pitch) == 1
-                     and min(b, stop)-max(a, start) >= 1.5), default=0.)
-        if not clear:
+        # The same rub a ninth apart is exposed when the inner voice
+        # sustains under a lead. Keep passing notes and wider colors.
+        rubs = (1, 13) if compound else (1,)
+        held = [(a, b) for a, b, pitch in front[bar] if abs(key-pitch) in rubs
+                and min(b, stop)-max(a, start) >= 1.5]
+        if not held:
             continue
+        if compound and stop <= 16:
+            # When the lead arrives late, the accompanist can lift the
+            # offending finger. Keep the attack and all other strings.
+            ring = min(a for a, _ in held)-start
+            if ring >= 2.2:
+                notes[j] = t, round(ring-.12, 5), key, velocity
+                continue
+        clear = max(b for _, b in held)
         # Don't move a solo pickup, add a new stroke, or occupy a drop.
         # Preserve the real string and the other fingers of the grip.
         at = next((s for s in range(2, 16, 2) if drums.apply_swing(s, swing) >= clear-.06), None)
@@ -592,7 +618,7 @@ def _answer_after_lead(notes, fingers, chart, front, swing):
         end = min(chart[bar][0].cut, max(stop, onset+1.5))
         if onset > stop+.55 or end-onset < 1.4 or stop > 16:
             continue
-        if any(abs(key-pitch) <= 1 and min(b, end)-max(a, onset) > .15
+        if any((key == pitch or abs(key-pitch) in rubs) and min(b, end)-max(a, onset) > .15
                for a, b, pitch in front[bar]):
             continue
         string = fingers.get((t, key))
@@ -620,6 +646,8 @@ def arrange(plan, output, chart, *, gestures=None):
     duet = guitar.active(plan, "melody") and plan["guitar"].get("mode") in ("auto", "pick")
     bows = plan["sounds"]["chords"] in _BOWS and plan.get("style") != "country"
     slow = plan["sounds"]["chords"] in key_answers._SLOW
+    phrased = (plan["design"].get("period") == 1 or plan["design"].get("voice_leading") == 1
+               and (plan.get("rap") or {}).get("color") == "anthem")
     track = output["chords"]
     source = [[] for _ in chart]
     for row in track:
@@ -772,7 +800,7 @@ def arrange(plan, output, chart, *, gestures=None):
                 play(*stroke, ring=country_player.treble_release(plan, bar, stroke, front[i]))
             continue
         if i not in solos:
-            if plan["design"].get("period") == 1:
+            if phrased:
                 if (not gesture and not plan["design"].get("lean") and plan.get("take") != "Space"
                         and not plan.get("vocal_hook") and plan.get("chord_rhythm") != "stabs"
                         and _answer_comp(plan, bar, grip, strings, play, stop, front[i], bottom[i], swing)):
@@ -885,9 +913,10 @@ def arrange(plan, output, chart, *, gestures=None):
                     any(key == thumb and a <= .5 and min(d, b)-a >= 2 for a, b, key in bottom[i])):
                 del notes[first]
                 del fingers[t, thumb]
-    if (plan["design"].get("period") == 1 and not plan.get("edited_parts")
+    if (phrased and not plan.get("edited_parts")
             and not plan.get("vocal_hook") and not plan.get("custom_sections")):
-        _answer_after_lead(notes, fingers, chart, front, swing)
+        _answer_after_lead(notes, fingers, chart, front, swing,
+                           compound=plan["design"].get("voice_leading") == 1)
     track[:] = notes
     if hasattr(track, "fingers"):
         track.fingers = fingers

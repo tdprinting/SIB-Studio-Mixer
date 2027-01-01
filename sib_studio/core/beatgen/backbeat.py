@@ -90,6 +90,42 @@ def recording(plan):
     return style(plan)
 
 
+def orchestrate(plan, bar, kit):
+    """Choose which hand plays the existing accents. Never double a stroke."""
+    design = plan["design"]
+    if (design.get("auto_hands") != 1 or design.get("backbeat") != "written"
+            or bar.role not in ("Loop", "Loop A", "Loop B", "Hook") or bar.cut < 16
+            or plan.get("take") == "Space" or plan.get("density") != "balanced"
+            or design.get("omit_hits") or design.get("section_parts")
+            or plan.get("custom_sections") or plan.get("vocal_hook") or not available(plan)
+            or plan.get("rhythm", {}).get("fills") != "auto"):
+        return kit
+    # The same stick pattern is recognizable on every visit, including
+    # when the kit is recast. Keep verse cross-sticks, fills and ghosts.
+    mode = (plan["rhythm"]["seed"]//19) % 6
+    if not mode or plan["style"] != "rnb" and (mode > 2 or plan["rhythm"].get("soft_snare")):
+        return kit
+    played = []
+    for t, name, level in kit:
+        step = round(t)
+        if level >= 70 and abs(t-step) <= .16:
+            if plan["style"] == "rnb" and step in (4, 12) and name == "clap":
+                # State the two and four. A short stick or muted shell on
+                # two leaves the wider clap to lift the end of the measure.
+                if mode in (1, 2) and step == 4:
+                    name, level = "rim", round(.84*level)
+                elif mode in (3, 4) and (step == 4 or bar.i % 4 != 3):
+                    name, level = "snare", round(level*(.86 if step == 4 else .95))
+                elif mode == 5 and step == 12:
+                    name, level = "snare", round(.94*level)
+            elif step == 8 and plan["style"] in ("trap", "melodic_trap"):
+                # Reverse the shell/palm roles together, so the drummer's
+                # fourth- or eighth-bar answer still sounds different.
+                name = {"clap": "snare", "snare": "clap"}.get(name, name)
+        played.append((t, name, level))
+    return played
+
+
 def play(mode, bar, kit):
     """Keep the written drummer's offsets, dynamics, breaks and hand rolls."""
     if mode == "written" or not kit:

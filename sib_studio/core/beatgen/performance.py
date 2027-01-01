@@ -101,8 +101,15 @@ def _divide(plan, score):
     main, guest = guitar.Notes(), guitar.Notes()
     main.solos.update(solos)
     main.fingers.update(getattr(score, "fingers", {}))
+    steel_chords = getattr(score, "steel_chords", {})
+    if (plan.get("design") or {}).get("voice_leading") == 1:
+        main.landings.update(getattr(score, "landings", {}))
     for row in score:
-        (guest if int(row[0]//16) in guest_bars else main).append(row)
+        owner = guest if int(row[0]//16) in guest_bars else main
+        owner.append(row)
+        key = (row[0], row[2])
+        if key in steel_chords:
+            owner.steel_chords[key] = steel_chords[key]
     return main, guest
 
 

@@ -741,7 +741,8 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         infer = False
     if root is None:
         root = p["root"] if p["root"] is not None else (ref.get("root") if ref and use_ref_tempo else None)
-    if root is None:
+    automatic_key = root is None
+    if automatic_key:
         root = rng.choice([0, 2, 4, 7, 9] if style=="country" else [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11])
     scale = (scale or p["scale"] or (ref.get("scale") if ref and use_ref_tempo else None) or (
         ("major" if seed % 2 == 0 else "minor") if is_anthem and (not mood_explicit or mood == "emotional")
@@ -995,6 +996,16 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         anthem_palette = ("add9", "7th", "sus2", "triad")
         c_quals = [anthem_palette[(seed + idx) % len(anthem_palette)] for idx in range(len(prog))]
 
+    # Apply this after every automatic writer, including a named sequence
+    # with no chord colors specified. Never rewrite the user's extensions.
+    if focused:
+        design["voice_leading"] = 1
+    if (design.get("voice_leading") == 1 or reroll_harmony and keep["design"].get("voice_leading") == 1):
+        if not (learned_prog or chart or chord_qualities or design.get("chord_request")
+                or design.get("omit_colors")):
+            c_quals = [chord_palette.available_color(style, scale, prog[i % len(prog)], q)
+                       for i, q in enumerate(c_quals)]
+
     drum_ev, kick_by_bar = D.make_pattern(kit_style, rng, loop_bars, grids, energy_val, fills=False, humanize=hum_val)
     drum_ev_v, kick_by_bar_v = D.make_pattern(kit_style, rng, loop_bars, grids, max(0.55, energy_val * 0.75),
                                               fills=False, humanize=hum_val)
@@ -1080,6 +1091,11 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
     if recorded and not bass_id:
         bass_id = S.session.bass_sound(style, idea or "", palette == "acoustic")
     use_808 = bass_id == "synth:808" if bass_id else st["has808"]
+    if (focused and automatic_key and use_808 and style in ("trap", "melodic_trap", "rnb")
+            and "bass" not in locked_sounds and "bass" not in design.get("omit_parts", ())
+            and sub_bass.request(idea)[1] and not learned_prog):
+        from . import bass_register
+        root = bass_register.low_key(root, scale, prog, seed)
     bass_kind = "808" if use_808 else "bass"
     bass = T.bass_line(root, scale, prog, loop_bars, kick_by_bar, rng, glide=glide_val,
                        style=bass_kind, beat_style=style)
@@ -1315,6 +1331,10 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         # casting would always lock the same guitar in the harmony slot.
         if chosen_band == "brushes" and guitarist["mode"] == "auto" and guitarist["comp"]:
             guitarist["mode"] = "pick"
+        if focused and preset_comp and snd["chords"] in guitar.SOUNDS:
+            # A preset can suggest a feel and still let a guitarist use
+            # a real fingering. An explicitly written rhythm stays locked.
+            guitarist["comp"] = True
         plan["guitar"] = guitarist
         if rap_plan:
             plan["rap"] = rap_plan
@@ -1366,6 +1386,10 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                                 manual_comp=not preset_comp and chord_rhythm not in (None, "", "auto"))
             if share_lead or "counter" in locked_sounds:
                 plan["design"]["manual_answer"] = 1
+            from . import song_pocket
+            accents = song_pocket.cues(plan)
+            if any(accents):
+                plan["design"]["hook_accents"] = accents
         if not (keep or sketch):
             settings = sends.configure(direction_text, players=snd,
                                        duck=density != "original" and songcraft.supported(plan))
@@ -1464,6 +1488,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
         if (asked_slide and plan["rhythm"]["sub"] and plan["density"] != "original"
                 and plan["sounds"]["drums"] != "kit:ref" and "bass" not in plan["design"].get("omit_parts", ())):
             plan["design"]["slide_request"] = 1
+        auto_hands = False
         if hi_hats.available(plan) and plan["density"] != "original":
             plan["design"]["hat_phrases"] = 1
             hats = "off" if p.get("no_hats") else hi_hats.request(idea)
@@ -1479,6 +1504,7 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                    backbeat.request(idea, excluded=p.get("omit_hits", ())))
             if hit or songcraft.supported(plan):
                 plan["design"]["backbeat"] = hit or "written"
+                auto_hands = focused and not hit and style in ("trap", "melodic_trap", "rnb")
             if hit and hit not in ("hooks", "written") and "omit_hits" in plan["design"]:
                 # The backbeat selector already replaces excluded hand strokes.
                 # A later change from the Sounds menu can bring them back.
@@ -1582,6 +1608,12 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                 plan["design"]["kick_answers"] = 1
             if density != "original" and song_flow.mode(plan) == "float" and plan["rhythm"]["sub"]:
                 plan["design"]["float_bass"] = 1
+        if auto_hands:
+            # Audition the actual pad before trading a hard snare for a
+            # clap. Freeze that choice so swapping kits keeps the score.
+            kit = S.session.KITS.get(plan["sounds"]["drums"].removeprefix("kit:"))
+            if style != "trap" or not kit or kit.clap != "stick":
+                plan["design"]["auto_hands"] = 1
         for option in songcraft.defaults(plan):
             plan = songcraft.change(plan, option, True)
         if not requested_breaks and not transitions:
@@ -2979,6 +3011,8 @@ def performance_changes(old, new):
             dirty.add("melody")
     if (old.get("design") or {}).get("bar_expression") != (new.get("design") or {}).get("bar_expression"):
         dirty.update(("melody", "counter"))
+    if (old.get("design") or {}).get("voice_leading") != (new.get("design") or {}).get("voice_leading"):
+        dirty.update(k for k in ("chords", "melody", "counter") if guitar.active(new, k))
     if (old.get("guitar") or {}).get("fret_touch") != (new.get("guitar") or {}).get("fret_touch"):
         dirty.update(k for k in ("melody", "counter") if guitar.active(new, k))
         if guest(new) in guitar.SOUNDS:
@@ -3065,7 +3099,7 @@ def score_changes(before, after):
     """Tuple equality alone misses changes to a singer, string or solo marker."""
     return {part for part in PARTS if before[part] != after[part] or any(
         getattr(before[part], key, None) != getattr(after[part], key, None)
-        for key in ("roles", "fingers", "solos", "landings"))}
+        for key in ("roles", "fingers", "solos", "landings", "steel_chords"))}
 
 
 def reusable_units(old, new, before, after, changed, cached):
@@ -3865,7 +3899,14 @@ def write_midi(plan, path):
     for ch, part in enumerate(("bass", "chords", "melody", "counter")):
         for j, (player, _, notes, swing, _) in enumerate(performance.players(plan, part, ev.get(part, []))):
             channel = (5 if part == "chords" else 4) if j else ch
-            instruments.append((channel, part, player["sounds"].get(part, ""), notes, swing))
+            sid = player["sounds"].get(part, "")
+            instruments.append((channel, part, sid, notes, swing))
+            if (sid == "live:pedalsteel" and part in ("melody", "counter")
+                    and (plan.get("design") or {}).get("voice_leading") == 1):
+                from . import pedal_steel
+                harmony = pedal_steel.partner_notes(notes, plan["bpm"])
+                if harmony:
+                    instruments.append((channel+4, part, sid, harmony, 0.))
     silent_voices = voices.vocal_parts(plan) & mix_mutes(plan)
     for ch, part, sid, notes, swing in instruments:
         rests = rests_for(part)
@@ -3956,7 +3997,7 @@ def write_midi(plan, path):
                     reset += 1  # retain the original delay on an uncut slide
                 msgs.append((reset, 2, bytes([0xE0 | ch, 0x00, 0x40])))
             msgs.append((t0 + dur_ticks, 0, bytes([0x80 | ch, m & 0x7F, 0])))
-        name = {4: "melody response", 5: "switch chords"}.get(ch, part)
+        name = "steel harmony" if ch in (6, 7, 8) else {4: "melody response", 5: "switch chords"}.get(ch, part)
         tracks.append(track(name, msgs, bytes([0xC0 | ch, program & 0x7F])))
     msgs = []
     rests = rests_for("drums")

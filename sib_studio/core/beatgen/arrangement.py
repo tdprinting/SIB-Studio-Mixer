@@ -1192,6 +1192,7 @@ def excerpt(score, spans):
         roles = getattr(track, "roles", None)
         fingers = getattr(track, "fingers", None)
         landings = getattr(track, "landings", {})
+        steel_chords = getattr(track, "steel_chords", {})
         clip = singing.Score() if roles is not None else guitar.Notes() if fingers is not None else []
         cursor = 0
         for start, length in spans:
@@ -1212,6 +1213,8 @@ def excerpt(score, spans):
                         clip.fingers[onset, note[1]] = fingers[t, note[1]]
                     if (t, note[1]) in landings:
                         clip.landings[onset, note[1]] = landings[t, note[1]]
+                    if (t, note[1]) in steel_chords:
+                        clip.steel_chords[onset, note[1]] = steel_chords[t, note[1]]
             cursor += length
         result[part] = clip
     return result
@@ -1245,6 +1248,7 @@ def _finish_hands(plan, output, chart):
     hits = []
     for i, (bar, _, _) in enumerate(chart):
         kit = hi_hats.offbeats(plan, timing, bar, bars[i])
+        kit = backbeat.orchestrate(plan, bar, kit)
         kit = backbeat.play(hand, bar, kit)
         hits.extend((i*16+t, name, v) for t, name, v in kit)
     output["drums"] = hits
@@ -1393,7 +1397,7 @@ def masked_score(plan, sections, *, capture_kit=None):
 
 def score(plan, sections, *, capture_kit=None, through_bar=None):
     """Arrange from immutable source bars. No global RNG or new notes on each replay."""
-    from . import bridge_theme, continuity, ending, hook_comp, pre_hook, production_mix, registers, studio_depth, verse_theme
+    from . import bass_register, bridge_theme, continuity, ending, hook_comp, pre_hook, production_mix, registers, studio_depth, verse_theme
     from . import phrase_development, phrase_direction, pocket_mix, vocal_backing
     from . import boom_pocket, country_phrasing, expression, key_answers, mandolin, song_bed, song_lead, song_pocket
     focused = song_lead.active(plan)
@@ -1457,7 +1461,8 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
     band = guide_band
     qualities = plan.get("chord_qualities") or ["auto"]
     last_chord = None
-    bass_destinations = [] if sub_bass.low(plan) and not written_kit else None
+    lead_bass = focused and bass_register.active(plan)
+    bass_destinations = [] if (sub_bass.low(plan) and not written_kit or lead_bass) else None
     for index,(role,size,energy,parts) in enumerate(sections):
         if through_bar is not None and len(chart) >= through_bar:
             break
@@ -1765,6 +1770,7 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
         # One written phrase owns the foreground. Retain deliberate opt-ins
         # and expression without re-composing it after the rhythm is set.
         registers.lead(plan, output, chart)
+        song_lead.resolve_pickups(plan, output["melody"], chart)
         registers.replies(plan, output)
         # A manual accompaniment may change inversion. Write the bridge
         # first so that the keyboard makes room for the featured player
@@ -1849,6 +1855,8 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
                 notes[:] = performance._releases(plan, part, notes, notes, sw, form=sections)
     registers.keyboards(plan, output, chart)
     output["bass"] = sub_bass.place(plan, output["bass"], bass_destinations)
+    if lead_bass:
+        output["bass"] = bass_register.place(plan, output["bass"], chart, bass_destinations)
     if bed:
         song_bed.arrange(plan, output, chart, gestures=gestures)
     if shifts.get("bass") and "bass" not in plan.get("edited_parts", ()):
@@ -1866,4 +1874,7 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
     if plan["design"].get("country_groove") == 1:
         from . import country_player
         country_player.mark_electric(plan, output["melody"], chart)
+    if plan["design"].get("voice_leading") == 1:
+        from . import pedal_steel
+        pedal_steel.mark_chords(plan, output, chart)
     return output, offset//16

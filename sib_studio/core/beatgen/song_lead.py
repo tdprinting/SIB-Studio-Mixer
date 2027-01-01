@@ -155,7 +155,18 @@ def _rhythm(plan, rng, lean):
         rest = min(10, answer + rng.choice((distance, 4, 6)))
         if rest >= answer + 2:
             tail.append(rest)
-    return _accent(plan, head, tail, lean)
+    head, tail = _accent(plan, head, tail, lean)
+    if (plan["design"].get("voice_leading") == 1 and not lean and style in (*RAP, *SOUL)
+            and not any(t % 4 == 0 for t in head + tail)):
+        # A displaced call can keep all its syncopation. Let one note of
+        # the answer land on a pulse. Keep at least an eighth between notes.
+        pulse = (4, 8, 0) if pocket == "late" else (0, 4, 8)
+        choices = [(abs(tail[0]-t), t) for t in pulse if len(tail) == 1 or t+2 <= tail[1]]
+        if choices:
+            distance, at = min(choices, key=lambda item: item[0])
+            if distance <= 2:
+                tail = [at, *tail[1:]]
+    return head, tail
 
 
 def _accent(plan, head, tail, lean):
@@ -460,6 +471,9 @@ def write(plan):
         from . import melodic_period
         lead = melodic_period.country_phrase(plan, lead, notes, chords, lean, short)
     _pickup(plan, lead, chords, notes.values())
+    if (not band and not lean and not sustained and plan["design"].get("period") == 1
+            and plan["design"].get("voice_leading") == 1 and plan["style"] in (*RAP, *SOUL, "pop")):
+        lead = melodic_period.lead_in(lead, notes, chords, plan["seed"], plan["bpm"])
     if band:
         from . import drums
         return phrases.swing_releases(country_lines.place_hook(plan, lead), drums.swing_for(plan))
@@ -656,6 +670,36 @@ def line(plan, bar, notes, target, parts, changed, *, sung=False, previous=None)
                 if 0 < abs(pitch-m) <= 4 and 0 < n-s-d < min(1., .24*(n-s)):
                     line[j] = (s, round(max(d, n-s-.08), 3), m, v)
     return line
+
+
+def resolve_pickups(plan, track, chart):
+    """If a section rests through the resolution, land on the current chord.
+
+    A two-bar hook may become a single note of a verse. Check the actual
+    successor, including any changed chord. Leave long tensions, intentional
+    solos and every note of an edited melody alone.
+    """
+    design = plan["design"]
+    if (design.get("period") != 1 or design.get("voice_leading") != 1 or not track
+            or "melody" in plan.get("edited_parts", ()) or plan.get("vocal_hook")
+            or design.get("section_parts") or plan.get("custom_sections")):
+        return
+    bounds = registers.lead_bounds(plan["sounds"]["melody"])
+    solos = getattr(track, "solos", ())
+    for j, (t, d, key, v) in enumerate(track):
+        if not t % 4 or d > 3.4:
+            continue
+        i = int(t//16)
+        bar, target, _ = chart[i]
+        if (i in solos or bar.role not in (*_CHORUS, "Verse") or not target
+                or key % 12 in target):
+            continue
+        if j+1 < len(track):
+            at, _, landing, _ = track[j+1]
+            if (0 < at-t <= 4 and abs(landing-key) in (1, 2)
+                    and landing % 12 in chart[int(at//16)][1]):
+                continue
+        track[j] = (t, d, phrases.nearest(key, target, *bounds), v)
 
 
 def handover(plan, line):

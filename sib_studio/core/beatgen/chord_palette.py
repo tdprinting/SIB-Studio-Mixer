@@ -289,12 +289,30 @@ def arrange(style, scale, progression, original, seed, wanted=None, blocked=(), 
     return result
 
 
+def available_color(style, scale, degree, quality):
+    """Avoid an automatic flat ninth ringing against this particular root.
+
+    A diatonic second over V in natural minor is a half step, even if an
+    earlier chord could use a whole-step suspension. Keep the degree and
+    use its triad or seventh. Explicit colors are handled by the caller.
+    """
+    color = theory._quality(degree, style, 3, quality)
+    fallback = {"9th": "7th", "6/9": "6th", "add9": "triad", "sus2": "triad"}
+    if color in fallback:
+        step = theory.degree_pitch(0, scale, degree+1) - theory.degree_pitch(0, scale, degree)
+        if step == 1:
+            return fallback[color]
+    return quality
+
+
 def substitution(plan, degree, original):
     """Keep a general voicing request through a bridge or verse key change."""
     design = plan.get("design") or {}
     wanted = design.get("chord_request")
     blocked = design.get("omit_colors")
     if not (wanted or blocked):
+        if design.get("voice_leading") == 1:
+            return available_color(plan["style"], plan["scale"], degree, original)
         return original
     return arrange(plan["style"], plan["scale"], [degree], [original],
                    plan["arrangement_seed"]+degree, wanted, blocked or (), automatic=False)[0]

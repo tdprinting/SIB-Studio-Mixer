@@ -33,8 +33,19 @@ Open Lyrics online once to cache its dictionary before working offline.
 - For a rendered beat, choose **Beat and lyrics · ZIP**, extract the archive on Windows and open **Song.sibproj**. The package contains the stereo beat, a lead vocal track, the lyric sheet and a separate editable beat plan.
 - Transfers are file-based. Drafts and edits do not sync automatically.
 
-Mobile runs the 1.34 beat engine locally. For travel, open **Offline** and download the instruments
+Mobile runs the 1.35 beat engine locally. For travel, open **Offline** and download the instruments
 over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.
+
+## New in 1.35
+
+Use **Spacious** or **Balanced** for the new arrangements. Start with **Night orbit** to hear the bass and kick pick up a repeated guitar accent, or **Daybreak** for a quieter country arrangement. Each take can choose a different way to support the tune.
+
+- The lead can approach a chord by step. A reply listens for the last lead note and leaves a path back. Held guitar and keyboard parts can release a note that crowds the tune.
+- The kick and bass can catch a repeated accent together. Hi-hats can open and close around a phrase. Country shuffles leave room for the guitar and brushes.
+- Pianos respond to touch and keep more of their level in mono. A steel-style bend can hold a second note from the current chord, including in a MIDI export.
+- Studio Finisher still mixes new beats automatically. Older beat files retain their original arrangements. Singing and ambience remain opt-in.
+
+[Listening examples, musical decisions and reproducible checks](docs/HANDOFF_135.md)
 
 ## New in 1.34
 

@@ -6,6 +6,46 @@ import numpy as np
 from . import drums, guitar, studio_depth, theory
 
 
+def _two_strings(plan):
+    design = plan.get("design") or {}
+    return (design.get("nashville_90s") == 1 or
+            design.get("nashville_strum") == 1 and plan.get("style") == "country")
+
+
+def mark_chords(plan, output, chart):
+    """Attach the sounding chord before a preview cuts or moves any bars."""
+    if not _two_strings(plan):
+        return
+    for part in ("melody", "counter"):
+        track = output[part]
+        guest = part == "melody" and (plan.get("vocal_hook") or {}).get("sound") == "live:pedalsteel"
+        if plan["sounds"].get(part) != "live:pedalsteel" and not guest:
+            continue
+        if not isinstance(track, guitar.Notes):
+            if guest and part not in plan.get("edited_parts", ()):
+                output[part] = guitar.Notes()
+                output[part].extend(track)
+                track = output[part]
+            else:
+                continue
+        for t, _, m, *_ in track:
+            bar = int(t//16)
+            if 0 <= bar < len(chart):
+                pcs = chart[bar][1]
+                # A full scale is a fallback for a missing chord, not a grip.
+                track.steel_chords[t, m] = tuple(sorted(pcs)) if len(pcs) < 7 else ()
+
+
+def _lower_string(m, pcs, bend, previous):
+    """Prefer a third under the lead, keeping a common string when possible."""
+    candidates = [m-d for d in (4, 3, 5, 7, 8, 9) if m-d >= 55 and (m-d) % 12 in pcs]
+    # Give a moving string clearance from the stationary one. Drop out if
+    # the only possible approach starts a half step above the lower string.
+    return min((p for p in candidates if m+bend-p > 1),
+               key=lambda p: abs(m-p-4) + (.62*abs(previous-p) if previous else 0.),
+               default=0)
+
+
 def perform(plan, part, score, feel, strength):
     """Pick, then bring the note up with the volume pedal as the bar settles."""
     from . import performance
@@ -17,10 +57,9 @@ def perform(plan, part, score, feel, strength):
     from . import song_lead
     design = plan.get("design") or {}
     precise_tuning = design.get("mix_pass") == 1
-    e9_chordal = (
-        design.get("nashville_90s") == 1
-        or (design.get("nashville_strum") == 1 and plan.get("style") == "country")
-    ) and part in ("melody", "counter")
+    e9_chordal = _two_strings(plan)
+    phrased = design.get("voice_leading") == 1
+    harmony = getattr(score, "steel_chords", {})
     picked = song_lead.active(plan) and design.get("phrase_dynamics") == 1
     round_pickup = picked and design.get("country_performance") == 1
     step = 15./plan["bpm"]
@@ -42,19 +81,28 @@ def perform(plan, part, score, feel, strength):
         start = max(0., drums.apply_swing(t, swing)+drift/step)
         seconds = d*step
         if e9_chordal:
-            # Real Paul Franklin E9 Nashville Pedal Steel: keep take 1-to-1 with score
-            # while embedding the stationary harmonic partner string in Touch.partner
-            # so play() sounds BOTH strings simultaneously (stationary partner + A/B pedal bend)!
-            bar_idx = int(t // 16) % loop_bars
-            pcs = bar_chords.get(bar_idx) or scale
-            do_bend = config["bends"] and seconds >= 0.42
-            bend_from = (-2.0 if (m - 2) % 12 in scale else -1.0) if do_bend else 0.0
-            spd = min(0.32, max(0.16, seconds * 0.28)) if do_bend else 0.0
+            # Keep the editable melody one note per gesture. Its stationary
+            # string is attached to the touch, including in a hook excerpt.
+            pcs = harmony.get((t, m), bar_chords.get(int(t//16) % loop_bars) or scale)
+            do_bend = config["bends"] and seconds >= .42
+            if phrased and not config.get("feature"):
+                # Let the first arrival sing. Pick short replies and
+                # repeated tones straight, then lean into a later cadence.
+                do_bend = (do_bend and m % 12 in pcs and start-last_slide >= 7.75
+                           and (not take or m != take[-1][2] or start-take[-1][0] >= 12))
+            if do_bend:
+                last_slide = start
+            bend_from = (-2. if (m-2) % 12 in scale else -1.) if do_bend else 0.
+            spd = min(.32, max(.16, seconds*.28)) if do_bend else 0.
             partner = 0
-            if seconds >= 0.32:
-                partners = [p for p in range(m - 7, m - 2) if p % 12 in pcs and p >= 55]
-                if partners:
-                    partner = min(partners, key=lambda p: (abs((m - p) - 4), abs((m - p) - 5)))
+            if seconds >= .32:
+                if phrased:
+                    previous = take[-1][4].partner if take and start-take[-1][0] < 12 else 0
+                    partner = _lower_string(m, pcs, bend_from, previous)
+                else:
+                    partners = [p for p in range(m-7, m-2) if p % 12 in pcs and p >= 55]
+                    if partners:
+                        partner = min(partners, key=lambda p: (abs((m-p)-4), abs((m-p)-5)))
             lead_touch = guitar.Touch(
                 1, "pedal" if do_bend else "steel", bend_from, spd,
                 0.042 if seconds >= 0.45 else 0.0, rng.uniform(4.4, 4.9),
@@ -85,6 +133,10 @@ def perform(plan, part, score, feel, strength):
                 wait = 12. if wide else 7.75
                 glide = (seconds >= .36 and (not wide or
                          (seconds >= .61 and length*step > .35 and start-last_wide >= 28.)))
+            if phrased and max(pitch, m) >= 74 and abs(distance) >= 4 and not config.get("feature"):
+                # A high fourth sounds like a siren if the whole bar slides
+                # through it. Re-pick the destination and leave the run intact.
+                glide = False
             if linked and config["slides"] and glide and start-last_slide >= wait:
                 mode = "gliss"
                 if abs(distance) >= 3:
@@ -215,6 +267,30 @@ def _pickup(wave, pitch, sr, frames):
     return shaped
 
 
+_PICK_DELAY = .012
+
+
+def _stationary(touch, velocity, duration):
+    """Use the same softer second pick and shallow vibrato in audio and MIDI."""
+    return (max(1, round(velocity*.84)),
+            guitar.Touch(2, "steel", 0., 0., .022 if duration >= .5 else 0., touch.rate,
+                         soft=True, expressive=True, swell=.115, contact=.24))
+
+
+def partner_notes(notes, bpm):
+    """Give the stationary string a channel independent of the pedal bend."""
+    step = 15./bpm
+    delay = _PICK_DELAY/step
+    result = []
+    for t, d, _, velocity, *marks in notes:
+        if d <= delay or not marks or not isinstance(marks[0], guitar.Touch):
+            continue
+        touch = marks[0]
+        if touch.partner:
+            result.append((t+delay, d-delay, touch.partner, *_stationary(touch, velocity, d*step)))
+    return result
+
+
 def play(events, sr, frames, index, stroke, sample, *, first=0):
     """Swell through the pick noise and crossfade two bar positions during a slide."""
     out = np.zeros((frames, 2), np.float32)
@@ -280,8 +356,7 @@ def play(events, sr, frames, index, stroke, sample, *, first=0):
         played = guitar._warp(wave, touch, n, sr, cents)
         out[at:end] += played*amp[:, None]
         if e9_string and touch.partner > 0 and p_file is not None:
-            # Sound the stationary E9 harmonic partner string right alongside the pedal bend!
-            p_at = min(frames - 4, at + round(0.012 * sr))
+            p_at = min(frames - 4, at + round(_PICK_DELAY * sr))
             p_wave = sample(p_file, touch.partner - p_root, sr)
             p_key = p_file, touch.partner, touch.precise_tuning
             if p_key not in levels:
@@ -293,11 +368,9 @@ def play(events, sr, frames, index, stroke, sample, *, first=0):
             if p_n >= 4:
                 p_age = np.arange(p_n, dtype=np.float32) / sr
                 p_sustain = 1.0 + 0.25 * (1.0 - np.exp(-p_age * 1.0))
-                p_vel = max(1, round(velocity * 0.84))
+                p_vel, p_touch = _stationary(touch, velocity, duration)
                 p_amp = p_level * (p_vel / 112.) ** 1.19 * _volume(p_age, max(attack, 0.115), 0.24) * p_sustain
                 p_fade = min(p_n // 2, max(2, round(0.03 * sr), p_n - round(duration * sr)))
                 p_amp[-p_fade:] *= _swell(np.linspace(1, 0, p_fade, dtype=np.float32), 1.)
-                p_touch = guitar.Touch(2, "steel", 0.0, 0.0, 0.022 if duration >= 0.5 else 0.0, touch.rate,
-                                       soft=True, expressive=True, swell=0.115, contact=0.24)
                 out[p_at:p_end] += guitar._warp(p_wave, p_touch, p_n, sr, p_cents) * p_amp[:, None]
     return out

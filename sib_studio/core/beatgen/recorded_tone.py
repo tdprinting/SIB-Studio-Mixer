@@ -40,6 +40,8 @@ SECTION_BOW = 4
 SECTION_BOW_PLAIN = 5
 COUNTRY_UPRIGHT = 6
 TINE_PIANO = 7
+SOFT_BASS = 8
+PIANO_HAND = 9
 
 
 def enabled(plan, part):
@@ -55,12 +57,19 @@ def alignment(plan, part, sound=None):
     if sound is not None:
         plan = dict(plan, sounds=dict(plan["sounds"], **{part: sound}))
     design = plan.get("design") or {}
+    if (design.get("voice_leading") == 1 and plan.get("humanize", .2) > 0
+            and part not in plan.get("edited_parts", ())
+            and plan["sounds"].get(part) in ("live:grand", "live:piano", "live:c5grand", "live:felt")):
+        return PIANO_HAND
     if (design.get("period") == 1 and plan["sounds"].get(part) == "live:stage73"
             and plan.get("humanize", .2) > 0 and part not in plan.get("edited_parts", ())):
         return TINE_PIANO
     # Keep the saved instrument when a player edits a bass note in the grid.
     plucked = ((design.get("country_plucks") == 1 and plan.get("style") == "country")
                or design.get("period") == 1)
+    if (part == "bass" and design.get("voice_leading") == 1 and plan["sounds"].get(part) == "live:softbass"
+            and part not in plan.get("edited_parts", ())):
+        return SOFT_BASS
     if part == "bass" and plucked and plan["sounds"].get(part) == "live:upright":
         return COUNTRY_UPRIGHT
     if (part == "chords" and design.get("song_pocket") == 1
@@ -90,6 +99,23 @@ def alignment(plan, part, sound=None):
 def shift(file, semitones):
     cents = _CENTS.get(file)
     return semitones + cents/100. if cents else semitones
+
+
+def piano_image(wave, sr):
+    """Narrow just the stereo keys that lose their center on a single speaker.
+
+    Use one gain pair for the whole strike. Match the original two-channel
+    power over the first 400 ms. No polarity flips or synthetic delays.
+    """
+    if wave.shape[1] != 2:
+        return 1., 1.
+    x = wave[:round(.4*sr)].astype(np.float64, copy=False)
+    mid, side = x[:, 0]+x[:, 1], x[:, 0]-x[:, 1]
+    m, s = float(mid @ mid), float(side @ side)
+    if m < 1.e-10 or m >= .62*(m+s):
+        return 1., 1.
+    center = min(1.57, (.62*(m+s)/m)**.5)
+    return center, ((m+s-center**2*m)/s)**.5
 
 
 def section_group(note, velocity, group, index):
@@ -166,6 +192,19 @@ def phrase_bow(wave, sr, group, joined, velocity):
 
 def prepare(wave, sr, name, *, group=None, align_attack=False):
     """Measure the source once per zone, independent of played velocity and gate."""
+    if name == "softbass":
+        # The soft double bass has a much longer lead-in than the plucked
+        # bass. Keep the finger noise and a gentle attack before the body
+        # speaks. Measure each zone once, without moving a single note.
+        block = max(1, round(.003*sr))
+        frames = min(50, len(wave)//block)
+        if frames < 8:
+            return 0, 1., 1.
+        x = wave[:frames*block].reshape(frames, -1)
+        power = np.einsum("ij,ij->i", x, x)
+        attack = int(np.argmax(power > power.max()*.38**2))
+        trim = min(16, max(0, attack-4))
+        return trim*block, 1., 1.
     if name not in _FRONT and not (align_attack and name == "ocarina"):
         return 0, 1., 1.
     block = max(1, round(.01*sr))

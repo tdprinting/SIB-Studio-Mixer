@@ -731,15 +731,46 @@ def _hammer_filter(sr, cutoff):
     return b.astype(np.float32), a.astype(np.float32)
 
 
-def _piano_touch(phrase, sr, note, velocity):
+def _piano_touch(phrase, sr, note, velocity, *, hammer=False):
     """Voice one recorded hammer continuously from a quiet key to a hard strike."""
     # The two dynamics are separate performances. Mixing them would beat
     # against the held note. Start with the brighter take, keeping the
     # fundamental audible even for a very soft high note.
     pitch = 440.*2**((note-69)/12.)
-    cutoff = min(.43*sr, 370.+1.25*pitch+5100.*(velocity/110.)**4)
+    cutoff = (min(.43*sr, 575.+1.48*pitch+5350.*(velocity/110.)**3.5) if hammer
+              else min(.43*sr, 370.+1.25*pitch+5100.*(velocity/110.)**4))
     b, a = _hammer_filter(sr, round(cutoff))
-    return signal.lfilter(b, a, phrase, axis=0)
+    body = signal.lfilter(b, a, phrase, axis=0)
+    if hammer:
+        # The small contact sound and upper partials of the first hammer
+        # stroke identify the piano, even on a quiet note. Keep some of
+        # that same recording before settling into the warmer sustain.
+        force = min(1., max(0., (velocity-32.)/76.))
+        n = min(len(phrase), round(.115*sr))
+        attack = np.linspace(1., 0., n, dtype=np.float32)
+        amount = (.14+.68*force)*attack*attack*(3.-2.*attack)
+        body[:n] += (phrase[:n]-body[:n])*amount[:, None]
+    return body
+
+
+def _piano_release(events, i, tail, sr):
+    """Catch the damper when a new key would beat against the release."""
+    start, note, _, duration, _ = events[i]
+    lift = start+duration
+    for j in range(i+1, len(events)):
+        at, key = events[j][:2]
+        gap = at-lift
+        if gap >= tail/sr:
+            break
+        # Keep intentional close voicings and rolls. A key still held
+        # through the next attack is part of the harmony.
+        if gap < -.025 or at-start <= .048:
+            continue
+        distance = abs(key-note)
+        if distance in (1, 2, 13):
+            overlap = .043 if distance == 1 else .083
+            tail = min(tail, round((gap+overlap)*sr))
+    return tail
 
 
 def _tine_touch(phrase, sr, note, velocity):
@@ -796,8 +827,9 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
                and align in (recorded_tone.SECTION_BOW, recorded_tone.SECTION_BOW_PLAIN))
     upright = name == "upright" and align == recorded_tone.COUNTRY_UPRIGHT and _upright_ready(index)
     tine = expressive and align == recorded_tone.TINE_PIANO and name == "stage73"
+    pianist = expressive and align == recorded_tone.PIANO_HAND
     aligned = align and align not in (recorded_tone.SECTION_BOW_PLAIN, recorded_tone.COUNTRY_UPRIGHT,
-                                      recorded_tone.TINE_PIANO)
+                                      recorded_tone.TINE_PIANO, recorded_tone.PIANO_HAND)
     resonant = natural and name in ("grand", "piano", "stage73", "fmkeys", "harp", "dantranh", "vibes", "kalimba", "c5grand")
     if resonant:
         release += round(sr*(.24 if name in ("harp", "vibes", "dantranh") else .11))
@@ -874,6 +906,8 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             # can resonate a little longer, as can held pedal chords.
             treble = min(1., max(0., (note - 54)/22.))
             tail = min(release, round(sr*(.155 + .70*duration + .045*treble)))
+        if pianist:
+            tail = _piano_release(events, i, tail, sr)
         if name == "drawbar" and min(frames-start, gate+release) > len(wave):
             wave = recorded_tone.sustain(wave, sr, min(frames-start, gate+release))
         elif ((held or aligned) and name in recorded_tone.SUSTAINED and gate+round(.05*sr) > len(wave)
@@ -903,6 +937,15 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             # beginning of the file. Fade that onset in even without trim.
             fade_in = trim or (align == 2 and name == "glass")
             recorded_tone.shape(phrase, sr, fade_in, *shape)
+        if pianist and name in ("grand", "piano"):
+            key = file, shift
+            if key not in preparation:
+                preparation[key] = recorded_tone.piano_image(wave, sr)
+            center, width = preparation[key]
+            if center != 1.:
+                mid = phrase.sum(axis=1)*(.5*(center-width))
+                phrase *= width
+                phrase += mid[:, None]
         if felt:
             phrase = _felt(phrase, sr, note, velocity)
         elif tine and 1 in index[group][root]:
@@ -910,7 +953,7 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
         elif steady_keys and 1 in index[group][root]:
             # Stay on the nearest key. The neighbouring key can be several
             # dB louder with a different set of upper partials.
-            phrase = _piano_touch(phrase, sr, note, velocity)
+            phrase = _piano_touch(phrase, sr, note, velocity, hammer=pianist)
         elif bowed or resonant:
             if not held:
                 _resonance(phrase, sr, name, velocity, start <= last_end.get(note, -1))

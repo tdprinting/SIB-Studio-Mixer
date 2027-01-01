@@ -828,4 +828,7 @@ def rich_answers(plan: dict, *, anthem: bool = False) -> list[tuple]:
             pitch = _nearest_in_set(target_center + 3, pool, lo, hi)
             out.append((bar0 + 12.0, 3.4, pitch, 72))
 
+    if (plan.get("design") or {}).get("voice_leading") == 1:
+        from . import melodic_period
+        return melodic_period.interlock_answers(plan, out, chord_pcs, scale_pcs, lo, hi, sparkle)
     return sorted(out, key=lambda x: (x[0], x[2]))

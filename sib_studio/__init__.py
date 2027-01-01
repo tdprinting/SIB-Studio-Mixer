@@ -7,7 +7,7 @@ Created by Red Eyes (Tevin Dahl) and Blue Eyes (Erik Lewis).
 
 APP_NAME = "SIB Studio Mixer"
 APP_LONG_NAME = "Shadows in the Booth Studio Mixer"
-__version__ = "1.34.1"
+__version__ = "1.35.0"
 CREATORS = [
     ("Tevin Dahl", "Red Eyes"),
     ("Erik Lewis", "Blue Eyes"),

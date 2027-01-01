@@ -54,11 +54,11 @@ def _played_hook(plan, score, width):
     return heard
 
 
-def _harmonic_cost(plan, score, width):
+def _harmonic_cost(plan, score, width, *, heard=None):
     """Favor a clear hook over held clashes, keeping fast passing notes free."""
     if not engine.songcraft.active(plan):
         return _clashes(score, width)
-    rows = _played_hook(plan, score, width)
+    rows = heard if heard is not None else _played_hook(plan, score, width)
     minimum = max(1.2, .165*plan["bpm"]/15.)
     cost = 0.
     for solo in ("melody", "counter"):
@@ -410,6 +410,47 @@ def _space_between(score, start, length):
     return sum(longest)/len(longest), stacks, 16*len(attacks)/length
 
 
+def _phrase_fit(plan, heard, melody, kicks, bass, *, lean):
+    """Small tie-breaks for a connected gesture and an audible shared accent.
+
+    Use the actual releases to distinguish a handoff from two separate
+    phrases. A single link is enough. More notes don't earn more points.
+    """
+    unit = plan["bpm"]/15.
+    foreground = sorted((t, end, m, part) for part in ("melody", "counter")
+                        for t, end, m, v in heard[part] if v >= 42)
+    reply = link = 0.
+    for (t, end, m, voice), (u, _, note, next_voice) in zip(foreground, foreground[1:]):
+        gap, distance = u-end, abs(m-note)
+        if not -.02*unit <= gap <= .35*unit:
+            continue
+        if voice != next_voice:
+            if distance >= 10:
+                reply -= .18
+            elif 0 < distance <= 5:
+                link = max(link, .13)
+        elif voice == "melody" and 0 < distance <= 2 and u-t <= 4.4:
+            # A single stepwise connection can carry the tune over a
+            # bar line. Keep long breaths free for sparse takes.
+            link = max(link, .21 if int((t+.18)//16) != int((u+.18)//16) else .13)
+    fit = link + max(-.45, reply)
+    # Score the actual jump out of the last pickup, not the distance
+    # between two theoretical chord roots. Keep octave answers and slides.
+    breaks = sum(1 for a, b in zip(bass, bass[1:])
+                 if b[0]-a[0]-a[1] <= 8 and abs(b[2]-a[2]) >= 10 and abs(b[2]-a[2]) != 12
+                 and a[4] is None and b[4] is None)
+    fit -= .15*min(3, breaks)
+    # Country shuffles and train beats leave the upbeat to the brush,
+    # snare or guitar. The kick is free to mark the alternating bass.
+    country = engine.country.enabled(plan)
+    if not lean and kicks and (not country or country == "trap"):
+        sync = [t for t, d, *_ in melody if 2 <= t % 16 <= 13 and t % 4 and d >= 1.4]
+        strong = [t for t, v in kicks if v >= 58]
+        if len(sync) >= 2 and any(abs(t-u) < .22 for t in sync for u in strong):
+            fit += .21
+    return fit
+
+
 def _song_fit(plan, score, width, verse, melody, answers, singers, omit):
     """Prefer a memorable two-bar rhythm, a clear answer, and room to rap."""
     bars = width//16
@@ -450,9 +491,15 @@ def _song_fit(plan, score, width, verse, melody, answers, singers, omit):
         rhythm += .58*lock - .24*max(0, len(kicks)/bars-3)
     # Compare the *played* players, including the actual piano register
     # after a guitar handover. Silent but assigned sounds add no points.
-    overlap = _harmonic_cost(plan, score, width)
-    silence, stacked, entrances = _space_between(score, 0, width)
     lean = plan["density"] == "open" or plan.get("take") == "Space" or plan["design"].get("lean")
+    heard = None
+    if (plan["design"].get("voice_leading") == 1 and engine.songcraft.active(plan)
+            and not plan.get("vocal_hook") and not plan.get("edited_parts")
+            and not {"bass", "drums", "melody"}.intersection(omit)):
+        heard = _played_hook(plan, score, width)
+        phrase += _phrase_fit(plan, heard, melody, kicks, bass, lean=lean)
+    overlap = _harmonic_cost(plan, score, width, heard=heard)
+    silence, stacked, entrances = _space_between(score, 0, width)
     space = sum(n[1] for n in melody)/width
     other = sum(n[1] for n in answers)/width
     center = .46 if singers else .23 if lean else .33 if plan["vocal_pocket"] else .42

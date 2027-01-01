@@ -68,6 +68,131 @@ def _return(feet, local):
     return [(t, k, levels.get(t, max(1, min(127, round(v * gain))))) for t, k, v in feet]
 
 
+def cues(plan):
+    """Commit the offbeats of the hook at the writing session.
+
+    Take the cue from both statements of the call. The drummer keeps it
+    if the guitarist later changes a note or the user edits the bass.
+    """
+    if (plan["style"] not in _STYLES or plan["design"].get("voice_leading") != 1
+            or plan.get("density") != "balanced" or plan["design"].get("lean")):
+        return ()
+    calls = [set() for _ in range(plan["loop_bars"])]
+    for t, d, _, _ in plan["melody"]:
+        bar, step = divmod(t, 16)
+        if 0 <= int(bar) < len(calls) and t == int(t) and 2 <= step <= 13 and step % 4 and d >= 1.4:
+            calls[int(bar)].add(int(step))
+    # Prefer accents that come back on the third bar. A one-off pickup
+    # belongs to the lead, not every instrument in the band.
+    return [sorted(steps & calls[(i ^ 2) % len(calls)]) for i, steps in enumerate(calls)]
+
+
+def _catch(feet, line, calls, kit, swing):
+    """Let one secondary kick catch the call. Keep the first hit and backbeat."""
+    if (not calls or len(feet) < 2 or any(t in calls for t, _, _ in feet)
+            or feet[0][0] != 0 or all(t % 4 == 0 for t, _, _ in feet)):
+        return feet, line
+    choices = []
+    for j, (old, _, _) in enumerate(feet[1:], 1):
+        if old < 3 or old > 12 or old == 8:
+            continue
+        for step in calls:
+            if (not isinstance(step, int) or not 3 <= step <= 12 or step % 4 == 0
+                    or not 0 < abs(step-old) <= 2 or (old < 8) != (step < 8)
+                    or step-feet[j-1][0] < 3 or j+1 < len(feet) and feet[j+1][0]-step < 3):
+                continue
+            if any(abs(t-step) < 1.5 and k in _BACK and v >= 62 for t, k, v in kit):
+                continue
+            # Do not cross a bass pickup, a grace note or a written slide.
+            if any(min(step, old) <= t <= max(step, old) and (t != old or bend is not None)
+                   for t, _, _, _, bend in line):
+                continue
+            choices.append((abs(step-old), j, step))
+    if not choices:
+        return feet, line
+    _, j, at = min(choices)
+    old, _, power = feet[j]
+    changed = list(feet)
+    changed[j] = (at, "kick", max(power, min(121, power+3)))
+    if not any(t == old for t, *_ in line):
+        return changed, line
+    notes = []
+    for k, (t, d, m, v, bend) in enumerate(line):
+        nxt = line[k+1][0] if k+1 < len(line) else 16
+        if t == old or nxt == old:
+            t = at if t == old else t
+            nxt = at if nxt == old else nxt
+            room = min(nxt-t, drums.apply_swing(nxt, swing)-drums.apply_swing(t, swing))
+            if room < .5 or (bend is not None and d > room-.04):
+                return feet, line
+            d = min(d, round(room-.04, 4))
+        notes.append((t, d, m, v, bend))
+    return changed, notes
+
+
+def _answer_hats(hats, calls, feet, kit):
+    """A light cymbal response on a repeated offbeat left free by the feet."""
+    if not calls or not hats or any(t in calls for t, _, _ in feet):
+        return hats
+    # A roll or a pedal splash has its own phrasing. Preserve it intact.
+    if any(abs(t-round(t)) > .16 for t, k, _ in kit+hats if k in _HATS):
+        return hats
+    choices = []
+    for i, (t, k, _) in enumerate(hats):
+        if k != "hat" or round(t) % 4 == 0:
+            continue
+        for step in calls:
+            if (not isinstance(step, int) or not 2 <= step <= 13 or step % 4 == 0
+                    or abs(step-round(t)) > 1
+                    or any(abs(h-step) < 1.5 and v >= 60 and k in _BACK for h, k, v in kit)
+                    or any(j != i and abs(h-step) < 1.6 for j, (h, _, _) in enumerate(hats))):
+                continue
+            choices.append((abs(step-round(t)), -step, i))
+    if not choices:
+        return hats
+    _, neg_step, i = min(choices)
+    t, k, v = hats[i]
+    offset = t - round(t)
+    hats[i] = (round(offset-neg_step, 6), k, max(v, min(92, v+12)))
+    return hats
+
+
+def _pedal(plan, bar, hats, feet, kit, swing):
+    """Open one existing upbeat and close it with the drummer's next stroke.
+
+    A useful opening needs a real release. Stay out of rolls, backbeats,
+    crashes and kick pickups and keep a fast song's eighth-note pulse clear.
+    """
+    if (len(hats) < 3 or bar.role == "Verse" or bar.i % 4 not in (1, 2)
+            or any(k in ("openhat", "pedal", "crash") for _, k, _ in kit+hats)
+            or any(abs(t-round(t)) > .16 for t, k, _ in kit+hats if k in _HATS)):
+        return hats
+    seed = plan["rhythm"]["seed"]
+    beat = (seed//31) % 4
+    if bar.i % 4 != (1 if beat < 2 else 2):
+        return hats
+    hats.sort(key=lambda h: h[0])
+    target = (10, 6, 10, 6)[beat]
+    blockers = [t for t, name, v in kit if name in _BACK and v >= 60]
+    blockers += [t for t, _, _ in feet]
+    choices = []
+    for j, (t, _, level) in enumerate(hats[:-1]):
+        step = round(t)
+        if (step not in (2, 6, 10) or level < 32
+                or j and t-hats[j-1][0] < 1.65 or any(abs(t-u) < 1.35 for u in blockers)):
+            continue
+        release = hats[j+1][0]
+        duration = (drums.apply_swing(release, swing)-drums.apply_swing(t, swing))*15/plan["bpm"]
+        if release-t >= 1.65 and .15 <= duration <= .56:
+            choices.append((abs(target-step), -step, j))
+    if not choices:
+        return hats
+    _, _, j = min(choices)
+    t, _, level = hats[j]
+    hats[j] = t, "openhat", min(67, max(40, round(level*.9)))
+    return hats
+
+
 def _turn(feet, kit):
     """Recall one of the player's late kicks in the gap before bar five."""
     if len(feet) > 2 or feet[-1][0] >= 8:
@@ -347,6 +472,15 @@ def arrange(plan, output, chart):
     crossover = country_trap.active(plan)
     hands = (not crossover and design.get("hat_style", "auto") == "auto"
              and design.get("hat_timing", "auto") == "auto" and r["fills"] == "auto")
+    pedal = (hands and design.get("voice_leading") == 1 and not plan.get("vocal_hook")
+             and not design.get("lean") and plan.get("take") != "Space" and plan.get("density") == "balanced"
+             and plan["style"] in ("boombap", "lofi", "rnb", "westcoast", "melodic_trap", "trap"))
+    accents = design.get("hook_accents")
+    if (design.get("voice_leading") != 1 or not isinstance(accents, (tuple, list))
+            or len(accents) != plan.get("loop_bars") or crossover or r["fills"] != "auto"
+            or plan.get("take") == "Space"
+            or design.get("slide_request") or plan.get("vocal_hook")):
+        accents = None
     kits = [[] for _ in chart]
     lows = [[] for _ in chart]
     for t, name, v in output["drums"]:
@@ -420,6 +554,12 @@ def arrange(plan, output, chart):
             lows[i] = _bass(plan, bar, chord, lows[i], pattern, feet, swing, moving, turning)
         if response:
             feet, lows[i] = _late_accent(bar, i, kits, feet, lows[i], swing)
+        calls = ()
+        if accents and not side and bar.role != "Verse":
+            index = (bar.i + (4 if bar.role == "Loop B" else 0)) % len(accents)
+            if isinstance(accents[index], (tuple, list)):
+                calls = [n for n in accents[index][:12] if type(n) is int and 2 <= n <= 13 and n % 4]
+                feet, lows[i] = _catch(feet, [] if written else lows[i], calls, kits[i], swing)
         hits = [h for h in kits[i] if h[1] != "kick"]
         if pulse:
             top = pulse[source]
@@ -427,6 +567,10 @@ def arrange(plan, output, chart):
                 top = pulse[source+2] or top
             top = _verse_hats(plan, bar, pulse, base, top)
             hats = _hat_line(plan, bar, kits[i], top)
+            if calls:
+                hats = _answer_hats(hats, calls, feet, kits[i])
+            if pedal:
+                hats = _pedal(plan, bar, hats, feet, kits[i], swing)
             hits = [h for h in hits if h[1] not in _HATS] + hats
         kits[i] = sorted(hits + feet, key=lambda h: h[0])
     output["drums"][:] = [(16*i+t, *rest) for i, row in enumerate(kits) for t, *rest in row]

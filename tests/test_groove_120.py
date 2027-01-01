@@ -380,7 +380,7 @@ def test_swung_pickup_releases_before_its_target_even_with_humanize_off():
         assert E.arrange(manual)[0]["melody"] == source
 
 
-def midi_tracks(path):
+def midi_tracks(path, *, expected=6):
     """Decode the emitted SMF message types, including the delta before each end marker."""
     def number(stream):
         value = 0
@@ -391,7 +391,7 @@ def midi_tracks(path):
                 return value
 
     with path.open("rb") as file:
-        assert file.read(14) == b"MThd\x00\x00\x00\x06\x00\x01\x00\x06\x01\xe0"
+        assert file.read(14) == b"MThd\x00\x00\x00\x06\x00\x01" + expected.to_bytes(2, "big") + b"\x01\xe0"
         while file.read(4) == b"MTrk":
             stream = BytesIO(file.read(int.from_bytes(file.read(4), "big")))
             tick = 0

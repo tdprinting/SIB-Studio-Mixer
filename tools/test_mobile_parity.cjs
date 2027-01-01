@@ -1,5 +1,5 @@
 // Compare live Pyodide generation and MIDI/PCM with the same checkout on Windows.
-// node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ [--webkit] [--all | --ranked | --country | --masters]
+// node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ [--webkit] [--all | --ranked | --country | --masters | --phrasing]
 const {chromium,webkit}=require('playwright-core')
 const {spawn}=require('node:child_process')
 const {createInterface}=require('node:readline')
@@ -48,9 +48,9 @@ const wk=process.argv.includes('--webkit')
    return c
   },Number(process.env.SIB_BROWSER_TIMEOUT)||300000)
   const chosen=process.argv.includes('--all')?catalog.presets:catalog.presets.slice(-8)
-  const cases=chosen.map((row,i)=>{
+  function presetOptions(row,seed){
    const spec={...catalog.defaults,...row}
-   const options={idea:row.idea,seed:3200+i,beat_vocals:false,environment:'off',palette:'session',
+   const options={idea:row.idea,seed,beat_vocals:false,environment:'off',palette:'session',
     vocal_pocket:true,density:'balanced',length:'auto_song'}
    for(const k of ['style','mood','emotion','arc','flow','progression','chord_rhythm','bpm']){
     if(spec[k])options[k]=spec[k]
@@ -58,8 +58,9 @@ const wk=process.argv.includes('--webkit')
    for(const k of ['humanize','glide','swing','drive','energy']){
     if(spec[k]>=0&&!(k==='energy'&&spec[k]===100))options[k==='drive'?'bass_drive':k]=spec[k]/100
    }
-   return [row.name,options]
-  })
+   return options
+  }
+  const cases=chosen.map((row,i)=>[row.name,presetOptions(row,3200+i)])
   cases.push(['Vocal loop with ambience',{idea:'dark melodic trap with a sung hook',style:'melodic_trap',
    length:'loop',seed:704,flow:'auto',bpm:136,beat_vocals:true,environment:'rain'}])
   cases.push(['Lo-fi instrumental with Vinyl',{idea:'quiet jazz guitar',style:'lofi',
@@ -130,8 +131,33 @@ const wk=process.argv.includes('--webkit')
      bpm:124,seed:3842,root:3,sounds:{melody:'live:cello',chords:'live:steelgtr'}}]
    ])cases.push(['24-bit master · '+name,{length:'loop8',scale:'minor',beat_vocals:false,environment:'off',...options},null,true])
   }
-  for(const [name,options,rankedPart,master] of cases){
-   const data=await page.evaluate(async ({options,rankedPart,master})=>{
+  if(process.argv.includes('--phrasing'))cases.length=0
+  if(process.argv.includes('--phrasing')||process.argv.includes('--all')){
+   // Exact starting seeds from the listening comparison. Keep the 808 key
+   // wrap, shared upbeats, piano fold-down and independent steel channels
+   // under test even when the preset list is reordered.
+   for(const [name,seed,rankedPart,part] of [
+    ['Trap · Night orbit',570445],['Rap · Rearview',570219],['Country · Daybreak',570075],
+    ['Late Night Lo-Fi',570090],['Trap · Rain Check',570321],['R&B · Slow sway',570139],
+    ['Trap · Exit Signs',570023,null,'Final hook'],['Rap · Side street',570132],
+    ['Country · Neon two-step',570103],['Trap · Black Ice',570618],
+    ['Trap · Slow Flood',780317,'Hook'],['Trap · Cut time',780344,'Hook']
+   ]){
+    const row=catalog.presets.find(item=>item.name===name)
+    assert.ok(row,name)
+    cases.push(['Phrasing · '+name,presetOptions(row,seed),rankedPart,false,part])
+   }
+   for(const [name,seed,melody,chords] of [
+    ['Trap · Night orbit',570445,'live:clean','live:nylon'],
+    ['Trap · Black Ice',570618,'live:grand','live:strings']
+   ]){
+    const row=catalog.presets.find(item=>item.name===name)
+    const options={...presetOptions(row,seed),length:'loop8',sounds:{melody,chords}}
+    cases.push(['24-bit master · '+name,options,null,true])
+   }
+  }
+  for(const [name,options,rankedPart,master,part] of cases){
+   const data=await page.evaluate(async ({options,rankedPart,master,part})=>{
     const b64=bytes=>{
      let s=''
      for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384))
@@ -156,7 +182,8 @@ const wk=process.argv.includes('--webkit')
     }
     const first=await workerRequest(options.vocal_fixture?
      {action:'render',plan:options.score,part:options.full_song?'Final hook':'full'}:
-     {action:'compose',options,part:options.length==='loop'?'full':'Hook'})
+     {action:'compose',options,part:part||(options.length==='loop'?'full':'Hook')})
+    if(part&&first.part!==part)throw Error('Missing section '+part)
     const {plan,substitutions}=first.takes[0]
     if(Object.keys(substitutions).length)throw Error(JSON.stringify(substitutions))
     if(options.country_feel&&plan.playing?.country!==options.country_feel)throw Error('Wrong country band')
@@ -172,7 +199,7 @@ const wk=process.argv.includes('--webkit')
      return {options,plan,master:true,part:'full',midi:b64(midi.bytes),wav:b64(file.bytes)}
     }
     return {options,plan,part:first.part,midi:b64(midi.bytes),wav:b64(first.bytes)}
-   },{options,rankedPart,master})
+   },{options,rankedPart,master,part})
    console.log(wk?'WebKit':'Chrome',name,await check(data))
   }
   assert.deepEqual(errors,[])
