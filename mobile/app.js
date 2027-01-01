@@ -553,7 +553,7 @@ function playResult(data,index,part,group,resume){
  const detail=[band||C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' · ')
  const loop=resume?.loop??(part!=='full'||p.length.startsWith('loop')&&!p.custom_sections)
  transport(monitorAudio(mode),title,detail,tag,loop,resume)
- renderFinisherCard(info,meter,part,index,audio,title,detail,tag)
+ renderFinisherCard(info,meter,part,index,audio,detail,tag)
  session.hasPending=editor(info,C,(ops,section=part,notice)=>rerender(ops,section,index,true,notice),
    section=>section===part?$('#restart').click():shared?.includes(section)?compareTakes(section):rerender({},section),part,history.length?undo:null,
    req=>audition({plan:p,action:'listen',...req}),guard(async liked=>{
@@ -642,7 +642,7 @@ $('#restart').onclick=()=>resumePlayback(true)
 $('#loop').onclick=()=>{player.loop=!player.loop;$('#loop').setAttribute('aria-pressed',player.loop)}
 $('#seek').oninput=e=>{if(player.duration)player.currentTime=player.duration*+e.target.value/1000}
 
-function renderFinisherCard(info,metrics,part,index,finishedAudio,title,detail,tag){
+function renderFinisherCard(info,metrics,part,index,finishedAudio,detail,tag){
  const host=$('#finisherHost');if(!host)return
  host.replaceChildren()
  const p=info?.plan;if(!p)return
@@ -668,13 +668,20 @@ function renderFinisherCard(info,metrics,part,index,finishedAudio,title,detail,t
    'Level-matched preview · 4 bars':'Preview · 4 bars','meter-scope')
  body.append(scope,desc,rides)
 
+ // A Library preview may predate the mix meter or a renamed passage.
+ // Only compare audio for the same passage, at its measured playback level.
+ const known=part==='full'||player.dataset.songOffset!=='unknown'
+ const measured=Number.isFinite(m.lufs)
+ const compareLabel=known?(measured?'Hear before':'Refresh mix'):'Section unavailable'
  let abRaw=false,rawBlob=null,rawMetrics=null
- const abBtn=btn('Hear before',guard(async()=>{
-  if(!m.active||busy)return
+ const abBtn=btn(compareLabel,guard(async()=>{
+  if(!m.active||busy||!known||session?.info!==info||session.mode!=='stereo')return
+  if(!measured)return rerender({},part,index,false,'Mix refreshed')
   if(!abRaw){
    if(!rawBlob){
-    const res=await request({action:'finisher_ab',plan:p,part,matchLufs:m.lufs})
+    const res=await request({action:'finisher_ab',plan:info.plan,part,matchLufs:m.lufs})
     if(session?.info!==info||session.mode!=='stereo')return
+    if(res.part!==part)return toast('Render a fresh mix to compare this section.')
     rawBlob=new Blob([res.bytes],{type:'audio/wav'})
     rawMetrics=res.finisher||m
    }
@@ -683,21 +690,21 @@ function renderFinisherCard(info,metrics,part,index,finishedAudio,title,detail,t
    abBtn.textContent='Hear finished'
    abBtn.setAttribute('aria-pressed','true')
    paintTelemetry(rawMetrics)
-   transport(rawBlob,title,detail,tag+' · BEFORE',player.loop,{position:player.currentTime,paused:player.paused,stay:true})
+   transport(rawBlob,session.name,detail,tag+' · BEFORE',player.loop,{position:player.currentTime,paused:player.paused,stay:true})
   }else{
    abRaw=false
    card.classList.remove('is-raw')
    abBtn.textContent='Hear before'
    abBtn.setAttribute('aria-pressed','false')
    paintTelemetry(m)
-   transport(finishedAudio,title,detail,tag,player.loop,{position:player.currentTime,paused:player.paused,stay:true})
+   transport(finishedAudio,session.name,detail,tag,player.loop,{position:player.currentTime,paused:player.paused,stay:true})
   }
  }),'finisher-ab')
  session.finisherMonitor=mode=>{
   abRaw=false
   card.classList.remove('is-raw')
-  abBtn.disabled=!m.active||mode!=='stereo'
-  abBtn.textContent=mode==='stereo'?'Hear before':'Stereo to compare'
+  abBtn.disabled=!m.active||!known||mode!=='stereo'
+  abBtn.textContent=mode==='stereo'?compareLabel:'Stereo to compare'
   abBtn.setAttribute('aria-pressed','false')
   paintTelemetry(m)
  }
@@ -774,8 +781,8 @@ function renderFinisherCard(info,metrics,part,index,finishedAudio,title,detail,t
  body.append(btn(m.active?'Export 24-bit Mastered WAV':'Export 24-bit WAV',guard(async()=>{
    const heading=m.active?'Studio master · 24-bit WAV':'Standard mix · 24-bit WAV'
   const render=async sr=>{
-   const data=await request({action:'master',plan:p,part:'full',sr})
-   const file=new File([data.bytes],filename(takeTitle(p))+(m.active?' - Master.wav':' - Mix.wav'),{type:'audio/wav'})
+   const data=await request({action:'master',plan:info.plan,part:'full',sr})
+   const file=new File([data.bytes],filename(takeTitle(info.plan))+(m.active?' - Master.wav':' - Mix.wav'),{type:'audio/wav'})
    sheet(heading,el('p',[file.name,(file.size/1e6).toFixed(1)+' MB',data.sr+' Hz'].join(' · ')),shareExport(file,'Share or save to Files'))
   }
   await chooseRate(info,'master',heading,render)

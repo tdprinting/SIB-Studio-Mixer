@@ -248,6 +248,7 @@ class Touch:
     partner: int = 0
     pick_pressure: float = 0.
     pick_take: int = 0
+    precise_tuning: bool = False
 
 
 def perform(plan,part,score,feel,strength):
@@ -262,6 +263,7 @@ def perform(plan,part,score,feel,strength):
     local_pick = chords and (plan.get("design") or {}).get("comp_phrasing") == 1 and plan.get("density") != "original"
     expressive=cfg.get("version")==3
     balanced=expressive or cfg.get("version")==2
+    precise_tuning = (plan.get("design") or {}).get("mix_pass") == 1
     steady=rap.steady(plan)
     natural = (plan.get("design") or {}).get("performance") == 2
     fretted = (cfg.get("fret_touch") == 1 and expressive and natural and not chords
@@ -517,7 +519,7 @@ def perform(plan,part,score,feel,strength):
         touch=Touch(string,mode,start,speed,depth,rng.uniform(4.55,5.95),noise,soft,balanced,expressive,
                     fretted=fretted_slide and mode=="slide",round_pickup=fretted and bridge_lead,
                     release=release, contact=contact, steel_layer=layer, pick_pressure=pressure,
-                    pick_take=strike)
+                    pick_take=strike, precise_tuning=precise_tuning)
         take.append((s,duration,m,velocity,touch))
         prev=t,d,m
     take.sort(key=lambda n:n[0])
@@ -551,9 +553,16 @@ def pitch(touch,seconds):
     return value
 
 
-def _calibrate(wave, midi, sr):
+def _calibrate(wave, midi, sr, *, precise=False):
     """Measure one pitched recording per render, without changing cached audio."""
-    body = wave[round(.045*sr):round(.255*sr)].mean(axis=1)
+    body = wave[round(.045*sr):round(.255*sr)]
+    if precise:
+        # At 44.1 kHz the adjacent correlation peaks are nearly equal.
+        # A float32 dot product can move the fitted pitch by .03 cents
+        # between WASM and Windows. That phase error grows through a held
+        # string. Promote just the 210 ms analysis window, once per take.
+        body = body.astype(np.float64, copy=False)
+    body = body.mean(axis=1)
     if len(body)<.12*sr:
         return 0, 1., 0.
     level = np.std(body)
@@ -738,7 +747,7 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
     picks={}
     pickup_filters={}
     pressure_cache={}
-    def pick(group,m,hard,balance=False,*,skip=False,layer=-1,alternate=False):
+    def pick(group,m,hard,balance=False,*,skip=False,layer=-1,alternate=False,precise=False):
         if layer >= 0:
             # Fret one borrows fret two rather than transposing an open string.
             root=min(index[group],key=lambda k:(abs(m-k),-k))
@@ -755,10 +764,10 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
             file=stroke(group,root,hard,counts,index)
         if skip:
             return
-        key=(file,m-root,balance)
+        key=(file,m-root,balance,precise)
         if key not in waves:
             wave=sample(file,m-root,sr)
-            trim,gain,cents=_calibrate(wave,m,sr) if balance else (0,1.,0.)
+            trim,gain,cents=_calibrate(wave,m,sr,precise=precise) if balance else (0,1.,0.)
             waves[key]=wave[trim:],gain,cents
         return (*waves[key], root, file)
     for i,(t,m,v,d,touch) in enumerate(events):
@@ -796,7 +805,8 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
             if sound and sound in index:
                 pick(sound, events[i-1][1] if touch.noise=="gtr_release" else 0, False, skip=True)
             continue
-        wave,gain,cents,root,file=pick(group,m,hard,touch.balanced,layer=layer,alternate=alternate)
+        wave,gain,cents,root,file=pick(group,m,hard,touch.balanced,layer=layer,alternate=alternate,
+                                       precise=touch.precise_tuning)
         mute=touch.mode=="mute"
         release=.035 if mute else .12 if touch.string<0 else .28
         if touch.expressive and touch.string<0 and not mute:

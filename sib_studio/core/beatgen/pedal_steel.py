@@ -16,6 +16,7 @@ def perform(plan, part, score, feel, strength):
     config = plan["guitar"]
     from . import song_lead
     design = plan.get("design") or {}
+    precise_tuning = design.get("mix_pass") == 1
     e9_chordal = (
         design.get("nashville_90s") == 1
         or (design.get("nashville_strum") == 1 and plan.get("style") == "country")
@@ -58,7 +59,7 @@ def perform(plan, part, score, feel, strength):
                 1, "pedal" if do_bend else "steel", bend_from, spd,
                 0.042 if seconds >= 0.45 else 0.0, rng.uniform(4.4, 4.9),
                 soft=False, expressive=True, swell=0.105 if do_bend else 0.075,
-                contact=0.32, round_pickup=False, partner=partner,
+                contact=0.32, round_pickup=False, partner=partner, precise_tuning=precise_tuning,
             )
             vel = min(127, max(1, round(v * rng.uniform(0.96, 1.04))))
             take.append((start, d, m, vel, lead_touch))
@@ -156,7 +157,7 @@ def perform(plan, part, score, feel, strength):
                         swell *= 1.+.36*room
         touch = guitar.Touch(-1, mode, approach, speed, depth, rng.uniform(4.35, 5.12),
                              soft=soft, expressive=True, swell=swell, contact=contact,
-                             round_pickup=round_pickup)
+                             round_pickup=round_pickup, precise_tuning=precise_tuning)
         take.append((start, d, m, velocity, touch))
     return take, 0., True
 
@@ -238,9 +239,9 @@ def play(events, sr, frames, index, stroke, sample, *, first=0):
         if i < first:
             continue
         wave = sample(file, pitch-root, sr)
-        key = file, pitch
+        key = file, pitch, touch.precise_tuning
         if key not in levels:
-            levels[key] = guitar._calibrate(wave, pitch, sr)
+            levels[key] = guitar._calibrate(wave, pitch, sr, precise=touch.precise_tuning)
         trim, level, cents = levels[key]
         wave = wave[trim:]
         release = .32 if e9_string else (.245 if duration > .33 else .139)
@@ -282,9 +283,9 @@ def play(events, sr, frames, index, stroke, sample, *, first=0):
             # Sound the stationary E9 harmonic partner string right alongside the pedal bend!
             p_at = min(frames - 4, at + round(0.012 * sr))
             p_wave = sample(p_file, touch.partner - p_root, sr)
-            p_key = p_file, touch.partner
+            p_key = p_file, touch.partner, touch.precise_tuning
             if p_key not in levels:
-                levels[p_key] = guitar._calibrate(p_wave, touch.partner, sr)
+                levels[p_key] = guitar._calibrate(p_wave, touch.partner, sr, precise=touch.precise_tuning)
             p_trim, p_level, p_cents = levels[p_key]
             p_wave = p_wave[p_trim:]
             p_end = min(end, p_at + len(p_wave))

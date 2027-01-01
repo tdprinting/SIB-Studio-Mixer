@@ -379,6 +379,34 @@ def verse_comp_mode(plan: dict, bar) -> str | None:
     return primary
 
 
+def connect_upbeats(design, line, chords, scale, low, high):
+    """Connect pentatonic pickups to a sung landing, retaining the original pulse."""
+    if design.get("mix_pass") != 1:
+        return
+    # Work back from the landing. Keep a good neighbour or passing step;
+    # avoid leaping away from an exposed extension on a short upbeat.
+    for j in reversed(range(len(line)-1)):
+        t, d, pitch, velocity = line[j]
+        pcs = chords[int(t//16)]
+        if not pcs or pitch % 12 in pcs or not t % 4:
+            continue
+        arrival, _, goal, _ = line[j+1]
+        approach = arrival-t <= 4 and goal % 12 in chords[int(arrival//16)]
+        if approach and abs(goal-pitch) in (1, 2):
+            continue
+        previous = line[j-1][2] if j and t-line[j-1][0] <= 6 else None
+        candidates = [p for p in range(low, high+1) if p % 12 in pcs
+                      or (approach and p % 12 in scale and abs(goal-p) in (1, 2))]
+        if not candidates:
+            continue
+        def cost(p):
+            span = abs(p-previous) if previous is not None else 0
+            return (abs(p-pitch) + .3*abs(p-goal) + .24*span + max(0, span-5)
+                    + 3*(p == previous) + 3*(p == goal))
+        note = min(candidates, key=cost)
+        line[j] = t, d, note, velocity if note % 12 in pcs else max(1, velocity-4)
+
+
 def singing_country_melody(plan: dict) -> list[tuple]:
     """Write a lyrical, vocal-arc Country melody (especially for pedal steel & Nashville leads).
 
@@ -549,6 +577,7 @@ def singing_country_melody(plan: dict) -> list[tuple]:
 
         out.extend(_sanitize_bar(bar_notes, b, pcs, low, high))
 
+    connect_upbeats(plan.get("design") or {}, out, chord_pcs, scale_pcs, low, high)
     return phrases.swing_releases(out, drums.swing_for(plan)) or plan.get("melody") or []
 
 
@@ -640,7 +669,12 @@ def anthem_melody(plan: dict) -> list[tuple]:
         (0, 3, 2, 5),   # uplifting Circles hook climb
         (2, 0, -2, 0),  # warm nostalgic sway
     ))
-    center = rng.randint(max(low + 3, 68), min(high - 3, 73))
+    bottom, top = max(low + 3, 68), min(high - 3, 73)
+    if bottom > top:
+        # A cello's upper limit is already below the usual vocal centre.
+        # Give it a middle register with room on both sides of the hook.
+        bottom, top = (low + high)//2, high - 3
+    center = rng.randint(bottom, max(bottom, top))
     out: list[tuple] = []
     prev_pitch = _nearest_in_set(center, chord_pcs[0] or pent_pcs, low, high)
 
@@ -719,6 +753,7 @@ def anthem_melody(plan: dict) -> list[tuple]:
 
         out.extend(_sanitize_bar(bar_notes, b, pcs, low, high))
 
+    connect_upbeats(plan.get("design") or {}, out, chord_pcs, scale_pcs, low, high)
     return phrases.swing_releases(out, drums.swing_for(plan)) or plan.get("melody") or []
 
 

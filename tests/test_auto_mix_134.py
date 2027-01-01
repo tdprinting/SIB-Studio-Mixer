@@ -65,6 +65,87 @@ def test_passing_notes_stay_connected_to_their_resolutions_after_a_pickup(style,
         assert t+d <= (t//16+1)*16
 
 
+@pytest.mark.parametrize("preset,seed", [("High tide", 84189), ("Crossfade", 84286), ("Beat switch", 84762),
+                                         ("Golden hour", 84104), ("Neon highway", 84103), ("Daybreak", 84191)])
+def test_specialist_hooks_connect_upbeats_to_their_landings(preset, seed):
+    row = next(p for p in W.PRESETS if p["name"].endswith(preset))
+    p, = W.compose(False, idea=row["idea"], style=row["style"], mood=row["mood"],
+                   seed=seed, length="auto_song", bpm=row["bpm"] or None)
+    chords = phrases.harmony(p["chords"], p["loop_bars"])
+    for (start, _, key, _), (arrival, _, goal, _) in pairwise(p["melody"]):
+        if key % 12 not in chords[int(start//16)]:
+            assert arrival-start <= 4 and abs(key-goal) in (1, 2)
+            assert goal % 12 in chords[int(arrival//16)]
+    assert E.arrange(p) == E.arrange(E.deserialize_plan(E.serializable_plan(p)))
+
+
+def test_short_approach_keeps_the_call_and_does_not_rewrite_an_older_take():
+    from sib_studio.core.beatgen import cohesion
+    source = [(0, 1.5, 60, 90), (2, .65, 65, 74), (3, 2.4, 62, 82), (7, 1, 63, 65), (8, 3, 62, 78)]
+    old, new = list(source), list(source)
+    harmony = [{0, 2, 7}]
+    scale = theory.scale_notes(0, "minor")
+    cohesion.connect_upbeats({}, old, harmony, scale, 55, 81)
+    cohesion.connect_upbeats({"mix_pass": 1}, new, harmony, scale, 55, 81)
+    assert old == source
+    assert [row[:2] for row in new] == [row[:2] for row in source]
+    assert new[2:] == source[2:] and new[0] == source[0]
+    assert new[1][2] == 63 and new[1][3] < source[1][3]
+
+
+def test_held_guitar_pitch_uses_precise_measurement_on_new_takes():
+    sr = 44100
+    t = np.arange(round(sr*.32))/sr
+    nominal = 440.*2**((55-69)/12.)
+    # Forty cycles in the correlation reference, so a fractional cycle
+    # at the boundary cannot bias the fitted peak of this test tone.
+    tail = round(sr/nominal*1.04)+2
+    f = 40*sr/(round(.255*sr)-round(.045*sr)-tail)
+    wave = np.column_stack((np.sin(2*np.pi*f*t), .8*np.sin(2*np.pi*f*t+.04))).astype(np.float32)
+    prior = wave.copy()
+    trim, gain, cents = guitar._calibrate(wave, 55, sr, precise=True)
+    reference = guitar._calibrate(wave.astype(np.float64), 55, sr)
+    assert cents == pytest.approx(-.87*1200*np.log2(f/nominal), abs=.01)
+    assert (trim, gain, cents) == pytest.approx(reference, abs=1.e-8, rel=0.)
+    np.testing.assert_array_equal(wave, prior)
+    p, = W.compose(False, style="country", country_feel="brushes", seed=31409, bpm=81,
+                   length="loop8", sounds={"melody": "live:pedalsteel", "chords": "live:steelgtr"})
+    earlier = dict(p, design={k: v for k, v in p["design"].items() if k != "mix_pass"})
+    for current, want in ((p, True), (finisher.change(p, profile="off"), True), (earlier, False)):
+        score, _ = E.arrange(current)
+        for part in ("melody", "chords"):
+            events = performance.perform(current, part, score[part])[0]
+            assert events and all(row[-1].precise_tuning is want for row in events)
+    assert {"melody", "chords"} <= E.performance_changes(earlier, p)
+
+
+def test_a_major_seventh_can_answer_the_melody_without_losing_the_guitar_string():
+    from sib_studio.core.beatgen.arrangement import Bar
+    bar = Bar("Intro", 0, 0, 4, False, False, .7, 16, root_pc=3, absolute=0)
+    chart = [(bar, {2, 3, 7, 10}, {"chords", "melody"})]
+    chord = [(0., 5., 51, 54), (4., 6.5, 62, 51), (7., 3.35, 55, 48)]
+    notes = list(chord)
+    fingers = {(0., 51): 2, (4., 62): 4, (7., 55): 3}
+    song_bed._answer_after_lead(notes, fingers, chart, [[(3., 7.45, 63)]], 0.)
+    assert notes == [chord[0], chord[2], (8, 2.5, 62, 47)]
+    assert (4., 62) not in fingers and fingers[8, 62] == 4
+    for lead in ([(3., 4.66, 63)], [(3., 7.45, 63), (8., 11., 62)], [(3., 16., 63)]):
+        original = list(chord)
+        song_bed._answer_after_lead(original, {}, chart, [lead], 0.)
+        assert original == chord
+
+
+@pytest.mark.parametrize("name", ["Neon highway", "Golden hour"])
+def test_cello_can_carry_an_anthem_hook_in_its_own_register(name):
+    preset = next(row for row in W.PRESETS if name in row["name"])
+    p, = W.compose(False, idea=preset["idea"], style=preset["style"], mood=preset["mood"],
+                   seed=3842, length="auto_song", sounds={"melody": "live:cello"})
+    assert p["sounds"]["melody"] == "live:cello" and p["rap"]["color"] == "anthem"
+    low, high = registers.lead_bounds("live:cello")
+    for line in (p["melody"], E.arrange(p)[0]["melody"]):
+        assert line and all(low <= k <= high for _, _, k, _ in line)
+
+
 def test_country_hands_react_to_notes_without_rewriting_their_onsets():
     p, = W.compose(False, style="country", country_feel="brushes", seed=477, root=7, scale="major",
                    length="loop8", bpm=84, sounds={"chords": "live:guitar", "melody": "live:pedalsteel"})

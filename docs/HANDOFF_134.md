@@ -1,4 +1,4 @@
-# SIB Studio Mixer 1.34.0
+# SIB Studio Mixer 1.34.1
 
 ## Hear the change
 
@@ -14,6 +14,8 @@ When you make a new beat from a vocal take on Windows, the backing mix reads the
 
 The automatic path uses the generated audio. It requires no microphone, uploaded song or external analysis service. Synthesized singing and environmental effects require separate choices. The first mobile load can download the program and sample packs.
 
+On the phone, a renamed take keeps its new title during a comparison. Saving from **Hear before** stores the finished stereo audio with its measured levels. On older previews, **Refresh mix** lets you remeasure an unmetered take. A preview with no known passage can still play. Compare a newly rendered section in that case.
+
 ## How the band plays
 
 **Harmony.** [Berklee’s songwriting lesson](https://online.berklee.edu/takenote/harmonic-progressions-for-songwriters/) and [Open Music Theory on common pop progressions](https://viva.pressbooks.pub/openmusictheory/chapter/intro-to-pop-schemas/) informed the choice of harmonic rhythm and bass motion. The generator can keep the genre writer's original progression or choose from related four-bar families. Trap can sit on a pedal or descend, R&B can turn around a circle progression, and pop can move to a broader chorus progression. Examples in minor include Am–Am–F–F and Am–G–F–Em. An eight-bar answer can retain the opening and change the last two chords. Common tones, the return bass note and scale membership inform the choice.
@@ -25,6 +27,10 @@ The automatic path uses the generated audio. It requires no microphone, uploaded
 **Rhythm.** [Native Instruments on hip-hop drums](https://www.native-instruments.com/blogs/blog/hip-hop-drums-101) and [Attack Magazine on live hi-hats](https://www.attackmagazine.com/technique/beat-dissected/live-hi-hats/) informed the separation of timing, accents and tone. New trap and drill verses can recognize three repetitions of a two-kick call and delay the second kick by one beat on the fourth pass. The 808 follows the accent or releases a sustained root before it. This leaves the backbeat, final turnaround and number of kicks intact. The stick attack can vary independently of the written hat grid.
 
 **Strings.** [Acoustic Guitar on alternating-thumb picking](https://acousticguitar.com/what-is-travis-picking/) and [the steel guitar beginner guide](https://www.steelguitar.com/beginners.html) informed the acoustic thumb pattern and pedal swell. On a picked ballad the thumb can outline the root and fifth before the bassist enters. The higher fingers can take an adjacent eighth to avoid the lead. String position, pick strength and the preceding stroke affect the recorded attack. The pedal-steel-style player uses clean electric guitar recordings with timed glides and volume changes. [Greg Koch’s pedal-steel technique](https://www.premierguitar.com/lessons/pedal-steel-effect) is a useful listening reference. The performance and MIDI use the same bend and expression curves.
+
+**Playing together.** [Open Music Theory on spacing and doubling](https://pressbooks.nebraska.edu/openmusictheory/chapter/jazz-voicings/) and [Andrew Green on guitar voice leading](https://verdantsongs.com/jazzguitarcomping/jgc-voice/) informed the treatment of inner voices. If the guitar’s major seventh would ring a half step below the melody in the same register, the player can save that finger for the next free eighth. A short passing note can still rub against the accompaniment. The melody, chord membership and string remain the same. The cello can carry a pop hook in its middle register.
+
+**Tuning.** New guitar takes measure the pitch of a 210 ms excerpt of each recording at double precision. The rest of the recording stays in its existing format. This prevents small differences between desktop and mobile correlation estimates from accumulating through a long bend or sustain. Turning the finisher off keeps the same underlying tuning.
 
 ## What happens after generation
 
@@ -49,6 +55,7 @@ Run with the recorded instrument bank installed, from the repository root.
 ```text
 python -m pytest -q tests
 python tools/audit_melodic_phrases.py --seeds 80
+python tools/audit_melodic_phrases.py --presets --seeds 8 --start 84020
 python tools/build_mobile.py
 python -m http.server 8768 --bind 127.0.0.1 --directory build/phone/site
 ```
@@ -78,4 +85,6 @@ The phrase survey uses seeds 52950–53029, one eight-bar take per seed and styl
 
 In those 720 new takes, the lead notes stayed within the checked instrument and scale bounds. There were no overlapping melody gates. Each non-chord melody note resolved by one or two semitones to a chord tone within a beat. These checks cover the source melody. They do not rate the emotional effect of a full arrangement, timbre, mobile speaker playback or the sound of a real vocal over the result.
 
-The browser parity check compares portable plans and MIDI exactly. It compares rendered stereo previews against Windows with a relative error limit of −58 dB to allow for rounding. Browser tests simulate file sharing. Physical iPhone listening, reopening after a Home Screen update and the native share sheet still need a device check.
+A separate full-song survey starting at seed 84020 checked eight seeds for each of 92 presets. The source hooks contained 11,943 notes. All stayed in their tested scale and instrument range, with no overlapping gates. All 499 non-chord approaches resolved by step within a beat. The arranged melody, chord and response parts had no simultaneous pitches a semitone apart that overlapped for at least 1.5 sixteenths. This last test uses the written events, before swing, bends and sample releases. It does not examine octaves or every possible dissonance.
+
+The browser parity check compares portable plans and MIDI exactly. It compares rendered stereo previews against Windows with a relative error limit of −58 dB to allow for rounding. The **--masters** subset, also included in **--all**, prints two 24-bit 44.1 kHz examples with a tighter −70 dB limit. Browser tests simulate file sharing. Physical iPhone listening, reopening after a Home Screen update and the native share sheet still need a device check.

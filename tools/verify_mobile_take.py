@@ -56,18 +56,21 @@ def check_transfer(plan, request, path):
     for version in (plan, local):
         E.write_midi(version, path)
         assert path.read_bytes() == midi, "MIDI changes across platforms"
-    y, rate = sf.read(BytesIO(b64decode(request["wav"])), dtype="float32")
-    assert rate == 24000
+    with sf.SoundFile(BytesIO(b64decode(request["wav"]))) as file:
+        rate = file.samplerate
+        assert file.subtype == ("PCM_24" if request.get("master") else "PCM_16")
+        assert rate == (44100 if request.get("master") else 24000)
+        y = file.read(dtype="float32")
     return midi, y, rate
 
 
-def check_audio(x, y, midi):
+def check_audio(x, y, midi, *, master=False):
     assert x.shape == y.shape and np.isfinite(y).all(), (x.shape,y.shape)
     energy = float(np.mean(x*x))
     assert energy > 1e-6
     error = 10*math.log10(max(1e-16,float(np.mean((x-y)**2))/energy))
-    # WAV is printed at 16 bits. WASM and native DSP may round differently.
-    assert error < -58, f"Audio changed on transfer ({error:.1f} dB relative)"
+    # The full 24-bit prints get a tighter limit than the 16-bit previews.
+    assert error < (-70 if master else -58), f"Audio changed on transfer ({error:.1f} dB relative)"
     return f"{len(midi)} MIDI bytes, {len(x)} stereo frames, relative error {error:.1f} dB"
 
 
@@ -105,7 +108,7 @@ def verify(request):
         else:
             studio.render(plan, request["part"], rate)
             x, _ = sf.read(Path(tmp)/"output.wav", dtype="float32")
-        return check_audio(x, y, midi)
+        return check_audio(x, y, midi, master=request.get("master", False))
 
 
 if __name__ == "__main__":

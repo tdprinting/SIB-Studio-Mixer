@@ -1,5 +1,5 @@
 // Compare live Pyodide generation and MIDI/PCM with the same checkout on Windows.
-// node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ [--webkit] [--all | --ranked | --country]
+// node tools/test_mobile_parity.cjs http://127.0.0.1:8766/ [--webkit] [--all | --ranked | --country | --masters]
 const {chromium,webkit}=require('playwright-core')
 const {spawn}=require('node:child_process')
 const {createInterface}=require('node:readline')
@@ -119,8 +119,19 @@ const wk=process.argv.includes('--webkit')
     ['Singer','Hook',{style:'melodic_trap',idea:'female vocals, strings and soft keys',seed:73192,bpm:148,root:0,beat_vocals:true}]
    ])cases.push(['Auto Producer '+label,{scale:'minor',length:'auto_song',flow:'auto',environment:'off',beat_vocals:false,...options},part])
   }
-  for(const [name,options,rankedPart] of cases){
-   const data=await page.evaluate(async ({options,rankedPart})=>{
+  if(process.argv.includes('--masters'))cases.length=0
+  if(process.argv.includes('--masters')||process.argv.includes('--all')){
+   // Held notes expose tiny cross-platform pitch errors hidden by short
+   // 24 kHz previews. Print both tracks through the regular WAV exporter.
+   for(const [name,options] of [
+    ['Country steel',{style:'country',idea:'Country ballad with pedal steel and fingerpicked steel-string guitar',
+     country_feel:'brushes',seed:31409,root:7,bpm:81,sounds:{chords:'live:steelgtr',melody:'live:pedalsteel'}}],
+    ['Cello anthem',{style:'melodic_trap',idea:'Full melodic guitar trap anthem with steel-string acoustic guitar',
+     bpm:124,seed:3842,root:3,sounds:{melody:'live:cello',chords:'live:steelgtr'}}]
+   ])cases.push(['24-bit master · '+name,{length:'loop8',scale:'minor',beat_vocals:false,environment:'off',...options},null,true])
+  }
+  for(const [name,options,rankedPart,master] of cases){
+   const data=await page.evaluate(async ({options,rankedPart,master})=>{
     const b64=bytes=>{
      let s=''
      for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384))
@@ -154,8 +165,14 @@ const wk=process.argv.includes('--webkit')
         plan.design.country_plucks!==1||plan.design.country_release!==1)throw Error('Wrong porch performance')
     }
     const midi=await workerRequest({action:'midi',plan})
+    if(master){
+     if(plan.sounds.melody!==options.sounds.melody||plan.sounds.chords!==options.sounds.chords)
+      throw Error('Explicit string players changed')
+     const file=await workerRequest({action:'master',plan,part:'full',sr:44100})
+     return {options,plan,master:true,part:'full',midi:b64(midi.bytes),wav:b64(file.bytes)}
+    }
     return {options,plan,part:first.part,midi:b64(midi.bytes),wav:b64(first.bytes)}
-   },{options,rankedPart})
+   },{options,rankedPart,master})
    console.log(wk?'WebKit':'Chrome',name,await check(data))
   }
   assert.deepEqual(errors,[])

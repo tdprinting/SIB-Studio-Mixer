@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path')
 const read=f=>fs.readFileSync(path.resolve(__dirname,'../mobile',f),'utf8')
 const fields={},requests=[]
 function el(tag,text='',cls=''){
- return {tag,text,cls,children:[],style:{},classList:{add(){}},
+ return {tag,text,cls,children:[],style:{},classList:{add(){},remove(){}},prepend(...items){this.children.unshift(...items)},
   get lastChild(){return this.children.at(-1)},
   setAttribute(k,v){this[k]=String(v)},append(...items){this.children.push(...items)},
   replaceChildren(){this.children=[]},click(){return this.onclick()}}
@@ -50,7 +50,7 @@ const session=new Function(...Object.keys(ui),'let session,busy=false,history=[]
  'async function request(data){work(true);try{return await run(data)}finally{work(false)}}\n'+
  between('const submit=guard(',"$('#compose').onsubmit=")+
  between('function hasEditor(','player.onplay=')+
- between('function clearEditor(',"$('#save').onclick=")+
+ between('function renderFinisherCard(',"$('#save').onclick=")+
  between('function projectLyrics(','function send(file)')+
  between('const audioSuffix=','function extension(')+
  '\nreturn {playResult,load,openFiles,submit,get current(){return session},get history(){return history}}')(...Object.values(ui))

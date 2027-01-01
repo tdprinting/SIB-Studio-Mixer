@@ -7,10 +7,11 @@ const audio=new Function('fflate',read('audio.js').replace(/^export /gm,'')+
  '\nreturn {unpack,projectDir,resolveMedia,sources,filename}')(fflate)
 const elements={},events={},urls=new Map(),jobs=[],writing=[],alerts=[]
 let menu,shared,stored,serial=0
-const el=(tag,text)=>({text,children:[],setAttribute(k,v){this[k]=String(v)},click(){return this.onclick()},
+const el=(tag,text,cls)=>({text,cls,children:[],style:{},classList:{add(){},remove(){}},
+ prepend(...items){this.children.unshift(...items)},setAttribute(k,v){this[k]=String(v)},click(){return this.onclick()},
  append(...items){this.children.push(...items)},replaceChildren(){this.children=[]}})
 const $=s=>elements[s]??=el('div')
-const btn=(text,onclick)=>Object.assign(el('button',text),{onclick})
+const btn=(text,onclick,cls)=>Object.assign(el('button',text,cls),{onclick})
 const addEventListener=(name,fn)=>events[name]=fn
 const document={hidden:false,addEventListener,body:{classList:{toggle(){}}}}
 class Media{
@@ -35,7 +36,11 @@ const mocks={...audio,$,el,btn,player,samplePlayer,document,addEventListener,key
  attachWriting:(name,bpm,id,project)=>writing.push(project?.name),draftSnapshot:()=>({id:'local'}),rememberWriting(){},
  save:async item=>{stored={...item,audioName:item.audio.name,type:item.audio.type,data:await item.audio.arrayBuffer()}},
  loadAudio:async()=>stored,share:file=>{shared=file},
- request:async job=>{jobs.push(job);return {takes:[info(job.plan)],bytes:'print',part:'Hook'}}
+ request:async job=>{
+  jobs.push(job)
+  if(job.action==='finisher_ab')return {part:job.part,bytes:'basic',finisher:{active:false,lufs:-18}}
+  return {takes:[info(job.plan)],bytes:'print',part:'Hook'}
+ }
 }
 const app=read('app.js'),between=(a,b)=>app.slice(app.indexOf(a),app.indexOf(b,app.indexOf(a)))
 const api=new Function(...Object.keys(mocks),'let session,history=[],busy=false,opening=0,pendingFiles\n'+
@@ -123,4 +128,38 @@ const project=zip('Band.zip',{'Band.sibproj':json(doc),'SIB preview.wav':Uint8Ar
  assert.equal(player.currentTime,0)
  assert.equal(player.paused,false)
  console.log('PASS interrupted media retry, last position, monitor, restart and stereo sharing')
+
+ const measured={active:true,autoMix:true,unmask:true,lufs:-18,truePeakDb:-7.3,stemMoves:['Bass -1.1 dB']}
+ const switches=()=>$('#finisherHost').children[0].children[1].children.find(e=>e.cls==='row equal').children
+ const cache=info(plan('First title'))
+ api.playResult({takes:[cache],clips:{stereo:['take'],mono:['mono']},takeMeters:[measured]},0,'Hook')
+ const [compare]=switches()
+ assert.equal(compare.disabled,false)
+ player.currentTime=3.75
+ await compare.click()
+ assert.equal(jobs.at(-1).matchLufs,-18)
+ assert.equal(await api.current.playback.text(),'basic')
+ assert.equal(player.currentTime,3.75)
+ $('#save').click()
+ menu.items[0].value='Named take'
+ await choose('Save on device')
+ assert.equal(stored.name,'Named take')
+ assert.equal(await stored.audio.text(),'take')
+ assert.equal(stored.editor.previewLufs,-18)
+ assert.deepEqual(stored.editor.cachedMeter.stemMoves,['Bass -1.1 dB'])
+ await compare.click()
+ assert.equal($('#title').textContent,'Named take')
+ assert.equal(await api.current.playback.text(),'take')
+ await api.load(stored)
+ assert.equal(api.current.meter.lufs,-18)
+ assert.equal(api.current.previewLufs,-18)
+ assert.equal(switches()[0].disabled,false)
+ await switches()[0].click()
+ $('#share').click();await choose('Four-bar preview')
+ assert.equal(await shared.text(),'take')
+ const legacy={...stored,part:'Removed section'}
+ await api.load(legacy)
+ assert.equal(player.dataset.songOffset,'unknown')
+ assert.equal(switches()[0].disabled,true,'A missing section must never be compared against a different passage')
+ console.log('PASS matched levels, saved meter, title, original stereo and unavailable passage guard')
 })().catch(e=>{console.error(e);process.exitCode=1})

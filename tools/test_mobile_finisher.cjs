@@ -85,11 +85,18 @@ async function test(){
    const a=document.querySelector('#player')
    return a.paused&&Math.abs(a.currentTime-1.3)<.02
   })
+  // Saving from Before must retain the finished take and update both transports.
+  const renamed='After the Rain'
+  await tap('#save')
+  await get('#options input').fill(renamed)
+  await get('#options button').filter({hasText:'Save on device'}).tap()
+  await page.waitForFunction(title=>document.querySelector('#title').textContent===title,renamed)
   await tap('#share')
   await get('#options button').filter({hasText:'Four-bar preview'}).tap()
   await page.waitForFunction(()=>window.shared)
   assert.deepEqual(await page.evaluate(()=>signature(window.shared)),print,'preview must export finished audio')
   await ab.tap()
+  assert.equal(await get('#title').textContent(),renamed)
   assert.deepEqual(await state(),first)
   assert.deepEqual(await mark(),print)
   await ab.tap()
@@ -143,8 +150,17 @@ async function test(){
   await tap('#options button.main')
   await page.waitForFunction(()=>window.shared)
   assert.deepEqual(await page.evaluate(()=>signature(window.shared)),master,'Before must never change a print')
+  assert.equal(await page.evaluate(()=>window.shared.name),renamed+' - Master.wav')
+  await tap('nav [data-tab="library"]')
+  await get('#saved button').filter({hasText:renamed}).tap()
+  await get('#session:not([hidden])').waitFor()
+  await ready()
+  assert.equal(await get('#title').textContent(),renamed)
+  assert.deepEqual(await state(),first)
+  assert.deepEqual(await mark(),print)
+  assert.equal(await ab.isDisabled(),false)
   assert.deepEqual(errors,[])
-  console.log(name,'matched takes, meters, Before, Auto mix, profiles and 24-bit WAV passed',first,master.samples)
+  console.log(name,'matched takes, meters, Before, Auto mix, profiles, 24-bit WAV, rename and Library passed',first,master.samples)
  }finally{await browser.close()}
 }
 

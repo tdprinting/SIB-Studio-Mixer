@@ -1152,6 +1152,11 @@ def make_plan(idea="", style=None, mood=None, bpm=None, root=None, scale=None, l
                 and beat_vocals is not True and (not keep or beat_switch.reprise(keep))):
             # Write the compact opening into the source as well: the editor
             # and the first two bars of every return share the same figure.
+            if not (ref or sketch or keep or custom_sections or theme or chart or learned_prog):
+                # A filtered lead can leave a whole beat of space after its
+                # pickup. Land inside the vamp before switching instruments.
+                cohesion.connect_upbeats(design, mel, phrases.harmony(chords, loop_bars),
+                                         set(T.scale_notes(root, scale)), 55, 81)
             beat_switch.join_calls(mel, D.swing_for(dict(swing=swing, rhythm={"groove_version": 2})), bpm)
     if (design.get("musical_cohesion") == 1 and not (ref or sketch or theme or keep or switching)
             and density != "original" and not (style == "country" and not crossover)
@@ -3021,6 +3026,9 @@ def performance_changes(old, new):
         dirty.update(("melody", "chords", "counter", "drums"))
     if (old.get("design") or {}).get("period") != (new.get("design") or {}).get("period"):
         dirty.update(("melody", "chords", "counter", "bass", "drums"))
+    if auto_mix.supported(old) != auto_mix.supported(new):
+        # Guitar pitch analysis travels with the performance version.
+        dirty.update(("melody", "chords", "counter"))
     if song_lead.active(old) != song_lead.active(new):
         # A piano may also appear as a guest on a switch or handover.
         # Stacked backbeats have a separate palm attack in the new takes.

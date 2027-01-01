@@ -21,17 +21,23 @@ async function renders(){
    })
   }
  }
- const env={Worker,C:{styles:{}},player:{dataset:{}},history:[],keys:['C'],cacheReady:false,
-  takeTitle:()=> 'Beat',$:()=>controls,guard:fn=>fn,editor:(...args)=>()=>args,transport(){},
+ // Include the actual finisher callbacks in the GC check. They may keep
+ // the finished Blob, but must not close over the original worker result.
+ const el=()=>({children:[],append(...items){this.children.push(...items)},prepend(item){this.children.unshift(item)},
+  setAttribute(){},replaceChildren(){this.children=[]},style:{},classList:{remove(){}}})
+ const finisherHost=el()
+ const env={el,icon(){},btn:(label,onclick)=>({...el(),onclick}),Worker,C:{styles:{}},player:{dataset:{}},history:[],keys:['C'],cacheReady:false,
+  takeTitle:()=> 'Beat',$:id=>id==='#finisherHost'?finisherHost:controls,guard:fn=>fn,editor:(...args)=>()=>args,transport(){},
   releaseWriting(){releases++}}
  const api=evaluate(env,'let session,cancelJob,worker,busy=false;function work(on){busy=on}\n'+
   grab('function idleWorkerError(',"$('#cancel').onclick")+
   grab('function playResult(','function leaveEditor(')+
+  grab('function renderFinisherCard(','function clearEditor(')+
   '\nreturn {request,playResult,session:()=>session}')
  function play(){
   const bytes=new Uint8Array([5,6,7])
   api.playResult({takes:[{plan:{bpm:100,length:'song'},passages:['Verse'],passageBars:{Verse:2}}],
-   shared:['Verse'],bytes},0,'full')
+   shared:['Verse'],bytes,finisher:{active:true,autoMix:true,unmask:true,lufs:-13,bands:[{name:'Mid'}]}},0,'full')
   return new WeakRef(bytes)
  }
  async function exportStems(){
@@ -59,6 +65,9 @@ async function renders(){
  assert.equal(api.session(),current)
  assert.deepEqual(current.shared,['Verse'])
  assert.equal(current.info.passageBars.Verse,2)
+ assert.equal(current.meter.lufs,-13)
+ assert.equal(finisherHost.children.length,1)
+ current.finisherMonitor("stereo")
  assert.deepEqual([...new Uint8Array(await current.audio.arrayBuffer())],[5,6,7])
  failure=null;controls.hidden=false
  await exportStems()

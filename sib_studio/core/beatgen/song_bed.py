@@ -567,6 +567,49 @@ def _modern_comp(plan, bar, grip, strings, play, stop):
     return False
 
 
+def _answer_after_lead(notes, fingers, chart, front, swing):
+    """Keep the chord color. Place a clashing inner voice in the next gap."""
+    changed = False
+    for j, (t, d, key, velocity) in enumerate(notes):
+        bar = int(t//16)
+        if d < 1.5 or not front[bar]:
+            continue
+        offset = bar*16
+        start = drums.apply_swing(t, swing)-offset
+        stop = start+d
+        # A major seventh under a root or a ninth under a minor third
+        # can be a fine chord, yet beat audibly in the same octave.
+        clear = max((b for a, b, pitch in front[bar] if abs(key-pitch) == 1
+                     and min(b, stop)-max(a, start) >= 1.5), default=0.)
+        if not clear:
+            continue
+        # Don't move a solo pickup, add a new stroke, or occupy a drop.
+        # Preserve the real string and the other fingers of the grip.
+        at = next((s for s in range(2, 16, 2) if drums.apply_swing(s, swing) >= clear-.06), None)
+        if at is None:
+            continue
+        onset = drums.apply_swing(at, swing)
+        end = min(chart[bar][0].cut, max(stop, onset+1.5))
+        if onset > stop+.55 or end-onset < 1.4 or stop > 16:
+            continue
+        if any(abs(key-pitch) <= 1 and min(b, end)-max(a, onset) > .15
+               for a, b, pitch in front[bar]):
+            continue
+        string = fingers.get((t, key))
+        comp = [(u, m) for u, _, m, _ in notes if offset <= u < offset+16 and (u, m) != (t, key)]
+        if not any(u < offset+at for u, _ in comp):
+            continue
+        if any(u >= t and u < offset+end and (m == key or abs(u-offset-at) < .48
+               or string is not None and fingers.get((u, m)) == string) for u, m in comp):
+            continue
+        notes[j] = (offset+at, round(end-onset, 5), key, max(1, velocity-4))
+        if string is not None:
+            fingers[offset+at, key] = fingers.pop((t, key))
+        changed = True
+    if changed:
+        notes.sort(key=lambda n: n[0])
+
+
 def arrange(plan, output, chart, *, gestures=None):
     """Replace only automatic chord notes. The chart and stored source loop are immutable."""
     if not active(plan) or "chords" not in output or not chart or not plan.get("chords", True):
@@ -842,6 +885,9 @@ def arrange(plan, output, chart, *, gestures=None):
                     any(key == thumb and a <= .5 and min(d, b)-a >= 2 for a, b, key in bottom[i])):
                 del notes[first]
                 del fingers[t, thumb]
+    if (plan["design"].get("period") == 1 and not plan.get("edited_parts")
+            and not plan.get("vocal_hook") and not plan.get("custom_sections")):
+        _answer_after_lead(notes, fingers, chart, front, swing)
     track[:] = notes
     if hasattr(track, "fingers"):
         track.fingers = fingers
