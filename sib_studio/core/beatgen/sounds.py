@@ -1002,7 +1002,8 @@ def _pitch_hat(x, semitones):
 
 def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None, variant=0, setup=None,
                  treatment=None, acoustic=False, *, window=None, country_feel=None, inside_kick=False,
-                 hand_mic="written", hat_pitch="flat", pad=None, studio_bank=False, brush_touch=False):
+                 hand_mic="written", hat_pitch="flat", pad=None, studio_bank=False, brush_touch=False,
+                 hat_touch=0.):
     """events: (step, voice, vel). kit: sib | 808 | standard | … | ref (samples cut from a beat)."""
     if kit in session.KITS and session.installed():
         kit = session.playback_kit(kit)
@@ -1151,6 +1152,8 @@ def render_drums(kit, events, sec_per_step, total_s, sr, swing=0.0, samples=None
             # stick sounds before filtering. Keep that character in the mix.
             group = session.KITS[kit].hat
             x = texture.cymbal(x, wash, sr, pedal[st], hit_cache, group=group, original=smp)
+        if live and v == "hat" and hat_touch and smp is not None:
+            x = texture.hat_touch(x, sr, vel, st, hat_touch, hit_cache)
         if v == "hat" and st in shifts:
             key = ("hat_pitch", id(x), shifts[st])
             if key not in hit_cache:

@@ -75,6 +75,8 @@ const wk=process.argv.includes('--webkit')
   for(const full_song of [false,true]){
    const score=await check({get_fixture:full_song})
    if(full_song)assert.ok(score.vocal_fit.call.length)
+   assert.equal(score.design.mix_pass,1)
+   assert.equal(score.finisher.profile,'vocal_ready')
    cases.push([full_song?'Instrumental return after a desktop vocal':'Backing for a desktop vocal',
     {vocal_fixture:true,full_song,score}])
   }
@@ -132,7 +134,7 @@ const wk=process.argv.includes('--webkit')
       if(Object.keys(substitutions).length)throw Error(JSON.stringify(substitutions))
       if(options.country_feel&&plan.playing?.country!==options.country_feel)throw Error('Wrong band on '+plan.take)
       if(options.style==='country'&&options.seed===10432){
-       if(plan.length!=='auto_song'||plan.playing.country!==['highway','shuffle','radio'][i])
+       if(plan.length!=='auto_song'||plan.playing.country!==['shuffle','highway','radio'][i])
         throw Error('Wrong automatic Country form or band on '+plan.take)
        if(ranked.some(t=>t.plan.title===plan.title))throw Error('Duplicate take name')
       }

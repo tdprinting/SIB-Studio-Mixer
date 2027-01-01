@@ -193,6 +193,7 @@ def compose(auto, **options):
     options.setdefault("environment", "off")
     options.setdefault("flow", "auto")
     options.setdefault("focused", True)
+    options.setdefault("mix_pass", True)
     rhythm = options.get("chord_rhythm")
     if rhythm and rhythm != "auto":
         # A preset describes the family of accompaniment. An explicit
@@ -376,7 +377,8 @@ def settings(p, *, include_inactive=False):
         _short(E.finisher.CHOICES))
     add("Mix & Master Finisher", "finisher_bloom", "Chorus bloom", fin_cfg["chorus_bloom"],
         when={"finisher_profile": active_profiles}, enabled=fin_active)
-    add("Mix & Master Finisher", "finisher_unmask", "Lead & kick unmasking", fin_cfg["unmask"],
+    caption = "Auto mix" if E.auto_mix.supported(p) else "Lead & kick unmasking"
+    add("Mix & Master Finisher", "finisher_unmask", caption, fin_cfg["unmask"],
         when={"finisher_profile": active_profiles}, enabled=fin_active)
     return fields
 

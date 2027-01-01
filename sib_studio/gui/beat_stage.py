@@ -181,7 +181,7 @@ class BeatMap(QWidget):
         self.refresh_wave()
 
     def refresh_wave(self):
-        a = self.panel.mix
+        a = self.panel._monitor_mix()
         self.duration = len(a) / self.panel.sr
         stride = max(1, len(a) // 1024)
         # Bound scratch memory independently of song length. Use both channels.

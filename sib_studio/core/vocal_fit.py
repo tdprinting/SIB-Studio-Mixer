@@ -455,7 +455,7 @@ def compose(take, analysis, options=Options(), *, seed=None, progress=None, rece
         candidate = E.make_plan(idea, style=style, mood=mood, bpm=clock.bpm, root=root, scale=scale,
                                 seed=draft, sounds=players, length="auto_song", flow=feel,
                                 energy=energy, density=density, beat_vocals=False, environment="off",
-                                vocal_pocket=True, transitions={"hook_drop_beats": 0.})
+                                vocal_pocket=True, mix_pass=True, transitions={"hook_drop_beats": 0.})
         # Cast a full studio band before fitting it to the actual sections.
         # Passing a hand-authored form to the writer suppresses new casts.
         candidate["custom_sections"] = sections
@@ -469,4 +469,7 @@ def compose(take, analysis, options=Options(), *, seed=None, progress=None, rece
         if best is None or score > best[0]:
             best = score, candidate
     _, plan = best
+    # The recording monitor keeps pre-master headroom. A later instrumental
+    # export should start with space in the centre for this same singer.
+    plan = E.finisher.change(plan, profile="vocal_ready")
     return Song(plan, clock, source, sum(row[1].bit_count() for row in grid))

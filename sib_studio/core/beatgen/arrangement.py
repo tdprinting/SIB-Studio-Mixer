@@ -1766,6 +1766,12 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
         # and expression without re-composing it after the rhythm is set.
         registers.lead(plan, output, chart)
         registers.replies(plan, output)
+        # A manual accompaniment may change inversion. Write the bridge
+        # first so that the keyboard makes room for the featured player
+        # without rewriting it when the voicing switch is toggled.
+        fixed_bridge = plan["design"].get("period") == 1 and not bed
+        if fixed_bridge:
+            bridge_theme.arrange(plan, output, chart)
         # Preserve the user's explicit rhythm and the open-voicing control
         # when the chord pattern is written. The phrase owns its own replies.
         interplay.arrange(plan, output, chart, voices.active(plan), replies=False, voicing=not bed)
@@ -1775,7 +1781,8 @@ def score(plan, sections, *, capture_kit=None, through_bar=None):
         overdub = hook_harmony.write(plan, output, chart)
         # Each featured passage has one owner. These options quote the
         # actual hook in otherwise exposed bars without rewriting the loop.
-        bridge_theme.arrange(plan, output, chart)
+        if not fixed_bridge:
+            bridge_theme.arrange(plan, output, chart)
         pre_hook.arrange(plan, output, chart)
         ending.arrange(plan, output, chart)
         if overdub:

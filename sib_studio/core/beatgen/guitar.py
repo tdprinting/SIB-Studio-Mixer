@@ -246,6 +246,8 @@ class Touch:
     contact: float = 0.
     steel_layer: int = -1
     partner: int = 0
+    pick_pressure: float = 0.
+    pick_take: int = 0
 
 
 def perform(plan,part,score,feel,strength):
@@ -286,7 +288,13 @@ def perform(plan,part,score,feel,strength):
     # One hand for this take. Space lets the string ring; Bounce releases
     # sooner and plays nearer the bridge. Neither moves the written attack.
     hand = random.Random(cfg["seed"] ^ 0x5354).uniform(.8, 1.18)
-    space = plan.get("take") == "Space" or plan.get("density") == "open"
+    acoustic_hand = (chords and focused and plan["design"].get("country_motion") == 1
+                     and country_acoustic(plan))
+    dynamic_pick = (focused and (plan["design"].get("period") == 1 or acoustic_hand) and strength > 0
+                    and plan["sounds"][part] in ("live:clean", "live:jazzgtr", "live:nylon", "live:steelgtr", "live:guitar"))
+    strikes = {}
+    relaxed = plan.get("take") == "Space" or plan.get("density") == "open"
+    space = relaxed
     tight = plan.get("take") == "Bounce" or plan.get("mood") in ("hype", "aggressive")
     take=[]
     for t,d,m,v,*_ in sorted(score,key=lambda n:n[0]):
@@ -458,7 +466,10 @@ def perform(plan,part,score,feel,strength):
         if focused and mode != "mute" and not solo:
             # A small early release stops a short upstroke. Allow a long
             # picked note to keep its sampled decay until a new fret wins.
-            ring = .58 if space else .30 if tight else .46
+            # A gap big enough for a slide does not change the take's feel.
+            # Older performances used that interval for their release too.
+            open_hand = relaxed if dynamic_pick else space
+            ring = .58 if open_hand else .30 if tight else .46
             if chords:
                 ring = .40 if cfg["mode"] == "pick" else .34
             release = min(ring, .15+.62*sec)
@@ -467,15 +478,46 @@ def perform(plan,part,score,feel,strength):
             if plan["sounds"][part] in ("live:clean", "live:jazzgtr") and mode == "plain":
                 touch_level = min(1., max(0., (velocity-48)/46.))
                 contact = hand*(.095+.25*touch_level)*(.54 if soft else 1.)
-                contact *= .68 if space or chords else 1.15 if tight else 1.
+                contact *= .68 if open_hand or chords else 1.15 if tight else 1.
         # Chord velocities already leave room for a singer. Match the three
         # recorded attacks to the guitarist's range without changing MIDI.
         layer = -1
         if steel and 0 <= string < 6:
             layer = 0 if velocity < 59 else 1 if velocity < 73 else 2
+        pressure = 0.
+        strike = 0
+        if dynamic_pick and not solo:
+            # Track successive attacks on *this pitch*, including the pickup
+            # before a preview. Chord and lead players use different forces.
+            strike = strikes.get(m, 0)
+            strikes[m] = strike + 1
+            pressure = max(.08, min(1., (velocity-(37 if chords else 44))/54.))
+            if prev and not chords and gap < .09:
+                pressure *= .67 if mode in ("legato", "slide") else .86
+            if down % 4:
+                pressure *= .88
+            elif not chords and gap >= .16 and mode == "plain":
+                pressure = min(1., pressure+.055)
+            if strike % 2 and mode == "plain":
+                pressure *= .91
+            if acoustic_hand and 0 <= string < 6:
+                # The thumb catches a low string on the first and third
+                # beat. Let a return brush glance off the treble strings.
+                # The same-string choke in play() still wins over the tail.
+                thumb = string < 3 and down % 8 == 0
+                up = down % 4 != 0
+                energy = min(1., strength*1.85)
+                factor = 1.16 if thumb else .68 if up else 1.04 if string in (3, 4) else .91
+                pressure = min(1., pressure*(1.+energy*(factor-1.)))
+                if mode == "plain":
+                    release *= 1.+energy*(.24 if thumb else -.32 if up else .09)
+                velocity = max(1, min(127, round(velocity*(
+                    1.+energy*(.025 if thumb else -.068 if up else -.022 if string == 5 else 0.)))))
+            contact *= .58+.38*pressure
         touch=Touch(string,mode,start,speed,depth,rng.uniform(4.55,5.95),noise,soft,balanced,expressive,
                     fretted=fretted_slide and mode=="slide",round_pickup=fretted and bridge_lead,
-                    release=release, contact=contact, steel_layer=layer)
+                    release=release, contact=contact, steel_layer=layer, pick_pressure=pressure,
+                    pick_take=strike)
         take.append((s,duration,m,velocity,touch))
         prev=t,d,m
     take.sort(key=lambda n:n[0])
@@ -647,6 +689,37 @@ def _pick_attack(signal, contact, midi, stroke, index, sample, sr, cache):
     signal[:n] += ((edge-common*body)*amount)[:, None]
 
 
+def _pick_pressure(wave, sr):
+    """Balance the recorded attack and string separately, before velocity.
+
+    Some hard electric picks have a much quieter sustain than the soft
+    layer. Measure a short, settled portion of this exact string/pitch and
+    tame only the front of an unusually percussive take.
+    """
+    def rms(samples):
+        return float(np.sqrt(np.mean(samples*samples))) if len(samples) else 0.
+    attack = rms(wave[:round(sr*.042)])
+    body = rms(wave[round(sr*.058):round(sr*.265)])
+    if body < .006 or not attack:
+        return None
+    level = float(np.clip((.146/body)**.80, .68, 2.14))
+    strength = float(np.clip((1.65*body/attack)**.72, .55, 1.))
+    return level, strength
+
+
+def _touch_string(audio, sr, pressure, balance):
+    if balance is None:
+        return
+    # Retain the recorded pick noise. Ease back into the string's
+    # original sustain over the first tenth of a second.
+    n = min(len(audio), round(.105*sr))
+    if not n:
+        return
+    amount = min(1., balance[1]*(.88+.18*pressure))
+    shape = np.linspace(0., 1., n, dtype=np.float32)
+    audio[:n] *= (amount+(1.-amount)*shape*shape*(3.-2.*shape))[:, None]
+
+
 def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
     """Recorded attacks and hand noises with independent string releases."""
     out=np.zeros((frames,2),np.float32)
@@ -664,13 +737,21 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
     waves={}
     picks={}
     pickup_filters={}
-    def pick(group,m,hard,balance=False,*,skip=False,layer=-1):
+    pressure_cache={}
+    def pick(group,m,hard,balance=False,*,skip=False,layer=-1,alternate=False):
         if layer >= 0:
             # Fret one borrows fret two rather than transposing an open string.
             root=min(index[group],key=lambda k:(abs(m-k),-k))
             file=index[group][root][layer][0]
         else:
             root=min(index[group],key=lambda k:(abs(m-k),k))
+            if alternate:
+                # A neighbour in the same session is a different real strike.
+                # No more than a whole tone of transposition, always tuned
+                # against the destination note by _calibrate.
+                other = [k for k in index[group] if k != root and abs(m-k) <= 2]
+                if other:
+                    root = min(other, key=lambda k: (abs(m-k), k))
             file=stroke(group,root,hard,counts,index)
         if skip:
             return
@@ -684,7 +765,9 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
         a=round(t*sr)
         if a>=frames or d<=0 or v<=0:
             continue
-        hard=v>=88
+        pressure = touch.pick_pressure
+        hard = pressure >= (.62 if name == "jazzgtr" else .69) if pressure else v >= 88
+        alternate = pressure and name in ("jazzgtr", "nylon", "steelgtr") and touch.pick_take % 4 in (1, 2)
         group=name
         layer=-1
         # The second acoustic part keeps its own instrument. If an older
@@ -703,17 +786,17 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
             group="gtr_soft"
         elif name=="clean" and (touch.soft or hard):
             group="gtr_lead"
-        elif name=="jazzgtr" and i%3==1:
+        elif name=="jazzgtr" and ((pressure >= .5) != bool(touch.pick_take % 2) if pressure else i%3==1):
             group="gtr_pickup"
         if group not in index:
             group=name
         sound = "twang_release" if name=="twang" and touch.noise=="gtr_release" else touch.noise
         if i < first or i in skip:
-            pick(group, m, hard, skip=True, layer=layer)
+            pick(group, m, hard, skip=True, layer=layer, alternate=alternate)
             if sound and sound in index:
                 pick(sound, events[i-1][1] if touch.noise=="gtr_release" else 0, False, skip=True)
             continue
-        wave,gain,cents,root,file=pick(group,m,hard,touch.balanced,layer=layer)
+        wave,gain,cents,root,file=pick(group,m,hard,touch.balanced,layer=layer,alternate=alternate)
         mute=touch.mode=="mute"
         release=.035 if mute else .12 if touch.string<0 else .28
         if touch.expressive and touch.string<0 and not mute:
@@ -724,7 +807,17 @@ def play(name, events, sr, frames, index, stroke, sample, *, first=0, skip=()):
         n=end-a
         if n<3:
             continue
+        balance = None
+        if touch.pick_pressure:
+            key = file, m-root
+            if key not in pressure_cache:
+                pressure_cache[key] = _pick_pressure(wave, sr)
+            balance = pressure_cache[key]
+            if balance is not None:
+                gain = balance[0] if name in ("jazzgtr", "clean") else .45*balance[0]+.55*gain
         signal=_warp(wave,touch,n,sr,cents)*(gain*(v/112.)**1.23)
+        if balance is not None:
+            _touch_string(signal, sr, touch.pick_pressure, balance)
         if touch.contact:
             _pick_attack(signal, touch.contact, m, i, index, sample, sr, picks)
         if touch.round_pickup and name=="bridgegtr":

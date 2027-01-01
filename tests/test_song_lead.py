@@ -172,7 +172,8 @@ def test_open_hook_keeps_a_cadence_after_the_artist_space():
     assert not any(16 <= t < 22 for t in lead)
 
 
-@pytest.mark.parametrize("seed, direction", [(21, -1), (12, 1)])
+# These takes still contain an exposed leap before the Space landing.
+@pytest.mark.parametrize("seed, direction", [(27, -1), (15, 1)])
 def test_space_closes_a_leap_on_the_last_chord_without_an_extra_attack(seed, direction, tmp_path):
     draft = _take(seed=seed)
     p = producer._take(draft, "Space")
@@ -197,7 +198,7 @@ def test_space_closes_a_leap_on_the_last_chord_without_an_extra_attack(seed, dir
 
 @pytest.mark.parametrize("keep", ["open_hook", "no_development", "edited_lead", "edited_chords", "fade"])
 def test_manual_hooks_and_written_parts_keep_their_ending(keep):
-    p = producer._take(_take(seed=12), "Space")
+    p = producer._take(_take(seed=15), "Space")
     if keep == "open_hook":
         p["design"]["open_hook"] = 1
     elif keep == "no_development":

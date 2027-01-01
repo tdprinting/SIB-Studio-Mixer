@@ -138,7 +138,7 @@ def _answer(call, style, scale, rng):
         echo = x == c or y == d
         weight = 1 + common + (7 if style == "trap" else 2)*echo
         choices.extend([(x, y)] * weight)
-    x, y = rng.choice(choices)
+    x, y = rng.choice(choices or turns)
     return [a, b, x, y]
 
 
@@ -156,3 +156,96 @@ def write(style, scale, seed, *, bars=8, mood=None, feel=None, lane=None):
     rng = random.Random(f"harmonic_paths:{seed}:{style}:{scale}:{mood}:{feel}:{lane}")
     call = _call(style, scale, mood, feel, lane, rng)
     return call if bars == 4 else call + _answer(call, style, scale, rng)
+
+# Paired four-bar phrases. Degrees start at zero. A minor-key v stays
+# minor here: raising its third would contradict the band's shared scale.
+_PERIODS = {
+    # Dorian's natural sixth is the third of IV or the fifth of ii.
+    # Let it sing in an upper voice instead of hanging a diminished
+    # chord on that bass note.
+    "dorian": {
+        "pedal": ((0, 0, 3, 3), (0, 0, 0, 3), (0, 0, 1, 1), (0, 3, 0, 3)),
+        "line": ((0, 1, 2, 3), (0, 6, 3, 3), (0, 0, 1, 3), (0, 3, 2, 6)),
+        "circle": ((1, 4, 0, 0), (0, 3, 6, 2), (3, 6, 0, 0), (0, 2, 1, 4)),
+        "chorus": ((0, 3, 2, 6), (0, 6, 1, 3), (3, 6, 0, 2), (0, 2, 3, 6)),
+    },
+    "minor": {
+        "pedal": ((0, 0, 5, 5), (0, 0, 3, 3), (0, 0, 0, 6), (0, 0, 0, 4)),
+        "line": ((0, 6, 5, 4), (0, 0, 5, 6), (0, 5, 3, 4), (0, 3, 5, 6)),
+        "circle": ((3, 6, 2, 5), (0, 3, 6, 2), (5, 6, 0, 0), (0, 5, 3, 6)),
+        "chorus": ((0, 5, 2, 6), (5, 6, 0, 2), (0, 6, 5, 5), (0, 2, 6, 3)),
+    },
+    "major": {
+        "pedal": ((0, 0, 5, 5), (0, 0, 3, 3), (0, 0, 0, 4), (5, 5, 3, 3)),
+        "line": ((0, 4, 5, 3), (0, 0, 3, 4), (5, 3, 1, 4), (0, 2, 3, 4)),
+        "circle": ((1, 4, 0, 5), (0, 5, 1, 4), (3, 2, 1, 0), (2, 5, 1, 4)),
+        "chorus": ((0, 4, 5, 3), (5, 3, 0, 4), (0, 5, 3, 4), (3, 0, 5, 4)),
+    },
+}
+
+
+def period(progression, style, scale, mood, seed, bars, feel):
+    """Keep the opening identifiable and aim the answer at its actual bass."""
+    if scale not in _PERIODS or bars not in (4, 8):
+        return progression
+    if style in ("trap", "melodic_trap", "drill", "detroit", "rage", "phonk", "latin_trap"):
+        families = ["pedal", "line" if style == "melodic_trap" or feel == "push" else "pedal"]
+        if mood not in ("aggressive", "hype"):
+            families.append("line" if style == "trap" else "chorus")
+    elif style in ("rnb", "lofi", "boombap", "westcoast", "pluggnb"):
+        families = ["circle", "circle" if style == "rnb" else "pedal", "line"]
+    elif style in ("pop", "afro"):
+        families = ["chorus", "chorus", "line"]
+    else:
+        return progression
+    rng = random.Random(f"period:{seed}:{style}:{mood}:{feel}")
+    # Keep some of the genre writer's turns and off-tonic openings, too.
+    # Don't hold a diminished fifth underneath an entire sustained bar.
+    safe = len(progression) >= 4 and len(set(progression[:4])) > 1 and all(x in _roots(scale) for x in progression)
+    if scale == "dorian" and not set(progression[:4]).intersection((1, 3)):
+        safe = False
+    if safe and rng.random() < .58:
+        if len(progression) == bars and (bars == 4 or progression[:4] != progression[4:]):
+            return progression
+        call = list(progression[:4])
+    else:
+        call = list(rng.choice(_PERIODS[scale][rng.choice(families)]))
+    if bars == 4:
+        return call
+    # Leave space for a new turn without losing the feeling of the downbeat.
+    echo = _answer(call, style, scale, rng)
+    if echo == call or len(set(call+echo)) > 5 or echo[1] == echo[2] == echo[3]:
+        turns = [(x, y) for x, y in _turns(scale, call[0])
+                 if (x, y) != tuple(call[2:]) and x != call[1]
+                 and (x in call or y in call) and _common(x, y)+_common(y, call[0])]
+        if turns:
+            echo = call[:2] + list(rng.choice(turns))
+    return call + echo
+
+
+def resolve_colors(prog, qualities, style, scale, seed):
+    """Let a moving inner voice reveal the chord on its second attack."""
+    if scale not in _PERIODS or style not in (
+            "trap", "melodic_trap", "rnb", "lofi", "boombap", "westcoast", "pop", "pluggnb"):
+        return qualities
+    result = list(qualities)
+    soul = style in ("rnb", "lofi", "boombap", "westcoast", "pluggnb")
+    rng = random.Random(seed ^ 0x504552)
+    for i, degree in enumerate(prog):
+        # An unaltered ninth on iii (or v in minor) is only a semitone
+        # above its root in this key. Keep the seventh; drop that rub.
+        second = theory.degree_pitch(0, scale, degree+1)-theory.degree_pitch(0, scale, degree)
+        if second < 2 and (result[i] in ("9th", "add9", "6/9", "sus2")
+                           or result[i] == "auto" and soul):
+            result[i] = "7th" if soul else "triad"
+        if i == 0 or prog[i-1] != degree or i % 4 == 0:
+            continue
+        if i % 4 > 1 and prog[i-2] == degree:
+            continue
+        if result[i-1] in ("sus2", "sus4"):
+            result[i] = "triad"
+        elif soul and second == 2:
+            result[i-1:i+1] = ["9th", "7th"] if rng.random() < .6 else ["sus2", "7th"]
+        elif not soul and degree in (0, 4) and rng.random() < .58:
+            result[i-1:i+1] = ["sus4" if second == 1 or rng.random() < .5 else "sus2", "triad"]
+    return result

@@ -226,6 +226,14 @@ def _pickup(plan, line, chords, notes=()):
         at = bar*16 + (13 if following % 16 == 0 and plan["seed"] % 3 == 0 else 14)
         if at-prev < 5:
             continue
+        if plan["design"].get("period") == 1 or plan["design"].get("country_motion") == 1:
+            # Don't move the resolution out from under a passing note or
+            # leave a pickup hanging across a rest before the next call.
+            if key % 12 not in chords[bar]:
+                continue
+            if m % 12 not in chords[bar] and (following-at > 4 or home % 12 not in chords[bar+1]
+                                              or abs(m-home) not in (1, 2)):
+                continue
         line[i] = (at, 1.55 if at%16 == 14 else 2.28, m, v-7)
         # Free the previous note to sing into the rest. Do not suspend
         # a passing tone beyond its natural resolution.
@@ -445,6 +453,12 @@ def write(plan):
         if band and country.enabled(plan) != "trap":
             lead[start:] = country.chorus_notes(lead[start:], lead[:start], chords[i],
                                                 *registers.lead_bounds(sound))
+    if plan["design"].get("period") == 1 and not band:
+        from . import melodic_period
+        lead = melodic_period.develop(plan, lead, notes, chords, lean, short)
+    elif band and plan["design"].get("country_motion") == 1:
+        from . import melodic_period
+        lead = melodic_period.country_phrase(plan, lead, notes, chords, lean, short)
     _pickup(plan, lead, chords, notes.values())
     if band:
         from . import drums
@@ -757,9 +771,15 @@ def configure(plan, *, auto_emotion=True, manual_comp=False):
     # guitar attacks and cymbal balance.
     cfg["phrase_dynamics"] = 1
     cfg["verse_support"] = 1
+    if plan["style"] != "country" and (plan.get("rap") or {}).get("color") != "anthem":
+        cfg["period"] = 1
+        if (plan["style"] in ("trap", "melodic_trap", "drill")
+                and plan["length"] == "auto_song" and not plan.get("custom_sections")):
+            cfg["verse_response"] = 1
     if country.enabled(plan) and active(plan) and not plan.get("custom_sections"):
         cfg["country_performance"] = 1
         cfg["country_strings"] = 1
+        cfg["country_motion"] = 1
         if country.enabled(plan) != "trap":
             cfg["country_plucks"] = 1
         if country.enabled(plan) in ("brushes", "porch", "train"):

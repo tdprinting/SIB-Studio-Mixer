@@ -15,11 +15,11 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QRectF, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QFont
 from PySide6.QtWidgets import (
-    QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+    QBoxLayout, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
-from ..core.beatgen import finisher
+from ..core.beatgen import auto_mix, finisher
 from . import theme
 
 
@@ -163,20 +163,22 @@ class StudioFinisherPanel(QFrame):
         self.toggle_btn.setText("Studio Finisher · Auto")
         self.toggle_btn.setCheckable(True)
         self.toggle_btn.setChecked(False)
-        self.toggle_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.toggle_btn.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self._headline = self._compact = "Studio Finisher"
         self.toggle_btn.setToolTip("Open the visual Mix & Master Finisher console (Before/After A/B, profiles & live meters).")
         head.addWidget(self.toggle_btn, 1)
 
-        self.ab_btn = QPushButton("A/B: Finished")
+        self.ab_btn = QPushButton("Hear before")
         self.ab_btn.setCheckable(True)
         self.ab_btn.setObjectName("tiny")
-        self.ab_btn.setToolTip("Toggle instantly between the Studio Finisher master and the raw pre-finisher mix while playing.")
+        self.ab_btn.setToolTip("Compare the finished beat with the basic mix at a similar listening level.")
         self.ab_btn.toggled.connect(self._on_ab_clicked)
         head.addWidget(self.ab_btn)
         outer.addLayout(head)
 
         # ---- Expandable Console Body
         self.body = QWidget()
+        self.body.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.body.hide()
         self.toggle_btn.toggled.connect(self.body.setVisible)
         bl = QVBoxLayout(self.body)
@@ -187,6 +189,7 @@ class StudioFinisherPanel(QFrame):
         top_row = QHBoxLayout()
         top_row.setSpacing(6)
         self.badge_lbl = QLabel("MASTERED · Auto")
+        self.badge_lbl.setWordWrap(True)
         self.badge_lbl.setStyleSheet("font-weight: 700; font-size: 8.5pt;")
         top_row.addWidget(self.badge_lbl, 1)
         self.bypass_btn = QPushButton("Bypass")
@@ -209,7 +212,7 @@ class StudioFinisherPanel(QFrame):
         grid.setHorizontalSpacing(5)
         grid.setVerticalSpacing(5)
         self.profile_cards: dict[str, QPushButton] = {}
-        for idx, (key, title, sub) in enumerate(_CARD_SPECS):
+        for key, title, sub in _CARD_SPECS:
             b = QPushButton(f"{title}\n{sub}")
             b.setCheckable(True)
             b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -217,11 +220,11 @@ class StudioFinisherPanel(QFrame):
             b.setToolTip(finisher.CHOICES[key][1])
             b.clicked.connect(lambda _=False, k=key: self._on_card_clicked(k))
             self.profile_cards[key] = b
-            grid.addWidget(b, idx // 3, idx % 3)
         bl.addLayout(grid)
 
         # Live 4-Metric Mastering Telemetry Row
-        m_row = QHBoxLayout()
+        m_row = QGridLayout()
+        self._meters = []
         m_row.setSpacing(5)
         self._metric_vals: dict[str, tuple[QLabel, QLabel]] = {}
         for key, title in (("lufs", "Loudness"), ("tp", "True Peak"), ("crest", "Punch"), ("width", "Stereo")):
@@ -244,12 +247,13 @@ class StudioFinisherPanel(QFrame):
             ml.addWidget(v_lbl)
             ml.addWidget(s_lbl)
             self._metric_vals[key] = (v_lbl, s_lbl)
-            m_row.addWidget(box, 1)
+            self._meters.append(box)
         bl.addLayout(m_row)
 
         # Live 5-Band Spectral Balance Visualizer
         spec_hdr = QHBoxLayout()
-        spec_lbl = QLabel("5-Band Spectral Balance (ticks = studio target)")
+        spec_lbl = QLabel("Tone balance · target markers")
+        spec_lbl.setWordWrap(True)
         spec_lbl.setObjectName("muted")
         spec_lbl.setStyleSheet("font-size: 7.5pt;")
         spec_hdr.addWidget(spec_lbl)
@@ -287,7 +291,37 @@ class StudioFinisherPanel(QFrame):
         bl.addLayout(act_row)
 
         outer.addWidget(self.body)
+        self._cards_grid, self._meters_grid = grid, m_row
+        self._actions, self._switches = act_row, sw_row
+        self._narrow = None
+        self._reflow()
         self._apply_card_styles()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._reflow()
+
+    def _reflow(self):
+        available = self.width()-self.ab_btn.sizeHint().width()-43
+        metrics = self.toggle_btn.fontMetrics()
+        short = self._compact.removeprefix("Finisher · ")
+        title = next((text for text in (self._headline, self._compact, short)
+                      if metrics.horizontalAdvance(text) <= available), "Finisher")
+        self.toggle_btn.setText(title)
+        self.toggle_btn.setAccessibleName(self._headline)
+        self.toggle_btn.setToolTip(self._headline + "\nCompare the mix, adjust the finish or review levels.")
+        narrow = self.width() < 424
+        if narrow == self._narrow:
+            return
+        self._narrow = narrow
+        for grid, boxes, wide in ((self._cards_grid, self.profile_cards.values(), 3),
+                                   (self._meters_grid, self._meters, 4)):
+            cols = 2 if narrow else wide
+            for j, box in enumerate(boxes):
+                grid.removeWidget(box)
+                grid.addWidget(box, j//cols, j%cols)
+        for layout in (self._actions, self._switches):
+            layout.setDirection(QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight)
 
     def _apply_card_styles(self):
         self.setStyleSheet(
@@ -350,12 +384,12 @@ class StudioFinisherPanel(QFrame):
             return
         self.ab_btn.setEnabled(True)
         if self._ab_raw:
-            self.ab_btn.setText("A/B: Raw (Before)")
+            self.ab_btn.setText("Hear finished")
             self.ab_btn.setStyleSheet(
                 f"QPushButton {{ border: 1px solid {theme.AMBER}; color: {theme.AMBER}; font-weight: 700; }}"
             )
         else:
-            self.ab_btn.setText("A/B: Finished")
+            self.ab_btn.setText("Hear before")
             self.ab_btn.setStyleSheet(
                 f"QPushButton {{ border: 1px solid {theme.LIME}; color: {theme.LIME}; font-weight: 700; }}"
             )
@@ -371,8 +405,8 @@ class StudioFinisherPanel(QFrame):
             title_short = "Bypassed"
             badge = "BYPASSED · Legacy bus master"
         elif self._ab_raw:
-            title_short = f"A/B Raw ({resolved_lbl})"
-            badge = f"A/B PREVIEW · Raw Mix (Before {resolved_lbl})"
+            title_short = "Before"
+            badge = "BEFORE · Basic mix"
         elif self._cur_profile == "auto":
             title_short = f"Auto ({resolved_lbl})"
             badge = f"MASTERED · Auto → {resolved_lbl}"
@@ -386,9 +420,24 @@ class StudioFinisherPanel(QFrame):
         width = int(data.get("stereoWidth", 0))
         corr = float(data.get("correlation", 1.0))
 
-        self.toggle_btn.setText(f"Studio Finisher · {title_short}  ·  {lufs:.1f} LUFS")
+        level = f"{lufs:.1f} LUFS" if lufs > -55 else "—"
+        self._headline = f"Studio Finisher · {title_short}  ·  {level}"
+        self._compact = f"Finisher · {resolved_lbl if self._is_active and not self._ab_raw else title_short}"
+        self._reflow()
         self.badge_lbl.setText(badge)
-        self.desc_lbl.setText(str(data.get("description", "")))
+        measured = data.get("autoMix", False)
+        self.unmask_chk.setText("Auto mix" if measured else "Lead & kick unmasking")
+        self.unmask_chk.setToolTip(auto_mix.DESCRIPTION if measured else "Make space for the kick and lead.")
+        description = str(data.get("description", ""))
+        if self._ab_raw:
+            description = "Listening to the basic mix. Mastered WAV export still uses the finished mix."
+        elif not self._is_active:
+            description = "Select a profile to enable the Studio Finisher."
+        elif measured and data.get("unmask"):
+            changes = " · ".join(data.get("stemMoves", ()))
+            if changes:
+                description += "\nPeak gain changes · " + changes
+        self.desc_lbl.setText(description)
 
         for key, btn in self.profile_cards.items():
             btn.blockSignals(True)

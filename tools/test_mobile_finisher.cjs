@@ -1,0 +1,151 @@
+// End-to-end Studio Finisher test. Inspect the PCM sent to the player and
+// the file handed to a simulated share sheet. Never contact a recipient.
+const {chromium,webkit}=require('playwright-core')
+const {captureWav,checkPlayback,wavInfo,unavailable}=require('./mobile_media_probe.cjs')
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const url=process.argv[2]||'http://127.0.0.1:8766/'
+const wk=process.argv.includes('--webkit'),name=wk?'webkit':'chrome'
+fs.mkdirSync('build/phone/qa',{recursive:true})
+
+async function test(){
+ const browser=wk?await webkit.launch():await chromium.launch({channel:'chrome',args:['--mute-audio','--disable-gpu']})
+ const errors=[]
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:'reduce'})
+  page.setDefaultTimeout(Number(process.env.SIB_BROWSER_TIMEOUT)||160000)
+  page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)})
+  await page.addInitScript(captureWav)
+  await page.addInitScript(()=>{
+   navigator.canShare=()=>true
+   navigator.share=async d=>{window.shared=d.files[0]}
+   window.signature=async blob=>{
+    const a=await blob.arrayBuffer(),v=new DataView(a),hash=await crypto.subtle.digest('SHA-256',a)
+    return {samples:a.byteLength,rate:v.getUint32(24,true),bits:v.getUint16(34,true),hash:Array.from(new Uint8Array(hash))}
+   }
+  })
+  const get=s=>page.locator(s),tap=s=>get(s).tap()
+  const card=get('#finisherHost details'),ab=get('.finisher-ab')
+  const state=()=>get('.finisher-stat strong').allTextContents()
+  const mark=()=>get('#player').evaluate(a=>signature(audioFiles.get(a.src)))
+  const press=text=>card.getByRole('button',{name:text,exact:true}).tap()
+  await page.goto(url)
+  await get('#generate:enabled').waitFor()
+  const play=await checkPlayback(page,wk)
+  const ready=async()=>{
+   await page.waitForFunction(()=>document.querySelector('#status').hidden)
+   assert.deepEqual(errors,[])
+   if(await get('#alert').isVisible()){
+    const msg=await get('#alert').innerText()
+    assert.ok(!play&&msg===unavailable,msg)
+   }
+   await card.waitFor()
+  }
+  const shot=async width=>{
+   await page.setViewportSize({width,height:844})
+   await card.screenshot({path:'build/phone/qa/'+name+'-finisher-'+width+'.png',animations:'disabled'})
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0)
+  }
+  await get('#preset').selectOption({label:'Trap · Slow Flood'})
+  await get('#length').selectOption('loop8')
+  await tap('#producer summary')
+  await get('#seed').fill('3200')
+  await tap('#producer summary')
+  await tap('#generate')
+  await ready()
+  await card.locator('summary').tap()
+  await wavInfo(page)
+  assert.equal(await get('#takeTabs button').count(),3)
+  assert.equal(await get('.finisher-prof').count(),6)
+  assert.equal(await get('.finisher-band').count(),5)
+  assert.match(await get('.mix-rides').textContent(),/gain changes.*Bass.*dB/)
+  const first=await state(),print=await mark()
+  assert.equal(first.length,4)
+  assert.ok(Number(first[0])<0&&Number(first[1])<0)
+  await shot(320)
+  await shot(390)
+  await tap('#takeTabs button:nth-child(2)')
+  assert.notDeepEqual(await state(),first)
+  assert.notDeepEqual(await mark(),print)
+  await tap('#takeTabs button:nth-child(1)')
+  assert.deepEqual(await state(),first)
+  assert.deepEqual(await mark(),print)
+  if(play){
+   await page.waitForFunction(()=>document.querySelector('#player').duration>3)
+   await get('#player').evaluate(a=>{a.pause();a.currentTime=1.3})
+  }
+  await ab.tap()
+  await ready()
+  assert.equal(await ab.innerText(),'Hear finished')
+  assert.notDeepEqual(await state(),first)
+  assert.equal(await get('.mix-rides').isHidden(),true)
+  assert.notDeepEqual(await mark(),print)
+  assert.match(await get('#playTag').textContent(),/BEFORE/)
+  if(play)await page.waitForFunction(()=>{
+   const a=document.querySelector('#player')
+   return a.paused&&Math.abs(a.currentTime-1.3)<.02
+  })
+  await tap('#share')
+  await get('#options button').filter({hasText:'Four-bar preview'}).tap()
+  await page.waitForFunction(()=>window.shared)
+  assert.deepEqual(await page.evaluate(()=>signature(window.shared)),print,'preview must export finished audio')
+  await ab.tap()
+  assert.deepEqual(await state(),first)
+  assert.deepEqual(await mark(),print)
+  await ab.tap()
+  await tap('#monitor button:nth-child(2)')
+  assert.equal(await ab.isDisabled(),true)
+  await tap('#monitor button:nth-child(1)')
+  assert.equal(await ab.isDisabled(),false)
+  assert.deepEqual(await mark(),print)
+  const auto=card.getByRole('checkbox',{name:'Auto mix'})
+  assert.equal(await auto.isChecked(),true)
+  for(const expected of [false,true]){
+   await auto.tap()
+   await ready()
+   assert.ok(await card.evaluate(c=>c.open))
+   assert.match(await get('.meter-scope').innerText(),/level-matched preview/i)
+   assert.ok(Math.abs(Number((await state())[0])-Number(first[0]))<=.2,'same audition level after edits')
+   assert.equal(await auto.isChecked(),expected)
+   assert.equal(await get('.mix-rides').isVisible(),expected)
+   if(!expected)assert.notDeepEqual(await mark(),print)
+  }
+  const direct=await mark()
+  await press('Bypass')
+  await ready()
+  assert.equal(await ab.isDisabled(),true)
+  assert.equal(await auto.count(),0)
+  assert.notDeepEqual(await mark(),direct)
+  await press('Enable Auto')
+  await ready()
+  assert.deepEqual(await mark(),direct)
+  await get('.finisher-prof').filter({hasText:'Vocal-Ready'}).tap()
+  await ready()
+  assert.notDeepEqual(await mark(),direct)
+  await ab.tap()
+  await ready()
+  await page.evaluate(()=>{delete window.shared})
+  await press('Export 24-bit Mastered WAV')
+  await get('#wavRate').selectOption({label:'44.1 kHz'})
+  await tap('#options button.main')
+  await ready()
+  await tap('#options button.main')
+  await page.waitForFunction(()=>window.shared)
+  const master=await page.evaluate(()=>signature(window.shared))
+  assert.equal(master.rate,44100)
+  assert.equal(master.bits,24)
+  assert.ok(master.samples>print.samples*3)
+  await ab.tap()
+  await press('Export 24-bit Mastered WAV')
+  await tap('#options button.main')
+  await ready()
+  await page.evaluate(()=>{delete window.shared})
+  await tap('#options button.main')
+  await page.waitForFunction(()=>window.shared)
+  assert.deepEqual(await page.evaluate(()=>signature(window.shared)),master,'Before must never change a print')
+  assert.deepEqual(errors,[])
+  console.log(name,'matched takes, meters, Before, Auto mix, profiles and 24-bit WAV passed',first,master.samples)
+ }finally{await browser.close()}
+}
+
+test().catch(e=>{console.error(e);process.exitCode=1})

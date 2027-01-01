@@ -109,11 +109,17 @@ def test_unavailable_or_incomplete_bank_falls_back_for_the_whole_performance(mon
         np.testing.assert_array_equal(play(recorded_tone.COUNTRY_UPRIGHT), prior)
 
 
-def test_country_rap_and_other_styles_keep_their_bass_players():
-    for style, opts in (("country", {"country_feel": "trap"}), ("boombap", {})):
-        p = workstation.compose(False, style=style, seed=1323, **opts)[0]
-        assert "country_plucks" not in p["design"]
-        assert recorded_tone.alignment(p, "bass") == 0
+def test_country_rap_and_legacy_boom_bap_keep_their_bass_players():
+    cross = workstation.compose(False, style="country", country_feel="trap", seed=1323)[0]
+    assert "country_plucks" not in cross["design"]
+    assert recorded_tone.alignment(cross, "bass") == 0
+    beat = workstation.compose(False, style="boombap", seed=1323)[0]
+    assert beat["sounds"]["bass"] == "live:upright"
+    assert "country_plucks" not in beat["design"]
+    assert recorded_tone.alignment(beat, "bass") == recorded_tone.COUNTRY_UPRIGHT
+    legacy = dict(beat, design={k: v for k, v in beat["design"].items() if k != "period"})
+    assert recorded_tone.alignment(legacy, "bass") == 0
+    assert recorded_tone.alignment(beat, "bass", "live:bass") == 0
 
 
 def test_keep_the_banjo_roll_above_the_guitar_only_on_automatic_leads(porch):
@@ -174,7 +180,10 @@ def test_guitar_release_does_not_add_attacks_or_change_the_groove(porch):
 
 def test_detached_ballad_bow_keeps_its_gate_and_fast_pickups_still_bounce():
     from sib_studio.core.beatgen import country_player
-    p = workstation.compose(True, style="country", country_feel="brushes", seed=1323)[0]
+    # Specify the instrument under test. A ranking change can make a
+    # pedal steel, rather than a fiddle, the winning ballad performance.
+    p = workstation.compose(True, style="country", country_feel="brushes", seed=1323,
+                            sounds={"melody": "live:solo"})[0]
     assert p["sounds"]["melody"] == "live:solo"
     def first(plan, gap):
         unit = plan["bpm"]/15

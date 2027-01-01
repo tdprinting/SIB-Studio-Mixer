@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 import tempfile
+import time
 
 import numpy as np
 
@@ -161,6 +162,20 @@ def install(project, staged, *, mute_source=None):
     lock_beat(project, "Beat Maker")
 
 
+def _publish_song(work, folder):
+    """Windows can briefly hold a freshly written WAV open during a scan."""
+    for delay in (.025, .050, .100, .200, None):
+        try:
+            work.rename(folder)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or delay is None:
+                raise
+            if folder.exists():
+                raise FileExistsError(str(folder)) from exc
+            time.sleep(delay)
+
+
 def save_new(guide, backing, audition, parent):
     """Use a fresh subfolder on every save. Never overwrite the source project or audio."""
     plan = backing.song.plan
@@ -181,7 +196,7 @@ def save_new(guide, backing, audition, parent):
             E.save_plan_json(plan, score)
             p.save(str(path))
             try:
-                work.rename(folder)
+                _publish_song(work, folder)
             except FileExistsError:
                 score.unlink()
                 path.unlink()

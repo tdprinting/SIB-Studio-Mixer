@@ -742,6 +742,24 @@ def _piano_touch(phrase, sr, note, velocity):
     return signal.lfilter(b, a, phrase, axis=0)
 
 
+def _tine_touch(phrase, sr, note, velocity):
+    """A continuous bell attack on the recorded electric piano.
+
+    The bright and soft zones have similar fundamental levels but very
+    different upper partials. Move the cutoff with the hammer and let
+    the bright strike recede, without crossfading two pitched recordings.
+    """
+    pitch = 440.*2**((note-69)/12.)
+    force = min(1., max(0., (velocity-42.)/65.))
+    cutoff = min(.43*sr, 205.+1.48*pitch+2860.*force**2.5)
+    b, a = _hammer_filter(sr, round(cutoff))
+    body = signal.lfilter(b, a, phrase, axis=0)
+    n = min(len(body), round(.16*sr))
+    strike = (.04+.48*force**2)*np.linspace(1., 0., n, dtype=np.float32)**2
+    body[:n] += (phrase[:n]-body[:n])*strike[:, None]
+    return body
+
+
 def play(name, events, sr, frames, expressive=False, natural=False, *, align=False, section=False, first=0, skip=(),
          focused=False):
     """Events before `first` select the same sample variations as the full song."""
@@ -777,7 +795,9 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
     backing = (name == "strings" and expressive
                and align in (recorded_tone.SECTION_BOW, recorded_tone.SECTION_BOW_PLAIN))
     upright = name == "upright" and align == recorded_tone.COUNTRY_UPRIGHT and _upright_ready(index)
-    aligned = align and align not in (recorded_tone.SECTION_BOW_PLAIN, recorded_tone.COUNTRY_UPRIGHT)
+    tine = expressive and align == recorded_tone.TINE_PIANO and name == "stage73"
+    aligned = align and align not in (recorded_tone.SECTION_BOW_PLAIN, recorded_tone.COUNTRY_UPRIGHT,
+                                      recorded_tone.TINE_PIANO)
     resonant = natural and name in ("grand", "piano", "stage73", "fmkeys", "harp", "dantranh", "vibes", "kalimba", "c5grand")
     if resonant:
         release += round(sr*(.24 if name in ("harp", "vibes", "dantranh") else .11))
@@ -825,7 +845,7 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             counts[strike] = counts.get(strike, 0) + 1
         if name not in studio_players.INSTRUMENTS and not upright:
             threshold = {"fmkeys": 108, "solo": 99, "clavi": 99, "stage73": 96, "twang": 88, "bridgegtr": 88}.get(name, 86)
-            hard = not felt and (steady_keys or velocity >= threshold) and not (held and group == "cello")
+            hard = not felt and (steady_keys or tine or velocity >= threshold) and not (held and group == "cello")
             file = _stroke(group, root, hard, counts, index)
         if i < first or i in skip:
             continue
@@ -885,6 +905,8 @@ def play(name, events, sr, frames, expressive=False, natural=False, *, align=Fal
             recorded_tone.shape(phrase, sr, fade_in, *shape)
         if felt:
             phrase = _felt(phrase, sr, note, velocity)
+        elif tine and 1 in index[group][root]:
+            phrase = _tine_touch(phrase, sr, note, velocity)
         elif steady_keys and 1 in index[group][root]:
             # Stay on the nearest key. The neighbouring key can be several
             # dB louder with a different set of upper partials.

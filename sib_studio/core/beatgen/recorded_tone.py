@@ -39,6 +39,7 @@ SUSTAINED = frozenset(_FRONT) | {"sax", "trumpet", "ocarina", "organ"}
 SECTION_BOW = 4
 SECTION_BOW_PLAIN = 5
 COUNTRY_UPRIGHT = 6
+TINE_PIANO = 7
 
 
 def enabled(plan, part):
@@ -54,9 +55,13 @@ def alignment(plan, part, sound=None):
     if sound is not None:
         plan = dict(plan, sounds=dict(plan["sounds"], **{part: sound}))
     design = plan.get("design") or {}
+    if (design.get("period") == 1 and plan["sounds"].get(part) == "live:stage73"
+            and plan.get("humanize", .2) > 0 and part not in plan.get("edited_parts", ())):
+        return TINE_PIANO
     # Keep the saved instrument when a player edits a bass note in the grid.
-    if (part == "bass" and design.get("country_plucks") == 1
-            and plan.get("style") == "country" and plan["sounds"].get(part) == "live:upright"):
+    plucked = ((design.get("country_plucks") == 1 and plan.get("style") == "country")
+               or design.get("period") == 1)
+    if part == "bass" and plucked and plan["sounds"].get(part) == "live:upright":
         return COUNTRY_UPRIGHT
     if (part == "chords" and design.get("song_pocket") == 1
             and plan["sounds"].get(part) == "live:strings" and plan.get("humanize", .2) > 0

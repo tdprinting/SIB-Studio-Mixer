@@ -87,6 +87,7 @@ function work(state,quiet=false){
  // Non-audition jobs may replace the editor. A second edit during the
  // render would otherwise vanish when we install the returned take.
  $('#edits').inert=state&&!quiet
+ $('#finisherHost').inert=state
  refreshMini();$('#status').hidden=!state;$('#generate').disabled=state||!C
  if(state)keepAwake()
  else if(wake){wake.release().catch(()=>{});wake=null}
@@ -105,7 +106,7 @@ async function request(data){
  if(!C&&['inspect','render','compose','guide','compare'].includes(data.action))
   throw Error('Beat Maker needs the instrument list. Check Create to retry. Your current song is still here.')
  if($('#write').hidden&&['render','compose','compare','master','recording','stems'].includes(data.action))releaseWriting()
- work(true,['rate','listen','audition','guide'].includes(data.action))
+ work(true,['rate','listen','audition','guide','finisher_ab'].includes(data.action))
  if(data.action==='compose'||data.action==='rate'||data.edit?.reroll)data.memory=memory
  try{
   // Claim the job before decoding either recording. A second tap must
@@ -498,16 +499,21 @@ function playResult(data,index,part,group,resume){
  // the current passage names. Never substitute the first passage's timing.
  part=data.part||part||''
  // Editor callbacks need passage names, not the source bytes copied to audio.
- const {clips,shared}=data,mode=clips?resume?.mode||'stereo':'stereo'
+ const {clips,shared,takeMeters}=data,mode=clips?resume?.mode||'stereo':'stereo'
  const audio=new Blob([clips?clips.stereo[index]:data.bytes],{type:'audio/wav'})
  const title=takeTitle(p)
- session={name:title,audio,info,takes,index,part,clips,mode,shared}
+ const meter=takeMeters?.[index]??data.finisher??info.cachedMeter
+ // Keep edits to a matched audition at the same listening level. This is
+ // preview state only. Full renders, exports and the plan have no trim.
+ const previewLufs=part==='full'?undefined:(takeMeters?.[index]?.lufs??data.previewLufs??info.previewLufs)
+ session={name:title,audio,info,takes,index,part,clips,mode,shared,meter,previewLufs,
+  finisherOpen:!!(session?.finisherOpen&&(session.takes===takes||resume?.stay))}
  function switchTo(i){
   if(busy||session?.takes!==takes||i===index)return
   if(!clips)return rerender({},part,i)
   if(!leaveEditor())return
   ++opening // A pending file read must not replace the newly selected take.
-  playResult({clips,takes,shared},i,part,takes,
+  playResult({clips,takes,shared,takeMeters},i,part,takes,
    {position:player.currentTime,paused:player.paused,mode:session.mode,loop:player.loop,stay:true})
  }
  const holder=$('#takeTabs');holder.replaceChildren()
@@ -529,6 +535,7 @@ function playResult(data,index,part,group,resume){
    // Monitoring changes only playback. Leave pending notes, mixer controls
    // and the stereo WAV used by Save and Share on the current take.
    session.mode=id
+   session.finisherMonitor?.(id)
    for(const button of monitors.children)button.setAttribute('aria-pressed',button===b)
    transport(monitorAudio(id),session.name,detail,tag,player.loop,
     {position:player.currentTime,paused:player.paused,stay:true})
@@ -540,13 +547,13 @@ function playResult(data,index,part,group,resume){
  const bar=info.passages.includes(part)?info.passageBars?.[part]:undefined
  const timed=Number.isInteger(bar)&&bar>=0&&Number.isFinite(+p.bpm)&&p.bpm>0
  const range=timed?'BARS '+(bar+1)+'–'+(bar+4):'4 BARS'
- const tag=part==='full'?'FULL MIX':(clips?'MATCHED · ':'')+range+(part?'  /  '+part.toUpperCase():'')
+ const tag=part==='full'?'FULL MIX':(Number.isFinite(previewLufs)?'MATCHED · ':'')+range+(part?'  /  '+part.toUpperCase():'')
  player.dataset.songOffset=part==='full'?'0':timed?String(bar*240/p.bpm):'unknown'
  const band=p.style==='country'&&C.countryFeels[p.playing?.country]
  const detail=[band||C.styles[p.style],p.bpm+' BPM',keys[p.root]+' '+p.scale].join(' · ')
  const loop=resume?.loop??(part!=='full'||p.length.startsWith('loop')&&!p.custom_sections)
  transport(monitorAudio(mode),title,detail,tag,loop,resume)
- renderFinisherCard(info,result.finisher,part,index,audio,title,detail,tag)
+ renderFinisherCard(info,meter,part,index,audio,title,detail,tag)
  session.hasPending=editor(info,C,(ops,section=part,notice)=>rerender(ops,section,index,true,notice),
    section=>section===part?$('#restart').click():shared?.includes(section)?compareTakes(section):rerender({},section),part,history.length?undo:null,
    req=>audition({plan:p,action:'listen',...req}),guard(async liked=>{
@@ -570,10 +577,14 @@ const rerender=guard(async(ops,part,index=session.index,edited=false,notice)=>{
  const position=player.currentTime,paused=player.paused,loop=player.loop
  const switching=notice||Object.hasOwn(ops,'beatVocals')
  if(!busy&&(!edited||switching)&&!leaveEditor())return
- const data=await request({action:'render',plan,part,edit:ops})
- if(edited){history.push({index,plan,part:prev.part});if(history.length>10)history.shift()}
+ const previewLufs=part===prev.part?prev.previewLufs:undefined
+ const data=await request({action:'render',plan,part,edit:ops,previewLufs})
+ if(edited){history.push({index,plan,part:prev.part,previewLufs:prev.previewLufs});if(history.length>10)history.shift()}
  const resume=(switching||index!==prev.index)&&(data.part||part)===prev.part
  playResult(data,index,part,prev.takes,resume?{position,paused,loop}:null)
+ if(notice&&session.finisherOpen&&ops.settings&&Object.keys(ops.settings).some(k=>k.startsWith('finisher_'))){
+   $('#finisherHost').scrollIntoView({block:'nearest'})
+ }
  if(switching){
    toast(notice||(ops.beatVocals?'Beat vocals on':'Beat vocals off'))
  }
@@ -581,7 +592,7 @@ const rerender=guard(async(ops,part,index=session.index,edited=false,notice)=>{
 const undo=guard(async()=>{
  if(!busy&&!leaveEditor())return
  const entry=history.at(-1)
- const result=await request({action:'render',plan:entry.plan,part:entry.part})
+ const result=await request({action:'render',plan:entry.plan,part:entry.part,previewLufs:entry.previewLufs})
  history.pop();playResult(result,entry.index,entry.part,session.takes)
 })
 player.onplay=player.onpause=player.onended=playbackState
@@ -636,7 +647,12 @@ function renderFinisherCard(info,metrics,part,index,finishedAudio,title,detail,t
  host.replaceChildren()
  const p=info?.plan;if(!p)return
  const card=el('details','','finisher-card')
- const m=metrics||{active:p.design?.studio_finisher===1&&p.finisher?.profile!=='off',profile:p.finisher?.profile||'auto',resolvedLabel:'Auto',lufs:-12,truePeakDb:-1.4,crestDb:12,stereoWidth:50,correlation:0.75,chorusBloom:p.finisher?.chorus_bloom??true,unmask:p.finisher?.unmask??true,bands:[]}
+ // Old saved previews can lack a meter. Never present estimates as a measurement.
+ const m=metrics||{active:(p.design?.studio_finisher===1||!!p.finisher?.profile)&&p.finisher?.profile!=='off',
+  profile:p.finisher?.profile||'auto',resolvedLabel:'By genre',autoMix:p.design?.mix_pass===1,
+  chorusBloom:p.finisher?.chorus_bloom??true,unmask:p.finisher?.unmask??true,bands:[]}
+ card.open=!!session.finisherOpen
+ card.ontoggle=()=>{if(session?.info===info)session.finisherOpen=card.open}
  const sum=el('summary')
  icon(sum,'spark')
  const sumTitle=el('span','Studio Finisher · '+(m.active?(m.profile==='auto'?'Auto ('+m.resolvedLabel+')':m.resolvedLabel):'Bypassed'))
@@ -645,40 +661,52 @@ function renderFinisherCard(info,metrics,part,index,finishedAudio,title,detail,t
  card.append(sum)
 
  const body=el('div')
- const desc=el('p',m.description||'Post-generation mix unmasking, Chorus Bloom, adaptive spectral EQ and commercial mastering.')
- body.append(desc)
+ const desc=el('p',m.description||'Choose a mastering profile and compare the finished mix with the original.')
+ const rides=el('p','','mix-rides')
+ rides.setAttribute('aria-live','polite')
+ const scope=el('div',part==='full'?'Full mix':Number.isFinite(session.previewLufs)?
+   'Level-matched preview · 4 bars':'Preview · 4 bars','meter-scope')
+ body.append(scope,desc,rides)
 
  let abRaw=false,rawBlob=null,rawMetrics=null
- const abBtn=btn('A/B: Finished',guard(async()=>{
+ const abBtn=btn('Hear before',guard(async()=>{
   if(!m.active||busy)return
   if(!abRaw){
    if(!rawBlob){
-    const res=await request({action:'finisher_ab',plan:p,part})
+    const res=await request({action:'finisher_ab',plan:p,part,matchLufs:m.lufs})
+    if(session?.info!==info||session.mode!=='stereo')return
     rawBlob=new Blob([res.bytes],{type:'audio/wav'})
     rawMetrics=res.finisher||m
    }
    abRaw=true
    card.classList.add('is-raw')
-   abBtn.textContent='A/B: Raw (Before)'
+   abBtn.textContent='Hear finished'
    abBtn.setAttribute('aria-pressed','true')
    paintTelemetry(rawMetrics)
-   transport(rawBlob,title,detail,tag+' · RAW A/B',player.loop,{position:player.currentTime,paused:player.paused,stay:true})
+   transport(rawBlob,title,detail,tag+' · BEFORE',player.loop,{position:player.currentTime,paused:player.paused,stay:true})
   }else{
    abRaw=false
    card.classList.remove('is-raw')
-   abBtn.textContent='A/B: Finished'
+   abBtn.textContent='Hear before'
    abBtn.setAttribute('aria-pressed','false')
    paintTelemetry(m)
    transport(finishedAudio,title,detail,tag,player.loop,{position:player.currentTime,paused:player.paused,stay:true})
   }
  }),'finisher-ab')
- abBtn.disabled=!m.active
- abBtn.setAttribute('aria-pressed','false')
+ session.finisherMonitor=mode=>{
+  abRaw=false
+  card.classList.remove('is-raw')
+  abBtn.disabled=!m.active||mode!=='stereo'
+  abBtn.textContent=mode==='stereo'?'Hear before':'Stereo to compare'
+  abBtn.setAttribute('aria-pressed','false')
+  paintTelemetry(m)
+ }
 
  const bypassBtn=btn(m.active?'Bypass':'Enable Auto',()=>rerender({settings:{finisher_profile:m.active?'off':'auto'}},part,index,true,m.active?'Studio Finisher bypassed':'Studio Finisher enabled'))
  const topRow=el('div','','row equal');topRow.append(abBtn,bypassBtn);body.append(topRow)
 
- const specs=[['auto','Auto (Match)','Match genre'],['nashville_warm','Nashville Warm','-11.6 LUFS'],['radio_gloss','Radio Gloss','-10.8 LUFS'],['modern_punch','Modern Punch','-10.4 LUFS'],['analog_tape','Analog Tape','-11.4 LUFS'],['vocal_ready','Vocal-Ready','-13.2 · Open']]
+ const specs=[['auto','Auto','Match genre'],...Object.entries(C?.finisherProfiles||{}).map(
+  ([key,profile])=>[key,profile.label,profile.lufs.toFixed(1)+' LUFS target'])]
  const grid=el('div','','finisher-grid')
  for(const [key,name,sub] of specs){
   const b=btn('',()=>rerender({settings:{finisher_profile:key}},part,index,true,'Studio Finisher · '+name),'finisher-prof')
@@ -694,7 +722,14 @@ function renderFinisherCard(info,metrics,part,index,finishedAudio,title,detail,t
 
  function paintTelemetry(d){
   if(!d)return
-  pill.textContent=(abRaw?'RAW ':'')+(d.lufs>-55?d.lufs.toFixed(1)+' LUFS':'—')
+  pill.textContent=(abRaw?'Before · ':'')+(d.lufs>-55?d.lufs.toFixed(1)+' LUFS':'—')
+  desc.textContent=abRaw?'Studio Finisher is off for this preview. Saved audio stays finished.':
+   m.active?(m.description||'Compare the original and the finished mix.'):'Studio Finisher is bypassed.'
+  rides.textContent=abRaw||!m.active||!m.autoMix||!m.unmask?'':!metrics?'Render this beat to measure its mix.':
+   m.stemMoves?.length?'Peak gain changes · '+m.stemMoves.join(' · '):'Auto mix found no level changes to make.'
+  rides.hidden=!rides.textContent
+  metricsBox.hidden=specBox.hidden=!Number.isFinite(d.lufs)
+  if(metricsBox.hidden)return
   metricsBox.replaceChildren()
   const stats=[
    ['Loudness',d.lufs>-55?d.lufs.toFixed(1):'—','LUFS'],
@@ -723,22 +758,27 @@ function renderFinisherCard(info,metrics,part,index,finishedAudio,title,detail,t
    specBox.append(col)
   }
  }
- paintTelemetry(m)
+ session.finisherMonitor(session.mode)
 
  if(m.active){
-  for(const [key,caption,val] of [['finisher_bloom','Chorus bloom',m.chorusBloom],['finisher_unmask','Lead & kick unmasking',m.unmask]]){
+  for(const [key,caption,val] of [['finisher_bloom','Chorus bloom',m.chorusBloom],['finisher_unmask',m.autoMix?'Auto mix':'Lead & kick unmasking',m.unmask]]){
    const chk=Object.assign(el('input'),{type:'checkbox',checked:!!val})
-   chk.onchange=()=>rerender({settings:{[key]:chk.checked}},part,index,true,caption+(chk.checked?' on':' off'))
+   chk.onchange=async()=>{
+    const next=chk.checked
+    await rerender({settings:{[key]:next}},part,index,true,caption+(next?' on':' off'))
+    if(chk.isConnected)chk.checked=!!val // Cancelled or declined an edit.
+   }
    const sw=el('label',caption,'switch');sw.prepend(chk);body.append(sw)
   }
  }
- body.append(btn('Export 24-bit Mastered WAV',guard(async()=>{
+ body.append(btn(m.active?'Export 24-bit Mastered WAV':'Export 24-bit WAV',guard(async()=>{
+   const heading=m.active?'Studio master · 24-bit WAV':'Standard mix · 24-bit WAV'
   const render=async sr=>{
    const data=await request({action:'master',plan:p,part:'full',sr})
-   const file=new File([data.bytes],filename(takeTitle(p))+' - Master.wav',{type:'audio/wav'})
-   sheet('Studio master · 24-bit WAV',el('p',[file.name,(file.size/1e6).toFixed(1)+' MB',data.sr+' Hz'].join(' · ')),shareExport(file,'Share or save to Files'))
+   const file=new File([data.bytes],filename(takeTitle(p))+(m.active?' - Master.wav':' - Mix.wav'),{type:'audio/wav'})
+   sheet(heading,el('p',[file.name,(file.size/1e6).toFixed(1)+' MB',data.sr+' Hz'].join(' · ')),shareExport(file,'Share or save to Files'))
   }
-  await chooseRate(info,'master','Studio master · 24-bit WAV',render)
+  await chooseRate(info,'master',heading,render)
  }),'main'))
 
  card.append(body)
@@ -910,6 +950,8 @@ $('#save').onclick=()=>{
    const s=session,name=filename(field.value)
    const plan=s.info?{...s.info.plan,title:name}:null
    const {plan:original,...editor}=s.info||{}
+   if(s.meter)editor.cachedMeter=s.meter
+   if(Number.isFinite(s.previewLufs))editor.previewLufs=s.previewLufs
    const snapshot=draftSnapshot()
    await save({name,plan,draftId:snapshot.id,snapshot,part:s.part,audio:s.audio,editor:hasEditor(editor)?editor:null,medium:plan?'vinyl':s.medium})
    s.name=name;if(plan)s.info.plan=plan

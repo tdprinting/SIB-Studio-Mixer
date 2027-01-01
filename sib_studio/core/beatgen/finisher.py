@@ -52,7 +52,7 @@ PROFILES: dict[str, Profile] = {
     "nashville_warm": Profile(
         key="nashville_warm",
         label="Nashville Warm",
-        description="Dynamic, warm 90s/modern Nashville studio finish with wide acoustic stereo bloom and smooth plate sheen.",
+        description="Keeps the acoustic attack clear and opens up the guitars in the chorus.",
         target_lufs=-11.6,
         ceiling_db=-1.4,
         spectral_target=(+0.8, +0.2, 0.0, -1.6, -4.5),
@@ -70,7 +70,7 @@ PROFILES: dict[str, Profile] = {
     "radio_gloss": Profile(
         key="radio_gloss",
         label="Radio Gloss",
-        description="Commercial pop & Post Malone streaming polish: wide shimmering chorus, silky top air, tight low end.",
+        description="A brighter pop mix with controlled bass and a wider chorus.",
         target_lufs=-10.8,
         ceiling_db=-1.4,
         spectral_target=(+1.8, -0.3, 0.0, -0.9, -3.2),
@@ -88,7 +88,7 @@ PROFILES: dict[str, Profile] = {
     "modern_punch": Profile(
         key="modern_punch",
         label="Modern Punch",
-        description="Hard-hitting Trap, Melodic Trap & Drill master with phone-ready 808 definition and crisp transient snap.",
+        description="Keeps kick attacks clear and brings out the upper harmonics of the 808.",
         target_lufs=-10.4,
         ceiling_db=-1.4,
         spectral_target=(+3.2, -0.4, 0.0, -1.2, -3.8),
@@ -106,7 +106,7 @@ PROFILES: dict[str, Profile] = {
     "analog_tape": Profile(
         key="analog_tape",
         label="Analog Tape",
-        description="Warm vintage console glue for Boom Bap, Lo-Fi & West Coast: fat midrange, smooth highs, gentle tape weight.",
+        description="A warm midrange and softer high end for boom bap, lo-fi and West Coast beats.",
         target_lufs=-11.4,
         ceiling_db=-1.4,
         spectral_target=(+1.6, +0.6, 0.0, -2.0, -5.5),
@@ -124,7 +124,7 @@ PROFILES: dict[str, Profile] = {
     "vocal_ready": Profile(
         key="vocal_ready",
         label="Vocal-Ready",
-        description="Open-pocket instrumental master (-13.2 LUFS) with Mid vocal carving so vocals drop straight on top.",
+        description="Leaves space in the center of the mix for a lead vocal.",
         target_lufs=-13.2,
         ceiling_db=-1.4,
         spectral_target=(+1.2, -0.4, 0.0, -2.2, -4.4),
@@ -180,9 +180,10 @@ class FinishingReport:
 
     def summary(self) -> str:
         eq_txt = ", ".join(f"{name} {g:+.1f} dB" for name, _, g in self.eq_moves if abs(g) >= 0.25) or "flat (balanced)"
-        bloom_txt = f"+{self.chorus_bloom_db:.1f} dB chorus bloom" if self.chorus_bloom_db > 0 else "loop/flat dynamics"
+        bloom_txt = f"+{self.chorus_bloom_db:.1f} dB chorus bloom" if self.chorus_bloom_db > 0 else "no extra chorus gain"
+        rides = "Peak rides · " + ", ".join(self.stem_moves) + "\n" if self.stem_moves else ""
         return (
-            f"Studio Finisher · {self.profile_label}\n"
+            f"Studio Finisher · {self.profile_label}\n{rides}"
             f"Loudness: {self.before.lufs:.1f} → {self.after.lufs:.1f} LUFS  |  "
             f"True Peak: {self.after.true_peak_db:.1f} dBTP  |  "
             f"Punch (Crest): {self.after.crest_db:.1f} dB\n"
@@ -257,32 +258,56 @@ def change(plan: dict, *, profile: str | None = None, chorus_bloom: bool | None 
 
 def _st(x: np.ndarray) -> np.ndarray:
     x = np.asarray(x, np.float32)
+    if x.ndim == 2 and x.shape[1] == 1:
+        x = x[:, 0]
     return np.stack([x, x], 1) if x.ndim == 1 else x
 
 
-def _band_profile(x: np.ndarray, sr: int) -> dict[str, float]:
+def _band_profile(x: np.ndarray, sr: int, *, spread=False) -> dict[str, float]:
     """Measure relative 5-band spectral energy (dB) on an active audio slice."""
     x = _st(x)
-    mono = x.mean(axis=1)
-    if len(mono) < 512:
+    # A master can run for several minutes. Read bounded windows across
+    # the song instead of allocating a second full-length mono file.
+    if len(x) < 512:
         return {name: -60.0 for name, *_ in _BANDS}
     # Cap analysis window at 18 seconds for fast desktop & mobile execution.
     max_n = int(18 * sr)
-    if len(mono) > max_n:
-        start = (len(mono) - max_n) // 2
-        mono = mono[start:start + max_n]
+    if not spread and len(x) > max_n:
+        start = (len(x) - max_n) // 2
+        x = x[start:start + max_n]
     n_fft = 4096
     hop = 2048
     win = np.hanning(n_fft).astype(np.float32)
-    frames = max(1, (len(mono) - n_fft) // hop + 1)
+    frames = max(1, (len(x) - n_fft) // hop + 1)
     power = np.zeros(n_fft // 2 + 1, dtype=np.float64)
-    for idx in range(min(frames, 128)):
-        seg = mono[idx * hop:idx * hop + n_fft]
+    if spread:
+        count = min(frames, 128)
+        # Stratify rather than landing a fixed interval on the same beat
+        # every bar. Both ends are always represented.
+        u = np.arange(count)
+        points = u+(.5-(u*.618034 % 1.))*.82
+        points[0], points[-1] = 0., count-1
+        offsets = np.rint(points * max(0, len(x)-n_fft) / max(1, count-1)).astype(int)
+    else:
+        offsets = range(0, min(frames, 128)*hop, hop)
+    for start in offsets:
+        if spread:
+            # Attribute a wide pad or cymbal to its actual band even when
+            # its side information disappears on a mono fold-down.
+            seg = x[start:start+n_fft, :2]
+            if len(seg) < n_fft:
+                seg = np.pad(seg, ((0, n_fft-len(seg)), (0, 0)))
+            spec = np.fft.rfft(seg*win[:, None], axis=0)
+            power += (spec.real**2 + spec.imag**2).mean(axis=1)
+            continue
+        seg = x[start:start+n_fft].mean(axis=1)
         if len(seg) < n_fft:
             seg = np.pad(seg, (0, n_fft - len(seg)))
         spec = np.fft.rfft(seg * win)
         power += (spec.real ** 2 + spec.imag ** 2)
     power /= max(1, min(frames, 128))
+    if spread:
+        power *= 2./(n_fft*np.dot(win, win))
     freqs = np.fft.rfftfreq(n_fft, 1.0 / sr)
     out: dict[str, float] = {}
     for name, lo, hi, _ in _BANDS:
@@ -300,36 +325,32 @@ def analyze_mix(audio: np.ndarray, sr: int) -> MixMetrics:
     x = _st(audio)
     if not len(x):
         return MixMetrics(-60.0, -60.0, 0.0, 1.0, 0.0, {name: -60.0 for name, *_ in _BANDS})
-    sample = x
-    if len(sample) > int(24 * sr):
-        mid = len(sample) // 2
-        half = int(12 * sr)
-        sample = sample[max(0, mid - half):min(len(sample), mid + half)]
-    try:
-        lufs = float(analysis.integrated_lufs(sample, sr))
-    except Exception:
-        rms = float(np.sqrt(np.mean(sample ** 2)))
-        lufs = 20.0 * np.log10(max(rms, 1e-8)) - 0.691
-    try:
-        tp = float(analysis.true_peak_db(sample, sr))
-    except Exception:
-        tp = 20.0 * np.log10(max(float(np.max(np.abs(sample))), 1e-8))
-    rms = float(np.sqrt(np.mean(sample ** 2)))
-    pk = float(np.max(np.abs(sample)))
-    crest = float(20.0 * np.log10(max(pk, 1e-8) / max(rms, 1e-8))) if rms > 1e-7 else 0.0
-    corr = float(dsp.correlation(sample))
-    mid_sig = 0.5 * (sample[:, 0] + sample[:, 1])
-    side_sig = 0.5 * (sample[:, 0] - sample[:, 1])
-    mid_e = float(np.sqrt(np.mean(mid_sig ** 2)))
-    side_e = float(np.sqrt(np.mean(side_sig ** 2)))
-    width = float(np.clip(side_e / max(mid_e + side_e, 1e-8) * 2.0, 0.0, 1.0))
+    # Report the whole print. A short grab from the middle can miss an
+    # intro peak or measure a quiet bridge as if it were the whole mix.
+    lufs = float(analysis.integrated_lufs(x, sr))
+    tp = float(analysis.true_peak_db(x, sr))
+    left = right = joint = pk = 0.
+    for a in range(0, len(x), 65536):
+        block = x[a:a+65536]
+        l, r = block[:, 0], block[:, 1]
+        left += float(np.sum(l*l, dtype=np.float64))
+        right += float(np.sum(r*r, dtype=np.float64))
+        joint += float(np.sum(l*r, dtype=np.float64))
+        pk = max(pk, float(np.max(np.abs(block))))
+    rms = np.sqrt((left+right)/(2*len(x)))
+    crest = float(20.*np.log10(pk/rms)) if rms > 1e-7 else 0.
+    denom = np.sqrt(left*right)
+    corr = float(np.clip(joint/denom, -1., 1.)) if denom > 1e-12 else 1.
+    mid_e = np.sqrt(max(0., left+right+2*joint))
+    side_e = np.sqrt(max(0., left+right-2*joint))
+    width = float(np.clip(2*side_e/max(mid_e+side_e, 1.e-8), 0., 1.))
     return MixMetrics(
         lufs=round(lufs, 2),
         true_peak_db=round(tp, 2),
         crest_db=round(crest, 2),
         correlation=round(corr, 3),
         stereo_width=round(width, 3),
-        bands_db=_band_profile(sample, sr),
+        bands_db=_band_profile(x, sr, spread=True),
     )
 
 
@@ -354,7 +375,7 @@ def _ms_eq(a: np.ndarray, sr: int, mid_bands=(), side_bands=()) -> np.ndarray:
 
 
 def polish_stem(part: str, audio: np.ndarray, sr: int, plan: dict, *, score: dict | None = None) -> np.ndarray:
-    """Stage 1: deterministic per-stem unmasking & low-end pocket polish.
+    """Legacy per-stem unmasking for takes saved before measured automation.
 
     Runs inside `process_stems()` so streaming `render_mix()`, cached
     `master_from_processed()`, and `mixdown()` stay 100% bit-identical.
@@ -364,10 +385,6 @@ def polish_stem(part: str, audio: np.ndarray, sr: int, plan: dict, *, score: dic
     cfg = config(plan)
     if not cfg.get("unmask", True):
         return audio
-    if part in plan.get("edited_parts", ()):
-        # Still allow gentle bass/chords unmasking, never alter user-edited stems aggressively.
-        pass
-
     a = _st(audio)
     if part == "bass":
         # Carve a surgical kick-fundamental pocket in the bass so kick punch & bass glue cleanly.
@@ -477,6 +494,95 @@ def apply_section_bloom(x: np.ndarray, sr: int, sections: list | tuple, sps: flo
     return out, float(profile.chorus_lift_db)
 
 
+def _section_moves(x, sr, sections, sps, profile):
+    """Plan lifts against the verses we actually have, including later hooks.
+
+    A naturally emphatic chorus can already be louder than the desired lift.
+    Keep the contrast it has instead of driving the limiter even harder. The
+    first/last anchor of each run defines a short ramp between sections.
+    """
+    ranges = []
+    verses = []
+    pos = 0
+    for role, bars, *_ in sections:
+        start = round(pos*16*sps*sr)
+        pos += bars
+        end = min(len(x), round(pos*16*sps*sr))
+        if end <= start:
+            continue
+        role = "Hook" if role == "Chorus" else role
+        loud = analysis.integrated_lufs(x[start:end], sr) if role in ("Intro", "Hook", "Verse", "Outro") else -70.
+        if role == "Verse" and loud > -55:
+            verses.append(loud)
+        ranges.append((start, end, role, loud))
+    hooks = [a for a, b, role, loud in ranges if role == "Hook" and loud > -55]
+    if not hooks:
+        return None
+    verse = np.median(verses) if verses else None
+    # A loud isolated pick can give away the impact of the band entering.
+    # Compare bookends to the recorded song. A quiet intro stays as played.
+    hook = np.median([v for _, _, role, v in ranges if role == "Hook" and v > -55])
+    edge = min(hook-2.8, verse-1.4) if verse is not None else hook-2.8
+    points, levels, widths = [], [], []
+    for a, b, role, loud in ranges:
+        db, width = 0., 1.
+        if role == "Hook" and loud > -55:
+            final = len(hooks) > 1 and a == hooks[-1]
+            bloom = profile.chorus_lift_db + (.30 if final else 0.)
+            if verse is not None:
+                # About 2–3 dB leaves room for the snare and a sung line.
+                # Reduce the added level only, never flatten the performance.
+                bloom = min(bloom, max(0., 2.45 + (.3 if final else 0.) - (loud-verse)))
+            db = bloom
+            width += profile.chorus_width_boost + (.04 if final else 0.)
+        elif role in ("Bridge", "Verse"):
+            db = -.35
+            width = .96 if role == "Verse" else 1.04
+        elif role == "Pre-Hook":
+            db = -.15
+        ramp = min(round(.09*sr), (b-a-1)//2)
+        points.extend((a+ramp, b-1-ramp))
+        if role in ("Intro", "Outro") and loud > edge:
+            # A shallow, continuous pickup or release across the phrase.
+            dip = max(-1.8, edge-loud)
+            ends = (dip, dip*.6)
+            levels.extend(ends if role == "Intro" else ends[::-1])
+        else:
+            levels.extend((db, db))
+        widths.extend((width, width))
+    if ranges[-1][1] < len(x):  # return to unity for the effect tails
+        points.append(min(len(x)-1, ranges[-1][1]+round(.09*sr)))
+        levels.append(0.)
+        widths.append(1.)
+    return points, levels, widths
+
+
+def _spatial_mix(x, sr, cutoff, *, width=1., moves=None):
+    """Stereo-linked level and upper side width in bounded blocks.
+
+    Keep the filter state at block boundaries. Input is a private floating
+    point master, never a cached instrument or the artist's original file.
+    """
+    sos = dsp.biquad_sos("lowpass", cutoff, sr)
+    state = np.zeros((len(sos), 2), np.float64)
+    for start in range(0, len(x), 65536):
+        block = x[start:start+65536]
+        mid = .5*(block[:, 0]+block[:, 1])
+        side = .5*(block[:, 0]-block[:, 1])
+        low, state = signal.sosfilt(sos, side, zi=state)
+        low = low.astype(np.float32)
+        if moves is not None:
+            points, levels, widths = moves
+            frame = np.arange(start, start+len(block))
+            width = np.interp(frame, points, widths).astype(np.float32)
+            gain = np.interp(frame, points, levels).astype(np.float32)
+        side = low + (side-low)*width
+        np.add(mid, side, out=block[:, 0])
+        np.subtract(mid, side, out=block[:, 1])
+        if moves is not None:
+            block *= np.power(10., gain/20.)[:, None]
+
+
 # ---------------------------------------------------------------- Stage 3: Adaptive Spectral Balance
 
 def _active_sample(x: np.ndarray, sr: int, sections: list | tuple | None, sps: float | None,
@@ -500,10 +606,38 @@ def _active_sample(x: np.ndarray, sr: int, sections: list | tuple | None, sps: f
     return cat if len(cat) >= int(1.5 * sr) else x[:min(len(x), int(24 * sr))]
 
 
+# These are centres of broad ranges in dB per octave relative to the mid band.
+# They are mix decisions, not measurements of any artist's recordings. A closed
+# acoustic top and a sustained 808 should not be steered to a flat pink curve.
+_BALANCE = {
+    "nashville_warm": (2.5, .9, 0., -7.4, -10.6),
+    "radio_gloss": (3.6, .6, 0., -6.2, -9.3),
+    "modern_punch": (5.2, .2, 0., -6.8, -9.4),
+    "analog_tape": (2.9, 1., 0., -8.3, -12.6),
+    "vocal_ready": (3.4, .5, 0., -8.2, -11.1),
+}
+
+
+def _tone_move(name, observed, target):
+    """Return a restrained correction, leaving a healthy range untouched."""
+    margin = 1.45 if name in ("Sub", "Air") else 1.
+    excess = abs(target-observed)-margin
+    if excess <= 0.:
+        return 0.
+    if observed > target:
+        return -min(2., excess*.48)
+    # A band that contains only room noise or dust from the samples is
+    # intentional space. Do not boost it to compensate for a missing part.
+    if observed < -28.:
+        return 0.
+    limit = 1.15 if name in ("Sub", "Air") else 1.75
+    return min(limit, excess*.42)*min(1., (observed+28.)/6.)
+
+
 def _adaptive_spectral_eq(x: np.ndarray, sr: int, ref_audio: np.ndarray,
-                          profile: Profile) -> tuple[np.ndarray, list[tuple[str, float, float]]]:
+                          profile: Profile, *, spread=False) -> tuple[np.ndarray, list[tuple[str, float, float]]]:
     """Stage 3: gently correct tonal imbalances against the profile's studio reference curve."""
-    measured = _band_profile(ref_audio, sr)
+    measured = _band_profile(ref_audio, sr, spread=spread)
     mid_ref = measured["Mid"]
     if mid_ref < -55.0:
         return x, []
@@ -516,10 +650,12 @@ def _adaptive_spectral_eq(x: np.ndarray, sr: int, ref_audio: np.ndarray,
         if center_hz >= sr * 0.44:
             continue
         rel = measured[name] - mid_ref
-        target_rel = profile.spectral_target[idx]
-        # Apply a conservative 40% gentle mastering correction, strictly clamped to ±2.0 dB
-        diff = (target_rel - rel) * 0.40
-        gain_db = float(np.clip(diff, -2.0, 2.0))
+        if spread:
+            gain_db = _tone_move(name, rel, _BALANCE[profile.key][idx])
+        else:
+            # Retain the original curve for sessions saved before 1.34.
+            diff = (profile.spectral_target[idx] - rel) * .40
+            gain_db = float(np.clip(diff, -2., 2.))
         if abs(gain_db) < 0.25:
             continue
         if name == "Sub":
@@ -544,8 +680,9 @@ def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tu
                   return_report: bool = False, profile_override: str | None = None,
                   chorus_bloom: bool | None = None, spectral_balance: bool = True):
     """Run the complete 4-stage Studio Finisher mastering pipeline on a summed stereo mix."""
-    from . import mixing as M, studio_depth
+    from . import auto_mix, mixing as M, studio_depth
 
+    measured = plan is None or auto_mix.supported(plan)
     cfg = config(plan) if plan else {"profile": "auto", "chorus_bloom": True, "unmask": True}
     prof_key = profile_override or cfg["profile"]
     profile = resolve_profile(plan, prof_key)
@@ -561,13 +698,19 @@ def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tu
     if not sweeps_applied and plan and sections is not None and sps is not None:
         x = M.apply_section_sweeps(x, sr, plan, sections, sps)
 
-    ref_before = _active_sample(x, sr, sections, sps, is_loop)
-    before_metrics = analyze_mix(ref_before, sr)
+    if return_report:
+        before_metrics = analyze_mix(x, sr)
 
     # Stage 2: Dynamic Section Bloom (Chorus lift + stereo bloom on full songs)
     bloom_db = 0.0
     if use_bloom and sections and sps and not is_loop:
-        x, bloom_db = apply_section_bloom(x, sr, sections, sps, profile, is_loop=is_loop)
+        if measured:
+            moves = _section_moves(x, sr, sections, sps, profile)
+            if moves is not None:
+                _spatial_mix(x, sr, 280., moves=moves)
+                bloom_db = max(moves[1])
+        else:
+            x, bloom_db = apply_section_bloom(x, sr, sections, sps, profile, is_loop=is_loop)
 
     # Phase-coherent mono bass tightening (< 115 Hz)
     mid = (x[:, 0] + x[:, 1]) * 0.5
@@ -583,9 +726,10 @@ def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tu
 
     # Stage 3: Adaptive 5-Band Spectral Balance EQ
     eq_moves: list[tuple[str, float, float]] = []
-    if spectral_balance:
+    if spectral_balance and not measured:
         ref_eq = _active_sample(x, sr, sections, sps, is_loop)
         x, eq_moves = _adaptive_spectral_eq(x, sr, ref_eq, profile)
+        del ref_eq
 
     # Optional Vocal-Ready extra Mid vocal pocket carve
     if profile.vocal_pocket_db < 0.0:
@@ -607,7 +751,9 @@ def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tu
         x = dsp.exciter(x, sr, freq=min(4800.0, sr * 0.35), drive_db=7.5, amount=profile.air_exciter)
 
     # Mastering Mid/Side upper width polish (> 300 Hz only, preserving rock-solid low end)
-    if abs(profile.master_width - 1.0) > 0.005:
+    if measured and abs(profile.master_width-1.) > .005:
+        _spatial_mix(x, sr, 300., width=profile.master_width)
+    elif abs(profile.master_width - 1.0) > 0.005:
         mid = 0.5 * (x[:, 0] + x[:, 1])
         side = 0.5 * (x[:, 0] - x[:, 1])
         lo_s = dsp.lowpass(side[:, None], sr, 300.0, order=2)[:, 0]
@@ -616,13 +762,25 @@ def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tu
         x = np.empty_like(x)
         np.add(mid, side_out, out=x[:, 0])
         np.subtract(mid, side_out, out=x[:, 1])
+        del mid, side, lo_s, hi_s, side_out
+
+    # Include the sub enhancer, saturation, compressor and upper width
+    # in the reading. A naturally bright kit rarely needs more air.
+    if spectral_balance and measured:
+        x, eq_moves = _adaptive_spectral_eq(x, sr, x, profile, spread=True)
 
     # Stage 5: Soft-Clip Transient Control, Hook-Weighted LUFS Calibration & True-Peak Protection
     x = dsp.soft_clipper(x, sr, drive_db=1.1, ceiling_db=-0.8)
     goal_lufs = float(target_lufs) if target_lufs is not None else profile.target_lufs
     try:
-        ref_lufs = _active_sample(x, sr, sections, sps, is_loop)
+        if measured and (not sections or not sps or is_loop):
+            # The start of a WAV can be entirely silent. Measure the actual
+            # programme with the loudness gate before applying a gain.
+            ref_lufs = x
+        else:
+            ref_lufs = _active_sample(x, sr, sections, sps, is_loop)
         lufs_now = analysis.integrated_lufs(ref_lufs, sr)
+        del ref_lufs
         gain_db = float(np.clip(goal_lufs - lufs_now, -11.0, 12.0))
     except Exception:
         gain_db = 0.0
@@ -645,8 +803,7 @@ def finish_master(x: np.ndarray, sr: int, plan: dict | None, sections: list | tu
     out = np.asarray(x, np.float32)
 
     if return_report:
-        ref_after = _active_sample(out, sr, sections, sps, is_loop)
-        after_metrics = analyze_mix(ref_after, sr)
+        after_metrics = analyze_mix(out, sr)
         report = FinishingReport(
             profile=profile.key,
             profile_label=profile.label,
@@ -669,7 +826,12 @@ def finish_audio(audio: np.ndarray, sr: int, profile: str = "auto", *,
                  sections: list | tuple | None = None, chorus_bloom: bool = True,
                  spectral_balance: bool = True, target_lufs: float | None = None) -> tuple[np.ndarray, FinishingReport]:
     """Standalone tool: finish and master any raw stereo audio buffer into a ready-to-go instrumental."""
-    pseudo_plan = {"style": style or "melodic_trap", "bpm": float(bpm or 120.0), "length": "auto_song" if sections else "loop"}
+    if not len(audio) or audio.ndim not in (1, 2) or (audio.ndim == 2 and audio.shape[1] not in (1, 2)):
+        raise ValueError("Choose a non-empty mono or stereo recording.")
+    if profile not in (*PROFILES, "auto"):
+        raise ValueError("Choose a Studio Finisher profile or Auto.")
+    pseudo_plan = {"style": style or "melodic_trap", "bpm": float(bpm or 120.0),
+                   "length": "auto_song", "design": {"mix_pass": 1, "print_dynamics": 1}}
     sps = (15.0 / float(bpm)) if bpm else None
     return finish_master(
         audio, sr, pseudo_plan, sections, sps,
@@ -679,7 +841,7 @@ def finish_audio(audio: np.ndarray, sr: int, profile: str = "auto", *,
     )
 
 
-def metrics_dict(plan: dict | None, audio: np.ndarray | None, sr: int) -> dict:
+def metrics_dict(plan: dict | None, audio: np.ndarray | None, sr: int, *, moves=()) -> dict:
     """Return JSON-serializable mastering telemetry & normalized 5-band spectrum for Desktop/Mobile UI."""
     cfg = config(plan) if plan else {"profile": "auto", "chorus_bloom": True, "unmask": True}
     is_on = active(plan) if plan else True
@@ -696,10 +858,11 @@ def metrics_dict(plan: dict | None, audio: np.ndarray | None, sr: int) -> dict:
     for idx, (name, lo, hi, center_hz) in enumerate(_BANDS):
         db = float(m.bands_db.get(name, -60.0))
         rel = db - mid_db
-        target_rel = float(prof.spectral_target[idx])
-        # Map relative dB (-16..+8 dB around Mid) cleanly into [0.08, 0.96] visual bar height
-        norm = float(np.clip((rel + 14.0) / 22.0, 0.06, 0.96)) if mid_db > -55.0 else 0.08
-        target_norm = float(np.clip((target_rel + 14.0) / 22.0, 0.06, 0.96))
+        targets = (_BALANCE[prof.key] if not plan or (plan.get("design") or {}).get("mix_pass") == 1
+                   else prof.spectral_target)
+        target_rel = float(targets[idx])
+        norm = float(np.clip((rel + 22.) / 33., .06, .96)) if mid_db > -55.0 else .08
+        target_norm = float(np.clip((target_rel + 22.) / 33., .06, .96))
         hz_lbl = f"{int(lo)}–{int(hi)} Hz" if hi < 1000 else f"{int(lo) if lo < 1000 else f'{lo/1000:.1f}k'}–{hi/1000:.1f}k"
         band_rows.append({
             "name": name,
@@ -713,6 +876,8 @@ def metrics_dict(plan: dict | None, audio: np.ndarray | None, sr: int) -> dict:
 
     return {
         "active": bool(is_on),
+        "autoMix": bool((plan or {}).get("design", {}).get("mix_pass") == 1),
+        "stemMoves": list(moves) if is_on and cfg["unmask"] else [],
         "profile": cur_key,
         "resolved": prof.key,
         "resolvedLabel": prof.label,
@@ -732,87 +897,77 @@ def metrics_dict(plan: dict | None, audio: np.ndarray | None, sr: int) -> dict:
     }
 
 
+def match_before(audio, metrics, target_lufs):
+    """Match a *private* Before preview to the displayed print, within headroom.
+
+    Changes neither saved gain nor exports. Match downward freely but don't
+    limit the original again to make a louder comparison.
+    """
+    if (not isinstance(target_lufs, (int, float)) or not -55 < target_lufs < 0
+            or metrics["lufs"] <= -55.):
+        return
+    change = round(max(-14., min(4., target_lufs-metrics["lufs"], -1.5-metrics["truePeakDb"])), 1)
+    if abs(change) < .1:
+        return
+    audio *= 10.**(change/20.)
+    for key in ("lufs", "truePeakDb"):
+        metrics[key] = round(metrics[key]+change, 1)
+    for row in metrics["bands"]:
+        row["db"] = round(row["db"]+change, 1)
+    metrics["monitorTrimDb"] = change
+
+
 def ab_bypass_mix(plan: dict, unit_proc: dict, fx_stem: np.ndarray | None, sr: int, sps: float,
-                  mutes=None) -> np.ndarray:
-    """Fast (<0.3s) legacy/bypassed comparison master from cached unit stems for instant Before/After A/B."""
-    from . import engine as E
+                  mutes=None, samples=None) -> np.ndarray:
+    """Bypass the full finishing chain. Old unit caches can include printed EQ."""
+    from . import auto_mix, engine as E
     raw_plan = change(plan, profile="off")
+    if not auto_mix.supported(plan) and active(plan) and config(plan)["unmask"]:
+        return E.render_mix(raw_plan, sr, samples=samples, mutes=mutes)
     return E.master_from_processed(raw_plan, unit_proc, fx_stem, sr, sps, mutes=mutes)
 
 
-def inspect_mix(plan: dict, audio: np.ndarray, sr: int) -> str:
-    """Build a human-readable Studio Finisher status & mastering readout for an already-rendered mix."""
+def inspect_mix(plan: dict, audio: np.ndarray, sr: int, *, moves=(), readings=None) -> str:
+    """Show the measurements already collected by the render worker where available."""
+    data = readings or metrics_dict(plan, audio, sr, moves=moves)
     cfg = config(plan)
-    is_on = active(plan)
-    prof = resolve_profile(plan, cfg["profile"])
-    metrics = analyze_mix(audio, sr)
-    bands_txt = "  |  ".join(f"{k}: {v:.1f} dB" for k, v in metrics.bands_db.items())
-    if not is_on:
-        return (
-            f"Studio Finisher · Bypassed (legacy master)\n"
-            f"Loudness: {metrics.lufs:.1f} LUFS  |  True Peak: {metrics.true_peak_db:.1f} dBTP  |  "
-            f"Punch (Crest): {metrics.crest_db:.1f} dB\n"
-            f"Stereo Width: {metrics.stereo_width:.0%}  (Corr {metrics.correlation:+.2f})\n"
-            f"Spectrum: {bands_txt}"
-        )
-    resolved = f"{prof.label} (Auto)" if cfg["profile"] == "auto" else prof.label
-    flags = []
-    if cfg["chorus_bloom"]:
-        flags.append(f"Chorus Bloom (+{prof.chorus_lift_db:.1f} dB / +{prof.chorus_width_boost:.0%} width)")
-    if cfg["unmask"]:
-        flags.append("Lead & Kick Unmasking")
-    return (
-        f"Studio Finisher · {resolved}\n"
-        f"{prof.description}\n\n"
-        f"Active Stages: {' · '.join(flags) or 'Adaptive Spectral EQ + Multiband Glue + True-Peak Limiter'}\n"
-        f"Loudness: {metrics.lufs:.1f} LUFS (target {prof.target_lufs:.1f})  |  "
-        f"True Peak: {metrics.true_peak_db:.1f} dBTP (ceiling {prof.ceiling_db:.1f})\n"
-        f"Punch (Crest): {metrics.crest_db:.1f} dB  |  "
-        f"Stereo Width: {metrics.stereo_width:.0%}  (Corr {metrics.correlation:+.2f})\n"
-        f"5-Band Spectrum: {bands_txt}"
-    )
+    lines = []
+    if active(plan):
+        label = data["resolvedLabel"]
+        lines.append("Studio Finisher · " + (f"{label} (Auto)" if cfg["profile"] == "auto" else label))
+        lines.append(data["description"])
+        changes = data.get("stemMoves") or moves
+        if cfg["unmask"] and data["autoMix"]:
+            if changes:
+                lines.append("Peak gain changes · " + " · ".join(changes))
+            else:
+                lines.append("Auto mix found no level changes to make.")
+        elif cfg["unmask"]:
+            lines.append("Kick and lead unmasking is on.")
+        if cfg["chorus_bloom"] and plan.get("length") not in ("loop", "loop8"):
+            lines.append("Chorus bloom is on.")
+        lines.append(f"Active sections aim for {data['targetLufs']:.1f} LUFS with a {data['ceilingDb']:.1f} dBTP ceiling.")
+    else:
+        lines.append("Studio Finisher · Bypassed")
+    lines.extend((
+        "",
+        f"Loudness {data['lufs']:.1f} LUFS  ·  True peak {data['truePeakDb']:.1f} dBTP",
+        f"Crest factor {data['crestDb']:.1f} dB  ·  Stereo width {data['stereoWidth']}%  ·  Correlation {data['correlation']:+.2f}",
+        "  |  ".join(f"{b['name']} {b['db']:.1f} dB" for b in data["bands"]),
+    ))
+    return "\n".join(lines)
 
 
 def finish_plan(plan: dict, sr: int = 44100, *, profile: str | None = None,
                 progress=None, mutes=None) -> tuple[np.ndarray, FinishingReport]:
-    """Run the full post-generation Mix & Master Finisher pipeline on a beat plan and return (audio, report)."""
-    from .. import render_dsp
-    from . import engine as E, mixing as M, sounds as S
-
-    @S.session.read_banks()
-    def _run():
-        target_plan = change(plan, profile=profile) if profile else (
-            plan if active(plan) else change(plan, profile="auto")
-        )
-        if progress:
-            progress("Running Studio Finisher pipeline…", 0.05)
-        arranged = E.arrange(target_plan)
-        sps = 15.0 / target_plan["bpm"]
-        frames = int((arranged[1] * 16 * sps + 2.5) * sr)
-        secs = E.sections(target_plan)
-        skip = E.mix_mutes(target_plan, mutes)
-        levels = target_plan.get("gains") or {}
-        skip.update(k for k in (*E.PARTS, "fx") if float(levels.get(k, 1.0)) == 0.0)
-        if not target_plan.get("custom_sections"):
-            skip.update((target_plan.get("design") or {}).get("omit_parts", ()))
-
-        mix = np.zeros((frames, 2), np.float32)
-        for part, audio in E._iter_units(target_plan, sr, progress, None, arranged, skip=skip):
-            E._add_bus(mix, audio, float(levels.get(part, 1.0)))
-            del audio
-        if "fx" not in skip:
-            fx = M.transition_track(target_plan, secs, sps, frames, sr)
-            if fx is not None:
-                E._add_bus(mix, M._fit(fx, frames), float(levels.get("fx", 1.0)))
-            del fx
-        if progress:
-            progress("Studio Finisher · spectral balance & mastering…", 0.92)
-        with render_dsp.rendering():
-            swept = M.apply_section_sweeps(mix, sr, target_plan, secs, sps, inplace=True)
-            del mix
-            return finish_master(swept, sr, target_plan, secs, sps, sweeps_applied=True, return_report=True)
-
-    return _run()
+    """Use the same streaming signal path as playback, including mix automation."""
+    from . import engine as E
+    target = change(plan, profile=profile) if profile else (
+        plan if active(plan) else change(plan, profile="auto")
+    )
+    if not active(target):
+        raise ValueError("Select a mastering profile to run the Studio Finisher.")
+    return E.render_mix(target, sr, progress=progress, mutes=mutes, return_report=True)
 
 
 def finish_wav(in_path: str | Path, out_path: str | Path | None = None, *,

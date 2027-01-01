@@ -251,6 +251,35 @@ def _bass(plan, bar, chord, original, template, feet, swing, moving, turning):
     return notes
 
 
+def _late_accent(bar, i, kits, feet, low, swing):
+    """Answer three identical calls once, keeping the same subdivision."""
+    if (bar.role != "Verse" or bar.i % 8 != 6 or bar.size < 8 or len(feet) != 2
+            or feet[0][0] != 0 or not 5 <= feet[1][0] <= 7):
+        return feet, low
+    step, kind, v = feet[1]
+    if any([t for t, k, _ in kits[i-j] if k == "kick"] != [0, step] for j in (2, 4, 6)):
+        return feet, low
+    # No extra attacks or free-running jitter. Let the backbeat land
+    # before the answering foot. Its placement depends only on drums so
+    # a piano-roll edit or Follow Kick cannot change the drummer.
+    late = step + 4
+    if any(k in _BACK and abs(t-late) < .9 for t, k, _ in kits[i]):
+        return feet, low
+    feet = [feet[0], (late, kind, min(v, round(feet[0][2] * .88)))]
+    edge = drums.apply_swing(late, swing)
+    notes = []
+    for t, d, m, velocity, bend in low:
+        if t == step:
+            # Move the unedited 808 with its pitch, touch and any bend.
+            t = late
+            d = min(d, bar.cut-edge-.035)
+        elif t == 0 and bend is None:
+            # A long single root releases an eighth before the pickup.
+            d = min(d, edge-2.)
+        notes.append((t, round(d, 4), m, velocity, bend))
+    return feet, notes
+
+
 def _answers(plan, lows, chart, swing):
     """Find a surviving offbeat for the melodic 808 after the kicks settle."""
     scale = set(theory.scale_notes(plan["root"], plan["scale"]))
@@ -309,6 +338,9 @@ def arrange(plan, output, chart):
     design, r = plan["design"], plan["rhythm"]
     swing = drums.swing_for(plan)
     turns = interplay.active(drummer(plan), "turns")
+    response = (design.get("verse_response") == 1 and r["sub"] and r["fills"] == "auto"
+                and not design.get("slide_request") and not plan.get("vocal_hook")
+                and (plan.get("interplay") or {}).get("turns"))
     written = "bass" in plan.get("edited_parts", ())
     melodic = sub_bass.melodic(plan)
     moving = melodic and sub_bass.pickup_request(plan.get("idea")) is True
@@ -386,6 +418,8 @@ def arrange(plan, output, chart):
                 pattern = pattern + [n for n in bass_patterns[reply] if n[0] == feet[-1][0]]
         if not written:
             lows[i] = _bass(plan, bar, chord, lows[i], pattern, feet, swing, moving, turning)
+        if response:
+            feet, lows[i] = _late_accent(bar, i, kits, feet, lows[i], swing)
         hits = [h for h in kits[i] if h[1] != "kick"]
         if pulse:
             top = pulse[source]

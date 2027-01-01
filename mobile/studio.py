@@ -298,15 +298,19 @@ def matched(plans, passage):
         raise ValueError("These takes have no common four-bar section. Play a single take instead.")
     passage=passage if passage in common else common[0]
     rate=24000
-    clips=compare.render(local,passage,rate,progress=lambda text,f:progress(text,.1+.86*f))
+    moves=[]
+    clips=compare.render(local,passage,rate,progress=lambda text,f:progress(text,.1+.86*f),moves=moves)
+    meters=[E.finisher.metrics_dict(p,clip,rate,moves=rides)
+            for p,clip,rides in zip(plans,clips,moves)]
     for mode in compare.MONITORS:
         for i,clip in enumerate(compare.monitor(clips,rate,mode)):
             write_audio(f"{mode}-{i}.wav",clip if mode=="stereo" else clip[:,0],rate,local[i])
-    return dict(sr=rate, matched=list(compare.MONITORS), shared=common, part=passage)
+    return dict(sr=rate, matched=list(compare.MONITORS), shared=common, part=passage, takeMeters=meters)
 
 
-def render(p,part,sr=24000,stems=False,recording=False,master=False,*,report_out=None):
+def render(p,part,sr=24000,stems=False,recording=False,master=False,*,report_out=None,match_lufs=None):
     original=p
+    moves=[]
     p=portable(p)
     sps=15/p["bpm"]
     if sr not in PRINT_RATES:
@@ -322,8 +326,8 @@ def render(p,part,sr=24000,stems=False,recording=False,master=False,*,report_out
         fx=mixing.transition_track(segment,[region[1]],sps,max(map(len,units.values())),sr)
         preview=dict(segment,loop_bars=4,custom_sections=None,
                      _audition=dict(segment["_audition"],role=region[1][0]))
-        progress("Balancing the hook",.94)
-        audio=E.master_from_processed(preview,units,fx,sr,sps)[:round(sr*64*sps)]
+        progress("Balancing the hook",.93)
+        audio=E.master_from_processed(preview,units,fx,sr,sps,moves=moves)[:round(sr*64*sps)]
     else:
         duration=sum(s[1] for s in E.sections(p))*16*sps
         rates=export_rates(p)["stems" if stems else "mix"]
@@ -354,10 +358,13 @@ def render(p,part,sr=24000,stems=False,recording=False,master=False,*,report_out
                     if f.is_file():
                         move(f)
             return sr
-        audio=E.render_mix(p,sr,progress,recording=recording)
-    write_audio("output.wav",audio,sr,p,"PCM_24" if recording or master else "PCM_16")
+        audio=E.render_mix(p,sr,progress,recording=recording,moves=moves)
     if isinstance(report_out, dict):
-        report_out.update(E.finisher.metrics_dict(original, audio, sr))
+        progress("Checking loudness and peaks",.98)
+        report_out.update(E.finisher.metrics_dict(original, audio, sr, moves=moves))
+        if match_lufs is not None:
+            E.finisher.match_before(audio,report_out,match_lufs)
+    write_audio("output.wav",audio,sr,p,"PCM_24" if recording or master else "PCM_16")
     return sr
 
 
@@ -442,7 +449,7 @@ def handle(req):
             part="Hook" if "Hook" in passages else next(iter(passages),"full")
         raw_p=E.finisher.change(p,profile="off")
         metrics={}
-        sr=render(raw_p,part,req.get("sr",24000),report_out=metrics)
+        sr=render(raw_p,part,req.get("sr",24000),report_out=metrics,match_lufs=req.get("matchLufs"))
         return dict(sr=sr,part=part,finisher=metrics)
     result=dict(takes=[data_for(take) for take in plans])
     part=req.get("part","full")
@@ -454,7 +461,12 @@ def handle(req):
             part="Hook" if "Hook" in passages else next(iter(passages),"full")
         result["part"]=part
         metrics={}
-        result["sr"]=render(p,part,req.get("sr",24000),report_out=metrics)
+        # Only an edited, level-matched excerpt may inherit the audition
+        # trim. Full songs and all export actions always use the print gain.
+        target=req.get("previewLufs")
+        if action=="render" and part!="full" and isinstance(target,(int,float)) and -55<target<=-18:
+            result["previewLufs"]=target
+        result["sr"]=render(p,part,req.get("sr",24000),report_out=metrics,match_lufs=result.get("previewLufs"))
         if metrics:
             result["finisher"]=metrics
     if action=="compose":

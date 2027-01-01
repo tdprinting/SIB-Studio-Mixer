@@ -136,6 +136,24 @@ def perform(plan, part, score, feel, strength):
                 if linked:
                     contact *= .62
                 swell = min(swell, .135 if mode == "pedal" else .055)
+                if design.get("country_motion") == 1 and seconds >= .28:
+                    # Turn the pedal up *through* the bend. Long ballad
+                    # notes conceal most of the pluck. A short pickup still
+                    # needs a clear edge and a linked slide has no new pick.
+                    room = min(1., (seconds-.28)/.52)*min(1., 2.3*strength)
+                    amount = .41+.08*accent if mode == "pedal" else .47+.14*accent
+                    if linked:
+                        amount *= .55
+                    contact += (amount-contact)*room
+                    rise = min(.27*seconds, .125+.11*room)
+                    if mode == "pedal":
+                        rise = max(rise, .83*speed)
+                    swell += room*(rise-swell)
+                    if mode == "steel":
+                        # The thumb is marking time underneath. Ease the pick
+                        # into sustained notes while preserving a quick answer.
+                        contact *= 1.-.72*room
+                        swell *= 1.+.36*room
         touch = guitar.Touch(-1, mode, approach, speed, depth, rng.uniform(4.35, 5.12),
                              soft=soft, expressive=True, swell=swell, contact=contact,
                              round_pickup=round_pickup)

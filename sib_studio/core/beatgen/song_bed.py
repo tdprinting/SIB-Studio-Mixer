@@ -321,6 +321,107 @@ def _two_guitars(bar, start, stop, grip, answer, front, low, swing, play):
     return True
 
 
+def _color_key(bar, keys, played, front, bass, swing, offset, seed):
+    """A single upper chord tone can answer in the space left by the line.
+
+    When the bass and keyboard already state the chord's root and guide
+    tones, find a ninth or sixth from *this actual chart*. Rest if the
+    singer took the gap. Keep the same two-bar hand pattern at each return.
+    """
+    if (len(played) != 2 or not bass or bar.i % 4 == 3 or bar.cut < 14
+            or bar.role not in ("Hook", "Loop", "Loop A", "Loop B") or bar.last):
+        return None
+    side = seed % 2
+    if bar.i % 2 != side and not (bar.i % 8 == 4 and bar.final_hook):
+        return None
+    old = {m for t, d, m, v in played}
+    if len(old) < 2:
+        return None
+    # Keep it under one hand, in the existing register. The root is
+    # already in the bass. A major seventh within the hand (F up to E
+    # in Dm9) is fine. Avoid semitone clusters and doubled pitch classes.
+    options = [m for m in keys if (m-bar.root_pc) % 12 in (2, 9)
+               and not any(abs(m-k) % 12 in (0, 1) for k in old)
+               and max(*old, m)-min(*old, m) <= 12 and m > min(old)+3]
+    if not options:
+        return None
+    steps = ((6, 10), (10, 6), (7, 10))[(seed//7) % 3]
+    for step in steps:
+        at = drums.apply_swing(step, swing)
+        if any(step-(t-offset) < 2 for t, d, m, v in played):
+            continue
+        if any(a < at+1.75 and b > at-.55 for a, b, _ in front):
+            continue
+        end = min(bar.cut-1., at+4., min((a-.35 for a, _, _ in front if a > at), default=16.))
+        possible = [m for m in options if not _cost(m, front, bass, at, end)]
+        if possible:
+            return min(possible, key=lambda m: (abs(m-max(old)), m)), step, end
+    return None
+
+
+def _answer_comp(plan, bar, grip, fretted, play, stop, front, bottom, swing):
+    """Choose a playable pick or key pattern around the actual foreground."""
+    rhythm = plan.get("chord_rhythm")
+    guitar = bool(fretted) or plan["sounds"]["chords"] in (
+        "live:guitar", "live:steelgtr", "live:nylon", "live:clean", "live:bridgegtr")
+    if (not guitar and plan["sounds"]["chords"] not in _PIANO
+            or stop < 5.5 or len(grip) < 2 or bar.cut < 12 or (bar.role == "Outro" and bar.last)):
+        return False
+    picking = (plan.get("guitar") or {}).get("mode") if guitar else None
+    broken = picking == "pick" or (picking != "strum" and rhythm in ("broken", "arp"))
+    if plan["style"] != "pop" and not (plan["style"] == "melodic_trap" and broken):
+        return False
+    hook = bar.role in ("Hook", "Loop", "Loop A", "Loop B")
+    quiet = bar.role in ("Verse", "Outro", "Pre-Hook") or plan.get("density") == "open"
+    seed = plan.get("arrangement_seed", plan["seed"])
+    cell = (plan.get("rhythm") or {}).get("cell", ())
+    accent = next((s for s in cell if 5 <= s <= 9), (6, 8, 7)[seed % 3])
+    # Keep one pulse across the phrase. The first hit belongs to the low
+    # hand. Reuse a drummer's accent, then rest where the singer comes in.
+    if broken:
+        second = 2 if accent <= 6 or seed % 2 else 4
+        pulse = [0, second, accent, 10 if accent <= 8 else 12]
+        if not front and not quiet and bar.i % 4 != 3:
+            pulse.append(12 if pulse[-1] == 10 else 14)
+    elif hook:
+        pulse = [0, 4, 6, 8, 12] if accent <= 6 else [0, 4, accent, 10, 12]
+    else:
+        pulse = [0, 4, 8] if not bar.i % 2 else [0, 6, 10]
+    if bar.i % 4 == 3 or quiet:
+        pulse = [s for s in pulse if s < (9 if front else 12)]
+    pulse = [s for s in pulse if s+1.15 < stop]
+    last = None
+    for j, step in enumerate(pulse):
+        onset = drums.apply_swing(step, swing)
+        dyad = step == 0 or step == 8
+        collides = any(abs(t-onset) < 1.25 for t, _, _ in front)
+        # Hold the chord instead of re-picking every melody note in unison.
+        if step and (collides or (quiet and j > 1 and front)):
+            continue
+        end = min(stop-.12, onset+(6.5 if broken else 3.65 if dyad else 2.25))
+        if j == len(pulse)-1:
+            end = min(stop-.12, max(end, onset+3.85))
+        choices = [k for k in grip if _cost(k, front, bottom, onset, min(end, onset+1.75)) < 7.]
+        if not choices:
+            if step:
+                continue
+            choices = [min(grip, key=lambda k: _cost(k, front, bottom, onset, end))]
+        if broken:
+            if not step:
+                tone = choices[:1 if guitar or front else 2]
+            else:
+                different = [k for k in choices if k != last] or choices
+                top = (j + bar.i + seed) % 2
+                tone = [different[-1] if top else different[(len(different)-1)//2]]
+        else:
+            tone = choices[:3] if dyad else choices[-2:]
+        accent_v = (-4 if quiet else 0) + (0 if not step else -3 if step == accent else -7)
+        # Weight is expressed in MIDI velocity, with a softer upstroke.
+        play(tone, step, end, accent_v-(4 if collides else 0), up=guitar and step % 4 != 0)
+        last = tone[-1]
+    return True
+
+
 def _modern_comp(plan, bar, grip, strings, play, stop):
     """Rhythmic guitar strumming / fingerpicking and rolling keys comping for modern studio tracks.
 
@@ -507,6 +608,14 @@ def arrange(plan, output, chart, *, gestures=None):
         fills = {idx for t, name, velocity in output.get("drums", ())
                  if velocity >= 42 and name in ("htom", "ltom", "snare", "kick", "clap")
                  for idx, _, step in (drums._slot(t, name),) if step >= 13}
+    colors = (plan["design"].get("period") == 1 and plan["style"] in (*_TWO_FOUR, "pluggnb")
+              and plan["sounds"]["chords"] in _PIANO and plan.get("take") != "Space"
+              and plan.get("density") == "balanced" and not plan.get("vocal_hook")
+              and not plan["design"].get("lean") and not plan.get("edited_parts")
+              and plan.get("chord_rhythm") != "stabs" and not closed)
+    ballad = (fretted and plan["design"].get("country_motion") == 1 and guitar.country_acoustic(plan)
+              and plan["playing"]["country"] == "brushes" and plan["guitar"]["mode"] == "pick"
+              and not plan.get("vocal_hook"))
     last_answer = -8
     for i, (bar, pcs, parts) in enumerate(chart):
         if not bar.has_chords or "chords" not in parts or not pcs or bar.cut < .5:
@@ -603,7 +712,8 @@ def arrange(plan, output, chart, *, gestures=None):
                 continue
         picked_ballad = acoustic_hand and family == "pick" and plan["playing"]["country"] == "brushes"
         strokes = []
-        if acoustic_hand and (family == "pulse" or picked_ballad) and not gesture:
+        opening = (ballad and bar.role == "Intro" and bar.cut >= 16 and not bottom[i] and i not in solos)
+        if (opening or acoustic_hand and (family == "pulse" or picked_ballad)) and not gesture:
             strokes = country_player.backbeat(plan, bar, strings, grip, bottom[i], front[i], swing)
             if strokes and fills is not None and i not in fills and i-last_answer > 2:
                 picked = country_player.crosspick(bar, strokes, bottom[i], front[i], swing)
@@ -618,8 +728,14 @@ def arrange(plan, output, chart, *, gestures=None):
             for stroke in strokes:
                 play(*stroke, ring=country_player.treble_release(plan, bar, stroke, front[i]))
             continue
-        if i not in solos and _modern_comp(plan, bar, grip, strings, play, stop):
-            continue
+        if i not in solos:
+            if plan["design"].get("period") == 1:
+                if (not gesture and not plan["design"].get("lean") and plan.get("take") != "Space"
+                        and not plan.get("vocal_hook") and plan.get("chord_rhythm") != "stabs"
+                        and _answer_comp(plan, bar, grip, strings, play, stop, front[i], bottom[i], swing)):
+                    continue
+            elif _modern_comp(plan, bar, grip, strings, play, stop):
+                continue
         # A swelling steel line leaves the attack free for a real picking
         # pattern. The two-guitar rule can otherwise silence both fingers.
         steel = acoustic_hand and plan["sounds"].get("melody") == "live:pedalsteel"
@@ -629,7 +745,7 @@ def arrange(plan, output, chart, *, gestures=None):
             continue
         if (acoustic_hand and family == "pulse" and not gesture
                 and country_player.brush(bar, grip, answer, stop, front[i], bottom[i], swing, play,
-                                         shuffle=shuffle)):
+                                         shuffle=shuffle, motion=plan["design"].get("country_motion") == 1)):
             continue
         if (bows and sustain and bar.role == "Verse" and bottom[i] and not bar.guides
                 and not gesture and bar.i % 4 in (2, 3) and not closed):
@@ -710,6 +826,13 @@ def arrange(plan, output, chart, *, gestures=None):
         else:
             play(grip, start, answer-(1 if exposed else 2.5))
             play(grip[-1:] if gesture or echo else grip[-2:], answer, stop, -7, up=True)
+        if colors and not gesture and not echo and not strings and i not in solos:
+            key = _color_key(bar, keys, notes[first:], front[i], bottom[i], swing,
+                             offset, plan.get("arrangement_seed", plan["seed"]))
+            if key:
+                pitch, at, end = key
+                stop = max(stop, end)
+                play([pitch], at, end, -9)
         if family == "pick" and len(notes)-first > 1 and "bass" not in plan.get("edited_parts", ()):
             # In a partial grip the bottom string may be the bassist's
             # exact downbeat note. Let the thumb rest, keeping the other

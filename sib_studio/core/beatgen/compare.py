@@ -211,7 +211,7 @@ def excerpt_plan(plan, region):
     raise ValueError("Choose a passage inside one section.")
 
 
-def render(plans, passage, sr, *, samples=None, mutes=None, progress=None, cancel=None):
+def render(plans, passage, sr, *, samples=None, mutes=None, progress=None, cancel=None, moves=None):
     """Play the same four bars from each take, without changing the saved faders.
 
     Use the full performance's sample choices, section timing and filter
@@ -246,7 +246,10 @@ def render(plans, passage, sr, *, samples=None, mutes=None, progress=None, cance
         # next downbeat and all three buffers share an exact sample count.
         loop = dict(excerpt, loop_bars=4, custom_sections=None,
                     _audition=dict(excerpt["_audition"], role=region[1][0]))
-        y = engine.master_from_processed(loop, unit, fx, rate, sps, mutes=mutes)
+        rides = [] if moves is not None else None
+        y = engine.master_from_processed(loop, unit, fx, rate, sps, mutes=mutes, moves=rides)
+        if moves is not None:
+            moves.append(rides)
         del unit, fx
         out = sounds._fit(sounds._resample(y, rate, sr), frames)
         if not np.isfinite(out).all():

@@ -151,6 +151,44 @@ def test_an_original_song_spans_the_take_and_roundtrips_without_the_recording(st
     assert E.song_chords(restored)==E.song_chords(p)
 
 
+def test_vocal_backing_can_lift_an_answer_without_lifting_the_sung_line():
+    from sib_studio.core.beatgen import auto_mix
+    sr = 12000
+    take, a = _voice(6, sr=sr)
+    song = F.compose(take, a, F.Options(style="trap", intro=1), seed=2281)
+    p = song.plan
+    assert auto_mix.enabled(p) and E.finisher.config(p)["profile"] == "vocal_ready"
+    assert E.finisher.config(E.reroll(p, "chords"))["profile"] == "vocal_ready"
+    assert not E.voices.vocal_parts(p) and p["ambience"]["scene"] == "off"
+    # Steady, quiet instrumental answers would usually receive a lift.
+    t = np.arange(sr*4)/sr
+    def note(hz, amp):
+        x = (amp*np.sin(2*np.pi*hz*t)).astype("f")
+        return np.column_stack((x, x))
+    lead = note(520., .024)
+    drum = note(115., .25)
+    def listen(plan):
+        return dict(auto_mix.refine(plan, sr, [("drums", drum), ("melody", lead)]))["melody"]
+    protected = listen(p)
+    assert np.std(protected[:sr]) > np.std(lead[:sr])*1.05
+    sung = slice(2*sr+sr//3, 3*sr)
+    np.testing.assert_array_equal(protected[sung], lead[sung])
+    assert np.std(listen(dict(p, vocal_pocket=False))[sung]) > np.std(lead[sung])*1.05
+    clip = listen(dict(p, _audition={"start": 16}))
+    np.testing.assert_array_equal(clip[sr//3:sr], lead[sr//3:sr])
+    reduction = np.full(80, -1.5)
+    np.testing.assert_array_equal(auto_mix._reserve_voice(p, sr, 512, reduction), reduction)
+    # Monitoring uses the same backing as the recording export, without
+    # applying the final profile's compression to the imported performance.
+    guide = V.Guide(take, a, -22., V._peak(take.audio))
+    original = take.audio.copy()
+    backing = V.render(guide, song)
+    restored = E.deserialize_plan(E.serializable_plan(p))
+    np.testing.assert_array_equal(backing.audio, E.render_mix(restored, sr, recording=True))
+    assert 0 < backing.peak <= .502
+    np.testing.assert_array_equal(take.audio, original)
+
+
 def test_new_beat_and_reversed_delivery_are_musically_distinct():
     take,a=_voice(bars=16)
     _,b=_voice(bars=16,quiet_first=False)
@@ -340,6 +378,28 @@ def test_invalid_map_is_rejected_and_a_reroll_preserves_the_guide():
     for row in ([0,0,0,61,-1,0],[65537,0,0,61,3,0],[0,1,1,75,1,"C"]):
         with pytest.raises(ValueError,match="map"):
             E.deserialize_plan(dict(p,vocal_fit=dict(version=1,bars=[row])))
+
+
+def test_publish_waits_for_transient_windows_scan_but_respects_existing_song(tmp_path, monkeypatch):
+    work, dest = tmp_path / "stage", tmp_path / "song"
+    work.mkdir()
+    (work / "take").write_bytes(b"new")
+    real_rename = Path.rename
+    attempts = []
+    def locked_once(self, target):
+        attempts.append(target)
+        if len(attempts) == 1 or target.exists():
+            err = PermissionError("scan")
+            err.winerror = 5
+            raise err
+        return real_rename(self, target)
+    monkeypatch.setattr(Path, "rename", locked_once)
+    V._publish_song(work, dest)
+    assert attempts == [dest, dest] and (dest / "take").read_bytes() == b"new"
+    work.mkdir()
+    with pytest.raises(FileExistsError):
+        V._publish_song(work, dest)
+    assert (dest / "take").read_bytes() == b"new" and work.is_dir()
 
 
 def test_monitor_save_and_undo_use_exactly_the_same_dry_copy(tmp_path):

@@ -33,8 +33,19 @@ Open Lyrics online once to cache its dictionary before working offline.
 - For a rendered beat, choose **Beat and lyrics · ZIP**, extract the archive on Windows and open **Song.sibproj**. The package contains the stereo beat, a lead vocal track, the lyric sheet and a separate editable beat plan.
 - Transfers are file-based. Drafts and edits do not sync automatically.
 
-Mobile runs the 1.33 beat engine locally. For travel, open **Offline** and download the instruments
+Mobile runs the 1.34 beat engine locally. For travel, open **Offline** and download the instruments
 over Wi-Fi. Desktop users should clone this repository with Git LFS enabled to get the recorded bank.
+
+## New in 1.34
+
+Generate a beat in **Beat Maker** or on [iPhone](https://tdprinting.github.io/SIB-Studio-Mixer/). **Studio Finisher → Auto** listens to the instruments as they play and mixes the beat by default. The **Original** density option keeps its earlier sound.
+
+- A new hook can return with a different pickup, a longer note, or an answer that leads back into the opening. Guitar strings, piano attacks and hi-hats respond to the player’s touch. Try **Slow Flood** for a sparse minor-key groove or **Long way home** for fingerpicked acoustic guitar under a pedal-steel-style lead.
+- Open **Studio Finisher** to see which instrument levels changed. **Hear before** compares the basic mix with the finish at a similar listening level. **Hear finished** switches back. Save and Share keep the selected mix during the comparison.
+- Turn off **Auto mix** to keep your own instrument balance and the selected mastering profile. **Bypass** turns off both steps. **Vocal-Ready** leaves room for a singer. Synthetic singing and ambience stay off until you choose them.
+- On a phone, the three matched four-bar previews use a common listening level. Choose **Share → Render full mix** to hear the final section changes and loudness. Share the 24-bit master or open a saved `.sibbeat.json` in the Windows app.
+
+[How the new writing and mixing passes work, sources and verification](docs/HANDOFF_134.md)
 
 ## New in 1.33
 

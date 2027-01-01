@@ -329,7 +329,8 @@ def _interpret(plan, part, score):
     delay, gate, offbeat = FEELS[feel]
     touch_at = expression(plan, part, plan.get("arrangement_seed", plan["seed"]) ^ _STREAM[part])
     name = name[5:]
-    natural = (plan.get("design") or {}).get("performance") == 2
+    shaped = (plan.get("design") or {}).get("period") == 1
+    natural = (plan.get("design") or {}).get("performance") == 2 or shaped
     guitar = name in ("clean", "guitar", "stickgtr", "nylon", "jazzgtr", "steelgtr", "banjo", "twang", "bridgegtr")
     piano = plan["sounds"][part] in _KEYS
     wind = name in ("flute", "sax", "trumpet", "clarinet", "ocarina", "horn", "brass", "harmonica")
@@ -348,6 +349,14 @@ def _interpret(plan, part, score):
         # Two-bar phrase: grow into the answer, then relax at the cadence.
         arc = math.sin(math.pi * phase)
         motion = .92 + .17 * arc
+        if shaped and (piano or wind or bowed):
+            # A second statement can crest later and resolve more softly.
+            # Keep the downbeats where the rhythm section expects them.
+            phrase = (beat % 128) / 128.
+            contour = (.94, 1.04, .97, 1.09, .89)
+            block = int(4*phrase)
+            emphasis = contour[block] + (contour[block+1]-contour[block])*(4*phrase-block)
+            motion = (.94 + .11*arc)*emphasis
         if beat % 4:
             motion *= offbeat
         elif beat % 16 == 0:
@@ -366,6 +375,7 @@ def _interpret(plan, part, score):
         # down while the other fingers travel up to a new top voice.
         ordered = sorted({n[2] for n in group})
         previous = {n[2] for n in groups[i-1]} if i else set()
+        following_keys = {n[2] for n in groups[i+1]} if nxt is not None else set()
         if natural and len(ordered) > 1 and (piano or bowed or plucked):
             roll = (beat//16 + plan["arrangement_seed"]) % 4
             spread = (49 if plucked else 35 if bowed else (31, 11, 22, 9)[roll])
@@ -429,6 +439,28 @@ def _interpret(plan, part, score):
                 # note is shortened by both the writer and the player.
                 # The following restrike and arranged rests still take priority.
                 length = min(50*ms, max(length, duration*1.12))
+            if shaped and (piano or wind or bowed) and nxt is not None:
+                # An existing gap is a breath. Join only a connected gesture,
+                # on the played clock, and let a repeated key lift first.
+                until = apply_swing(nxt, sw) - t
+                gap = until-duration
+                distance = min(abs(other-key) for other in following_keys)
+                if distance == 0 and gap < 80*ms:
+                    length = min(length, until-(32 if piano else 44)*ms*strength)
+                elif (0 < distance <= 3 and part != "chords" and -.12 <= gap <= 90*ms
+                      and len(group) == 1 and len(following_keys) == 1):
+                    length = max(length, until-(12 if wind else 5)*ms)
+                    if key in previous:
+                        touch *= .94
+                elif (piano and part == "chords" and 0 < gap <= 105*ms and duration >= 2
+                      and distance >= 3 and int(first//16) == int(nxt//16)
+                      and not plan["design"].get("manual_comp")
+                      and plan.get("chord_rhythm") not in ("pulse", "stabs")):
+                    # Carry consonant tones a little under the moving
+                    # fingers, like a brief pedal inside a single harmony.
+                    length = max(length, until+55*ms*strength)
+                if piano and key in previous and first-groups[i-1][0][0] <= 6.:
+                    touch *= .91
             if bass and plan.get("rhythm"):
                 length = min(length, duration)
             if guitar and len(group) > 1:

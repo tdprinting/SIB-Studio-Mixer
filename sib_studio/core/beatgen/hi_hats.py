@@ -490,6 +490,17 @@ def vocal_pickups(plan, mode, chart, bars, sung):
             break
 
 
+def touch(plan):
+    """Amount of dynamic stick colour on unedited, recorded kit performances."""
+    design = plan.get("design") or {}
+    if (design.get("period") != 1 or not pressure(plan) or "drums" in plan.get("edited_parts", ())
+            or plan.get("palette") != "session" or design.get("hat_style", "auto") != "auto"
+            or plan.get("treatment") and not plan["treatment"].get("enabled")):
+        return 0.
+    intensity = 1. if plan["style"] in ("boombap", "lofi", "rnb", "westcoast") else .78
+    return intensity*min(1., max(0., plan.get("humanize", .2)/.34))
+
+
 def pressure(plan):
     """Use the recorded cymbal's wash only on newly produced drum kits."""
     design = plan.get("design") or {}

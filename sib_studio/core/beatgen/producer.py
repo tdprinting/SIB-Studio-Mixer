@@ -666,14 +666,14 @@ def _take(draft, label):
     return p
 
 
-def _best_take(scores, flows, used):
-    """Prefer a new flow only within the cost of repeating an opening chart."""
+def _best_take(scores, flows, used, *, tolerance=.8):
+    """Prefer a new flow only while the alternative is competitive."""
     best = max(range(len(scores)), key=scores.__getitem__)
     if flows[best] in used:
         fresh = [i for i, flow in enumerate(flows) if flow not in used]
         if fresh:
             alternative = max(fresh, key=scores.__getitem__)
-            if scores[alternative] >= scores[best] - .8:
+            if scores[alternative] >= scores[best] - tolerance:
                 return alternative
     return best
 
@@ -764,8 +764,14 @@ def shortlist(*, seed=None, cancel=None, **options):
         used_flows = {_audition_style(q) for q in chosen}
         # Score each performed candidate once. A lone alternate can have a
         # poor answer, masked hook or a near-duplicate in recent history.
+        # Within a country session a new band changes the drummer's pulse,
+        # guitar hand and bass line. Allow the price of repeating the same
+        # lead + chord player and half a kit when looking for a fresh band.
+        bands_auto = (candidates[0]["design"].get("auto_country_band") == 1
+                      and candidates[0]["design"].get("country_motion") == 1)
         idx = _best_take([score(q) for q in candidates],
-                         [_audition_style(q) for q in candidates], used_flows)
+                         [_audition_style(q) for q in candidates], used_flows,
+                         tolerance=1.43 if bands_auto else .8)
         p = candidates[idx]
         if seed is not None:
             # A draft seed only identifies the underlying performance. Repeating

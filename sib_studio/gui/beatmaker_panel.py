@@ -496,6 +496,14 @@ class SectionScrubber(QWidget):
 
 
 # ============================================================================ BeatMakerPanel
+class _MeasuredBuses(dict):
+    """Carry a worker's measurements alongside the unchanged unit buffers."""
+    def __init__(self, buses):
+        super().__init__(buses)
+        self.metrics = None
+        self.mix_meters = {}
+
+
 class BeatMakerPanel(QScrollArea):
     def __init__(self, state, window=None):
         super().__init__()
@@ -512,7 +520,8 @@ class BeatMakerPanel(QScrollArea):
         self.stems = None
         self._unit_proc_stems = None
         self._fx_stem = None
-        self._finisher_finished_mix = None
+        self._finisher_metrics = None
+        self._finisher_before_metrics = None
         self._finisher_raw_mix = None
         self._finisher_ab_raw = False
         self.mix = None
@@ -2463,12 +2472,17 @@ class BeatMakerPanel(QScrollArea):
     def _finish_bundle(self, plan, raw_stems, unit_proc, mutes, progress):
         sps = 15. / plan["bpm"]
         if progress:
-            progress("Studio Finisher · spectral balance & mastering…" if E.finisher.active(plan)
+            progress("Auto mix · balancing the band…" if E.auto_mix.enabled(plan)
                      else "Finishing transitions and mastering…", .92)
         n = max(len(a) for a in unit_proc.values())
         secs = E.sections(plan)
         fx_stem = M.transition_track(plan, secs, sps, n, self.sr)
-        mix = E.master_from_processed(plan, unit_proc, fx_stem, self.sr, sps, mutes=mutes)
+        moves = []
+        unit_proc = _MeasuredBuses(unit_proc)
+        mix = E.master_from_processed(plan, unit_proc, fx_stem, self.sr, sps, mutes=mutes, moves=moves)
+        if progress:
+            progress("Checking loudness and peaks…", .98)
+        unit_proc.metrics = E.finisher.metrics_dict(plan, mix, self.sr, moves=moves)
         return raw_stems, unit_proc, fx_stem, mix
 
     def surprise(self):
@@ -2521,8 +2535,8 @@ class BeatMakerPanel(QScrollArea):
             return
         self.takes[self.take_index] = self.plan
         if self.plan["length"] in ("loop", "loop8") and len(self.mix) <= 16 * self.sr:
-            self._take_cache[self.take_index] = (self.stems, self._unit_proc_stems, self._fx_stem, self.mix,
-                                                 self._muted_parts())
+            self._take_cache[self.take_index] = (self.stems, self._unit_proc_stems, self._fx_stem,
+                                                 self.mix, self._muted_parts())
         cached = self._take_cache.pop(idx, None)
         if cached and cached[-1] == E.mix_mutes(self.takes[idx]):
             self.stop(reset_pos=True)
@@ -2755,6 +2769,9 @@ class BeatMakerPanel(QScrollArea):
             action.setChecked(key == cur_prof)
         self.finisher_bloom.setChecked(fin_cfg["chorus_bloom"])
         self.finisher_bloom.setEnabled(fin_on)
+        measured = E.auto_mix.supported(plan)
+        self.finisher_unmask.setText("Auto mix" if measured else "Lead & kick unmasking")
+        self.finisher_unmask.setToolTip(E.auto_mix.DESCRIPTION if measured else "Make space for the kick and lead.")
         self.finisher_unmask.setChecked(fin_cfg["unmask"])
         self.finisher_unmask.setEnabled(fin_on)
         fin_lbl = E.finisher.CHOICES.get(cur_prof, ("Off", ""))[0]
@@ -2762,8 +2779,10 @@ class BeatMakerPanel(QScrollArea):
             fin_lbl = f"Auto ({E.finisher.resolve_profile(plan, 'auto').label})"
         self.finisher_menu.setTitle("Studio Finisher · " + fin_lbl)
         if hasattr(self, "finisher_panel"):
-            audio_ref = self.mix if self.mix is not None and len(self.mix) else None
-            self.finisher_panel.update_state(E.finisher.metrics_dict(plan, audio_ref, self.sr),
+            # These measurements were made in the render worker. A menu
+            # refresh must not repeatedly run peak analysis on the UI thread.
+            metrics = self._finisher_before_metrics if self._finisher_ab_raw else self._finisher_metrics
+            self.finisher_panel.update_state(metrics or E.finisher.metrics_dict(plan, None, self.sr),
                                              ab_raw=self._finisher_ab_raw)
 
     def _toggle_finisher_ab(self, raw: bool):
@@ -2772,22 +2791,20 @@ class BeatMakerPanel(QScrollArea):
             return
         if not raw:
             self._finisher_ab_raw = False
-            if self._finisher_finished_mix is not None:
-                self.mix = self._finisher_finished_mix
+            if self.mix is not None:
                 self._replace_playing_mix()
                 if self.stage:
                     self.stage.score.refresh_wave()
                 self.finisher_panel.update_state(
-                    E.finisher.metrics_dict(self.plan, self.mix, self.sr), ab_raw=False)
+                    self._finisher_metrics or E.finisher.metrics_dict(self.plan, None, self.sr), ab_raw=False)
             return
         if self._finisher_raw_mix is not None:
             self._finisher_ab_raw = True
-            self.mix = self._finisher_raw_mix
             self._replace_playing_mix()
             if self.stage:
                 self.stage.score.refresh_wave()
             self.finisher_panel.update_state(
-                E.finisher.metrics_dict(self.plan, self.mix, self.sr), ab_raw=True)
+                self._finisher_before_metrics, ab_raw=True)
             return
         if not self._unit_proc_stems:
             self.finisher_panel.set_ab_raw(False, emit=False)
@@ -2797,39 +2814,42 @@ class BeatMakerPanel(QScrollArea):
         fx_stem = self._fx_stem
         mutes = E.mix_mutes(plan)
         gen = self._next_gen()
-        self._busy(True, "Preparing Before (raw) A/B mix…", live=True)
+        self._busy(True, "Preparing a level-matched comparison…", live=True)
+        target = (self._finisher_metrics or {}).get("lufs")
+        samples = self._take_ref[1] if self._take_ref and plan["sounds"].get("drums") == "kit:ref" else None
 
         def job(_task):
             sps = 15.0 / plan["bpm"]
-            return gen, E.finisher.ab_bypass_mix(plan, unit_proc, fx_stem, self.sr, sps, mutes=mutes)
+            raw = E.finisher.ab_bypass_mix(plan, unit_proc, fx_stem, self.sr, sps,
+                                          mutes=mutes, samples=samples)
+            metrics = E.finisher.metrics_dict(plan, raw, self.sr)
+            E.finisher.match_before(raw, metrics, target)
+            return gen, raw, metrics
 
         def done(res):
-            g_id, raw_mix = res
+            g_id, raw_mix, metrics = res
             if g_id != self._render_gen:
                 return
             self._busy(False)
             self._finisher_raw_mix = raw_mix
+            self._finisher_before_metrics = metrics
             self._finisher_ab_raw = True
-            self.mix = raw_mix
             if self.stage:
                 self.stage.score.refresh_wave()
             self._replace_playing_mix()
             self.finisher_panel.update_state(
-                E.finisher.metrics_dict(plan, raw_mix, self.sr), ab_raw=True)
+                metrics, ab_raw=True)
         run_task(job, done, self._err)
 
+    def _monitor_mix(self):
+        """Keep the print in self.mix even during a level-matched audition."""
+        if self._finisher_ab_raw and self._finisher_raw_mix is not None:
+            return self._finisher_raw_mix
+        return self.mix
+
     def save_mastered_wav(self):
-        if self.mix is None or not self.plan:
-            return
-        prev_raw = self._finisher_ab_raw
-        prev_mix = self.mix
-        if prev_raw and self._finisher_finished_mix is not None:
-            self.mix = self._finisher_finished_mix
-        try:
+        if self.plan:
             self.save_wav()
-        finally:
-            if prev_raw:
-                self.mix = prev_mix
 
     def master_external_wav(self):
         if self._busy_now:
@@ -2867,8 +2887,9 @@ class BeatMakerPanel(QScrollArea):
         updated = E.finisher.change(self.plan, profile=profile, chorus_bloom=chorus_bloom, unmask=unmask)
         if updated.get("finisher") == self.plan.get("finisher") and E.finisher.active(updated) == E.finisher.active(self.plan):
             return
-        # Changing unmasking or toggling off/on re-polishes stems; changing profile/bloom only re-masters!
-        re_mix_stems = unmask is not None or (E.finisher.active(updated) != E.finisher.active(self.plan))
+        # Only legacy takes put finisher EQ into the individual players.
+        re_mix_stems = (not E.auto_mix.supported(updated) and (
+            unmask is not None or E.finisher.active(updated) != E.finisher.active(self.plan)))
         if re_mix_stems:
             self._run_partial_update("Studio Finisher · polishing stems & mastering…", None,
                                      lambda p: E.finisher.change(p, profile=profile, chorus_bloom=chorus_bloom, unmask=unmask), [])
@@ -2881,7 +2902,9 @@ class BeatMakerPanel(QScrollArea):
         if not self.plan or self.mix is None or not len(self.mix):
             QMessageBox.information(self, "Studio Finisher", "Generate a beat first to inspect its finishing report.")
             return
-        report_txt = E.finisher.inspect_mix(self.plan, self.mix, self.sr)
+        played = E.finisher.change(self.plan, profile="off") if self._finisher_ab_raw else self.plan
+        metrics = self._finisher_before_metrics if self._finisher_ab_raw else self._finisher_metrics
+        report_txt = E.finisher.inspect_mix(played, self._monitor_mix(), self.sr, readings=metrics)
         QMessageBox.information(self, "Studio Finisher · Mastering Report", report_txt)
 
     def set_send_mask(self, name, part, enabled):
@@ -3323,9 +3346,10 @@ class BeatMakerPanel(QScrollArea):
             return
         self._busy(False)
         self.plan, self.stems, self._unit_proc_stems, self._fx_stem, self.mix = plan, stems, unit_proc, fx_stem, mix
-        self._finisher_finished_mix = mix
         self._finisher_raw_mix = None
         self._finisher_ab_raw = False
+        self._finisher_metrics = getattr(unit_proc, "metrics", None)
+        self._finisher_before_metrics = None
         self.result.setVisible(True)
         if not takes or takes[0] is not self.takes:
             self._take_cache.clear()
@@ -3689,9 +3713,10 @@ class BeatMakerPanel(QScrollArea):
         if self._playing:
             self._seek_s = self._current_playhead_s()
         self.plan, self.stems, self._unit_proc_stems, self._fx_stem, self.mix = plan, stems, unit_proc, fx_stem, mix
-        self._finisher_finished_mix = mix
         self._finisher_raw_mix = None
         self._finisher_ab_raw = False
+        self._finisher_metrics = getattr(unit_proc, "metrics", None)
+        self._finisher_before_metrics = None
         self._sync_ui_from_plan(reset_seek=False, replace_draft=replace_draft)
         QTimer.singleShot(0, self, self._unclip_sound_controls)
         if self._changed_part and self._changed_part in self.part_rows:
@@ -3715,15 +3740,20 @@ class BeatMakerPanel(QScrollArea):
 
         def job(_task):
             sps = 60.0 / plan["bpm"] / 4.0
-            return gen, E.master_from_processed(plan, unit_proc, fx_stem, self.sr, sps, mutes=mutes)
+            moves = []
+            mix = E.master_from_processed(plan, unit_proc, fx_stem, self.sr, sps, mutes=mutes, moves=moves)
+            return gen, mix, E.finisher.metrics_dict(plan, mix, self.sr, moves=moves)
 
         def done(res):
-            g_id, mix = res
+            g_id, mix, metrics = res
             if g_id != self._render_gen:
                 return
             self._busy(False)
             self.mix = mix
-            self._finisher_finished_mix = mix
+            self._finisher_metrics = metrics
+            if isinstance(unit_proc, _MeasuredBuses):
+                unit_proc.metrics = metrics
+            self._finisher_before_metrics = None
             self._finisher_raw_mix = None
             self._finisher_ab_raw = False
             if self.stage:
@@ -3731,7 +3761,7 @@ class BeatMakerPanel(QScrollArea):
             self._replace_playing_mix()
             if hasattr(self, "finisher_panel") and self.plan:
                 self.finisher_panel.update_state(
-                    E.finisher.metrics_dict(self.plan, mix, self.sr), ab_raw=False)
+                    metrics, ab_raw=False)
         run_task(job, done, self._err)
 
     # ------------------------------------------------------------------ transport & section audition
@@ -3789,7 +3819,7 @@ class BeatMakerPanel(QScrollArea):
             self.stop(reset_pos=True)
             return
         self._audio_loop = bool(self._loop_range_s)
-        player.replace(self.mix, self._loop_frames())
+        player.replace(self._monitor_mix(), self._loop_frames())
 
     def play(self, start_s: float | None = None):
         if self.mix is None or not len(self.mix) or (self.win and not self.isVisible()):
@@ -3814,11 +3844,11 @@ class BeatMakerPanel(QScrollArea):
             return
         try:
             if self._playback is not None and not self._playback.ended:
-                self._playback.replace(self.mix, loop, seek=first)
+                self._playback.replace(self._monitor_mix(), loop, seek=first)
                 return
             self._close_beat_stream()
             sd.stop()
-            player = BeatPlayback(self.mix, self.sr, first, loop)
+            player = BeatPlayback(self._monitor_mix(), self.sr, first, loop)
 
             def output(outdata, frames, timing, status):
                 # No Qt, DSP rendering, or device lookup on the audio thread.

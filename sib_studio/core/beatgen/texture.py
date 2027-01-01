@@ -17,6 +17,30 @@ def _filter(x, sr, hz, kind):
     return signal.sosfilt(sos.astype(np.float32), x, axis=0)
 
 
+def hat_touch(strike, sr, velocity, position, depth, cache):
+    """Tip strokes rebound faster and carry less bright stick than accents.
+
+    Work on the recorded cymbal after the pedal and room have been chosen.
+    This doesn't move a hit, add a tick or consume an extra round robin.
+    """
+    off = abs(position-round(position/4.)*4.) > .36
+    pressure = (80.-velocity)/32. + (.23 if off else -.11)
+    layer = min(4, max(0, round(pressure*depth*4)))
+    if not layer:
+        return strike
+    key = ("tip pressure", id(strike), layer)
+    if key not in cache:
+        # Blend a little of the smoother body into a lighter stroke. Match
+        # at DC and fade earlier instead of making another hard choke.
+        weight = layer/4.
+        body = _filter(strike, sr, min(5700., sr*.34), "lowpass")
+        touched = strike + (body-strike)*(.345*weight)
+        t = np.arange(len(strike), dtype=np.float32)/sr
+        touched *= np.exp(-np.maximum(t-.012, 0.)*(9.5*weight))
+        cache[key] = touched
+    return cache[key]
+
+
 def cymbal(strike, room, sr, pressure, cache, *, group=None, original=None):
     """Ease the pedal using the same cymbal's recorded tail, without another attack."""
     if room is None:

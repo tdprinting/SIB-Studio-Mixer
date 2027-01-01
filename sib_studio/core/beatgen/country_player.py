@@ -333,9 +333,12 @@ def backbeat(plan, bar, strings, grip, low, front, swing):
     """Share beats one and three with the bass. Give a fill the end of the phrase."""
     from . import drums
     band = plan["playing"]["country"]
+    pattern = (band == "brushes" and plan["design"].get("country_motion") == 1
+               and (plan.get("guitar") or {}).get("mode") == "pick" and not plan.get("vocal_hook"))
+    opening = pattern and bar.role == "Intro" and not low
     if (not plan.get("rhythm") or not songcraft.active(plan, "studio_depth")
             or plan.get("density") != "balanced" or plan.get("take") == "Space"
-            or plan["design"].get("lean") or not low or len(strings) < 3
+            or plan["design"].get("lean") or (not low and not opening) or len(strings) < 3
             or band not in ("porch", "train", "shuffle", "radio", "highway", "brushes")):
         return []
     chord = tuple(sorted(strings, key=strings.__getitem__))
@@ -359,12 +362,20 @@ def backbeat(plan, bar, strings, grip, low, front, swing):
         choices = [m for m in chord if strings[m] <= 3 and m <= 57 and safe(m, at, 3)]
         if choices:
             prior = strokes[0][0] if alternate and strokes else ()
-            m = min(choices, key=lambda k: (2*(k % 12 != sounding)+(k % 12 != prefer), k in prior, k))
+            if pattern:
+                # Let the bass player keep the bottom octave. On three the
+                # thumb alternates to the fifth or an available inner root.
+                if alternate:
+                    choices = [m for m in choices if m < chord[-1]
+                               and m % 12 in (prefer, bar.root_pc)] or choices
+                m = min(choices, key=lambda k: (k in prior, k % 12 != prefer, k % 12 != sounding, k))
+            else:
+                m = min(choices, key=lambda k: (2*(k % 12 != sounding)+(k % 12 != prefer), k in prior, k))
             strokes.append(((m,), at, at+3.4, -6 if alternate else -1, False))
 
     def pick():
         """Alternate two bass strings under a two-bar reply on the top strings."""
-        if turn or len(chord) < 4:
+        if turn or len(chord) < (3 if pattern else 4):
             return []
         flip = (plan["design"]["motif"] + phase) % 2
         # A singer or lead gets the strong beat. Keep the same hand across the
@@ -375,7 +386,7 @@ def backbeat(plan, bar, strings, grip, low, front, swing):
             return []
         bottom = {n[0][0] for n in strokes}
         top = [m for m in chord if strings[m] >= 2 and m > max(bottom)]
-        if len(top) < 2:
+        if not top or (len(top) < 2 and not pattern):
             return []
         # Hold the thumb on its own string until just before it moves again.
         for i, (keys, t, _, accent, up) in enumerate(strokes):
@@ -388,7 +399,9 @@ def backbeat(plan, bar, strings, grip, low, front, swing):
             if not candidates:
                 return
             used = {keys[0] % 12 for keys, *_ in strokes}
-            m = min(candidates, key=lambda m: (m % 12 in used, m not in grip, -m if high else m))
+            required = set(bar.guides)-used if pattern else ()
+            m = min(candidates, key=lambda m: (m % 12 not in required, m % 12 in used,
+                                                 m not in grip, -m if high else m))
             close = any(abs(a-onset) < .75 for a, _, _ in front)
             accent = (-6 if strong else -12) - (5 if close else 0)
             strokes.append(((m,), at, end, accent, False))
@@ -396,10 +409,17 @@ def backbeat(plan, bar, strings, grip, low, front, swing):
         answer = 6 if phase == 1 else 4
         if not front and phase == 2:
             treble(2, False, False, 7.6)
+        if pattern and any(abs(a-answer) < .8 for a, _, _ in front):
+            # The fingers can take the adjacent eighth while the thumb
+            # stays put, even with a moving steel line over the chord.
+            other = 10-answer
+            if all(abs(a-other) >= .8 for a, _, _ in front):
+                answer = other
         treble(answer, True, not flip, 11.7)
         if len(front) < 3 or not phase:
             treble(10 if flip else 12, False, bool(flip), 15.4)
-        return sorted(strokes, key=lambda stroke: stroke[1]) if len(strokes) >= 4 else []
+        minimum = 3 if pattern else 4
+        return sorted(strokes, key=lambda stroke: stroke[1]) if len(strokes) >= minimum else []
 
     def brush(at, end, accent, up=False, light=False):
         t = drums.apply_swing(at, swing)
@@ -570,13 +590,18 @@ def crosspick(bar, strokes, low, front, swing):
     return [*strokes[:-1], *response]
 
 
-def brush(bar, grip, answer, stop, front, bass, swing, play, *, shuffle=False):
+def brush(bar, grip, answer, stop, front, bass, swing, play, *, shuffle=False, motion=False):
     """Share the backbeat with the bass, reusing only the written strings."""
     from . import drums
     phase = bar.i % 4
     if len(grip) < 2 or stop < 9:
         return False
-    if shuffle and not answer and not bar.last and swing >= .1 and not bar.guides:
+    # A complete sixth chord over a sustained root can wait for beat
+    # two. Keep a seventh, suspension or an incomplete grip on beat one.
+    sixth = (motion and shuffle and not front and phase == 0 and bar.guides
+             and set(bar.guides) == {(bar.root_pc+9) % 12} <= {m % 12 for m in grip}
+             and any(a < .5 and b > 4 and m % 12 == bar.root_pc for a, b, m in bass))
+    if shuffle and not answer and not bar.last and swing >= .1 and (not bar.guides or sixth):
         # The bass owns one and three. Brush beat two, then let the top
         # string fall on the late eighth of the next bar. Split the same
         # grip so a sparse take stays as light as the player asked for.
